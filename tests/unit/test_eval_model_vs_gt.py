@@ -595,3 +595,247 @@ def test_evaluate_deed_multitract_under_escalation_does_not_crash_on_none_area(
     t_sole = SimpleNamespace(stated_area_sq_ft=12345.0)
     assert mod._extract_positive_stated_area_sq_ft("containing 5.0 acres", [t_sole]) == 12345.0
     assert mod._extract_positive_stated_area_sq_ft("containing 5.0 acres", [t_sole, t_sole]) is None
+
+
+def test_skip_llm_normalize_and_triage_slug_and_checkpoint_matching() -> None:
+    mod = _load_module()
+    base = mod._default_output_slug(provider="openrouter", model="anthropic/claude-haiku-5.5")
+    skip_slug = mod._default_output_slug(
+        provider="openrouter",
+        model="anthropic/claude-haiku-5.5",
+        skip_llm_normalize=True,
+    )
+    triage_slug = mod._default_output_slug(
+        provider="openrouter",
+        model="anthropic/claude-haiku-5.5",
+        triage_primary_pages=True,
+    )
+    both_slug = mod._default_output_slug(
+        provider="openrouter",
+        model="anthropic/claude-haiku-5.5",
+        skip_llm_normalize=True,
+        triage_primary_pages=True,
+    )
+    assert len({base, skip_slug, triage_slug, both_slug}) == 4
+    assert "__skip_norm" in skip_slug
+    assert "__triage" in triage_slug
+    assert "__skip_norm" in both_slug and "__triage" in both_slug
+
+    cached_baseline = {"model": "m", "escalation": {"policy": "never"}}
+    assert mod._checkpoint_matches_escalation(
+        cached_baseline,
+        escalation_policy="never",
+        escalation_model=None,
+        escalation_dpi=300,
+        primary_model="m",
+        skip_llm_normalize=False,
+        triage_primary_pages=False,
+    )
+    assert not mod._checkpoint_matches_escalation(
+        cached_baseline,
+        escalation_policy="never",
+        escalation_model=None,
+        escalation_dpi=300,
+        primary_model="m",
+        skip_llm_normalize=True,
+        triage_primary_pages=False,
+    )
+    assert not mod._checkpoint_matches_escalation(
+        cached_baseline,
+        escalation_policy="never",
+        escalation_model=None,
+        escalation_dpi=300,
+        primary_model="m",
+        skip_llm_normalize=False,
+        triage_primary_pages=True,
+    )
+
+    parser = mod.build_arg_parser()
+    defaults = parser.parse_args([])
+    assert defaults.skip_llm_normalize is False
+    assert defaults.triage_primary_pages is False
+    enabled = parser.parse_args(["--skip-llm-normalize", "--triage-primary-pages"])
+    assert enabled.skip_llm_normalize is True
+    assert enabled.triage_primary_pages is True
+
+
+def test_evaluate_deed_skip_llm_normalize_bypasses_stage3(tmp_path: Path) -> None:
+    mod = _load_module()
+    legal_text = (
+        "BEGINNING at a pin; "
+        "THENCE North 00 degrees 00 minutes 00 seconds East, 100.00 feet to a pin; "
+        "THENCE South 90 degrees 00 minutes 00 seconds East, 100.00 feet to a pin; "
+        "THENCE South 00 degrees 00 minutes 00 seconds West, 100.00 feet to a pin; "
+        "THENCE North 90 degrees 00 minutes 00 seconds West, 100.00 feet to the point of beginning."
+    )
+    gt = {
+        "expected_legal_description": legal_text,
+        "expected_calls": [
+            {"course": 1, "bearing_azimuth_deg_from_north": 0.0, "distance_ft": 100.0},
+            {"course": 2, "bearing_azimuth_deg_from_north": 90.0, "distance_ft": 100.0},
+            {"course": 3, "bearing_azimuth_deg_from_north": 180.0, "distance_ft": 100.0},
+            {"course": 4, "bearing_azimuth_deg_from_north": 270.0, "distance_ft": 100.0},
+        ],
+    }
+    stem = "SkipNorm Square (1 - 1)"
+    (tmp_path / f"{stem}.pdf").write_bytes(b"%PDF-1.4\nfake\n")
+    gt_path = tmp_path / f"{stem}.ground_truth.json"
+    gt_path.write_text(json.dumps(gt), encoding="utf-8")
+
+    calls_seen = {"pdf": 0, "text": 0}
+
+    class FakeClient:
+        model = "fake/skip"
+
+        def generate_text_with_pdf(
+            self, prompt: str, pdf_path: str, *, response_mime_type: str | None = None
+        ) -> str:
+            calls_seen["pdf"] += 1
+            return legal_text
+
+        def generate_text(self, prompt: str, *, response_mime_type: str | None = None) -> str:
+            calls_seen["text"] += 1
+            return legal_text
+
+    rec = mod.evaluate_deed(
+        gt_path,
+        client_factory=lambda: (FakeClient(), "fake/skip"),
+        results_dir=tmp_path / "results",
+        cache_dir=None,
+        use_cache=False,
+        skip_llm_normalize=True,
+    )
+    assert rec["status"] == "ok"
+    assert rec["skip_llm_normalize"] is True
+    assert rec["triage_primary_pages"] is False
+    assert rec["norm"]["exact"] is True
+    assert calls_seen == {"pdf": 1, "text": 1}
+
+
+def test_evaluate_deed_triage_subset_and_truncation_fallback(tmp_path: Path) -> None:
+    from unittest.mock import patch
+
+    from pypdf import PdfWriter
+
+    mod = _load_module()
+    full_square = (
+        "BEGINNING at a pin; "
+        "THENCE N 0°00'00\" E, 100.00 feet; "
+        "THENCE N 90°00'00\" E, 100.00 feet; "
+        "THENCE S 0°00'00\" W, 100.00 feet; "
+        "THENCE N 90°00'00\" W, 100.00 feet to the point of beginning."
+    )
+    truncated_two = (
+        "BEGINNING at a pin; THENCE N 0°00'00\" E, 100.00 feet; THENCE N 90°00'00\" E, 100.00 feet."
+    )
+    gt = {
+        "expected_legal_description": full_square,
+        "expected_calls": [
+            {"course": 1, "bearing_azimuth_deg_from_north": 0.0, "distance_ft": 100.0},
+            {"course": 2, "bearing_azimuth_deg_from_north": 90.0, "distance_ft": 100.0},
+            {"course": 3, "bearing_azimuth_deg_from_north": 180.0, "distance_ft": 100.0},
+            {"course": 4, "bearing_azimuth_deg_from_north": 270.0, "distance_ft": 100.0},
+        ],
+    }
+
+    def _make_4page_pdf(stem: str) -> Path:
+        pdf_path = tmp_path / f"{stem}.pdf"
+        w = PdfWriter()
+        for _ in range(4):
+            w.add_blank_page(width=612, height=792)
+        with pdf_path.open("wb") as h:
+            w.write(h)
+        gt_path = tmp_path / f"{stem}.ground_truth.json"
+        gt_path.write_text(json.dumps(gt), encoding="utf-8")
+        return gt_path
+
+    png = tmp_path / "p.png"
+    png.write_bytes(b"\x89PNG\r\n\x1a\n")
+
+    # Case 1: Triaged strict subset [1, 3] closes cleanly -> 0 full-PDF calls
+    gt_ok = _make_4page_pdf("Triage OK (1 - 1)")
+    seen_ok = {"pdf": 0, "images": 0, "text": 0}
+
+    class TriageOkClient:
+        model = "fake/triage"
+
+        def generate_text_with_pdf(self, *a: Any, **k: Any) -> str:
+            seen_ok["pdf"] += 1
+            raise AssertionError("full PDF should not be called when triaged subset closes")
+
+        def generate_text_with_images(self, prompt: str, imgs: Any, **k: Any) -> str:
+            seen_ok["images"] += 1
+            if seen_ok["images"] == 1:
+                return json.dumps({"pages": [3]})
+            return full_square
+
+        def generate_text(self, *a: Any, **k: Any) -> str:
+            seen_ok["text"] += 1
+            return full_square
+
+    with patch(
+        "mp_ocr.extract.preprocess_pdf_pages_for_ocr",
+        side_effect=lambda _p, _d, *, pages=None, **kw: [png] * len(pages or [1]),
+    ):
+        rec_ok = mod.evaluate_deed(
+            gt_ok,
+            client_factory=lambda: (TriageOkClient(), "fake/triage"),
+            results_dir=tmp_path / "res_ok",
+            cache_dir=None,
+            use_cache=False,
+            skip_llm_normalize=True,
+            triage_primary_pages=True,
+        )
+    assert rec_ok["status"] == "ok"
+    assert rec_ok["norm"]["exact"] is True
+    assert rec_ok["triage"]["selected_pages"] == [1, 3]
+    assert rec_ok["triage"]["strict_subset"] is True
+    assert rec_ok["triage"]["fallback_triggered"] is False
+    assert seen_ok == {"pdf": 0, "images": 2, "text": 1}
+
+    # Case 2: Triaged strict subset [1, 3] is truncated (2 calls) -> falls back to full PDF
+    gt_fb = _make_4page_pdf("Triage Fallback (1 - 2)")
+    seen_fb = {"pdf": 0, "images": 0, "text": 0}
+
+    class TriageFallbackClient:
+        model = "fake/triage"
+
+        def generate_text_with_pdf(self, *a: Any, **k: Any) -> str:
+            seen_fb["pdf"] += 1
+            return full_square
+
+        def generate_text_with_images(self, prompt: str, imgs: Any, **k: Any) -> str:
+            seen_fb["images"] += 1
+            if seen_fb["images"] == 1:
+                return json.dumps({"pages": [3]})
+            return truncated_two
+
+        def generate_text(self, *a: Any, **k: Any) -> str:
+            seen_fb["text"] += 1
+            return truncated_two if seen_fb["text"] == 1 else full_square
+
+    with patch(
+        "mp_ocr.extract.preprocess_pdf_pages_for_ocr",
+        side_effect=lambda _p, _d, *, pages=None, **kw: [png] * len(pages or [1]),
+    ):
+        rec_fb = mod.evaluate_deed(
+            gt_fb,
+            client_factory=lambda: (TriageFallbackClient(), "fake/triage"),
+            results_dir=tmp_path / "res_fb",
+            cache_dir=None,
+            use_cache=False,
+            skip_llm_normalize=True,
+            triage_primary_pages=True,
+        )
+    assert rec_fb["status"] == "ok"
+    assert rec_fb["norm"]["exact"] is True
+    assert rec_fb["triage"]["fallback_triggered"] is True
+    assert seen_fb["pdf"] == 1
+
+    summary = mod.summarize_results(
+        [rec_ok, rec_fb], provider="openrouter", model="fake/triage", wall_s=1.0
+    )
+    assert summary["triage_subset_deeds"] == 2
+    assert summary["triage_fallback_deeds"] == 1
+    md = mod.render_markdown_report(summary, [rec_ok, rec_fb])
+    assert "Triage" in md
