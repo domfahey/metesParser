@@ -10,18 +10,32 @@ function parseAngle(value, maximum = 360) {
   const text = String(value).trim(); let result;
   if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(text)) result = decimal(text);
   else {
-    const match = text.match(/^(\d+(?:\.\d+)?)\s*°\s*(?:(\d+(?:\.\d+)?)\s*['′]\s*(?:(\d+(?:\.\d+)?)\s*["″]\s*)?)?$/);
+    const match = text.match(/^(\d+(?:\.\d+)?)\s*[°º]\s*(?:(\d+(?:\.\d+)?)\s*['′’],?\s*|,\s*)?(?:(\d+(?:\.\d+)?)\s*["″”]\s*)?$/);
     if (!match) throw Error("Use decimal degrees or D° M′ S″.");
     const degrees = decimal(match[1]), minutes = decimal(match[2] || "0"), seconds = decimal(match[3] || "0");
-    if (minutes >= 60 || seconds >= 60 || (match[2] && !Number.isInteger(degrees)) || (match[3] && !Number.isInteger(minutes))) throw Error("DMS components are invalid.");
+    if (minutes >= 60 || seconds >= 60 || ((match[2] || match[3]) && !Number.isInteger(degrees)) || (match[3] && !Number.isInteger(minutes))) throw Error("DMS components are invalid.");
     result = degrees + minutes / 60 + seconds / 3600;
   }
   if (result < 0 || result > maximum) throw Error("Angle is outside the supported range."); return result;
 }
 function parseBearing(value) {
-  const match = String(value).trim().match(/^([NS])\s*(.*?)\s*([EW])$/i);
+  const match = String(value).trim().match(/^(North|South|N|S)\s*(.*?)\s*(East|West|E|W)$/i);
   if (!match) { const number = decimal(value); if (number < 0 || number >= 360) throw Error("Azimuth must be at least 0 and below 360 degrees."); return number; }
-  const angle = parseAngle(match[2], 90), north = match[1].toUpperCase() === "N", east = match[3].toUpperCase() === "E";
+  const angle = parseAngle(match[2], 90), north = match[1][0].toUpperCase() === "N", east = match[3][0].toUpperCase() === "E";
+  return (north ? (east ? angle : 360 - angle) : (east ? 180 - angle : 180 + angle)) % 360;
+}
+const QUADRANT_BEARING_RE = /^(North|South|N|S)\s*([0-8]?\d|90)[°º]\s*(?:([0-5]?\d)['′’],?\s*|,\s*)?(?:([0-5]?\d(?:\.\d+)?)["″”]\s*)?(East|West|E|W)$/i;
+function parseQuadrantBearing(value) {
+  if (typeof value !== "string") throw Error("Quadrant bearing must be a string.");
+  const match = value.trim().match(QUADRANT_BEARING_RE);
+  if (!match) throw Error("Use a quadrant bearing like N 45°30'15\" E.");
+  const degrees = Number(match[2]), minutes = match[3] ? Number(match[3]) : 0, seconds = match[4] ? Number(match[4]) : 0;
+  if (!Number.isFinite(degrees) || !Number.isFinite(minutes) || !Number.isFinite(seconds) || degrees > 90 || minutes >= 60 || seconds >= 60) {
+    throw Error("Quadrant bearing components are invalid.");
+  }
+  const angle = degrees + minutes / 60 + seconds / 3600;
+  if (angle > 90) throw Error("Quadrant bearing angle must not exceed 90 degrees.");
+  const north = match[1][0].toUpperCase() === "N", east = match[5][0].toUpperCase() === "E";
   return (north ? (east ? angle : 360 - angle) : (east ? 180 - angle : 180 + angle)) % 360;
 }
 const mod = value => ((value % 360) + 360) % 360;
@@ -125,8 +139,8 @@ function resolveCircularArc(call) {
   const hasCourseAz = call.bearing_azimuth_deg_from_north !== null && call.bearing_azimuth_deg_from_north !== undefined;
   if (hasCourseAz && (typeof call.bearing_azimuth_deg_from_north !== "number" || !Number.isFinite(call.bearing_azimuth_deg_from_north))) throw Error(unsupportedMsg);
   const courseAz = hasCourseAz ? call.bearing_azimuth_deg_from_north : null;
-  const chordAz = call.chord_bearing !== null && call.chord_bearing !== undefined ? parseBearing(call.chord_bearing) : null;
-  const radialAz = call.radial_bearing !== null && call.radial_bearing !== undefined ? parseBearing(call.radial_bearing) : null;
+  const chordAz = call.chord_bearing !== null && call.chord_bearing !== undefined ? parseQuadrantBearing(call.chord_bearing) : null;
+  const radialAz = call.radial_bearing !== null && call.radial_bearing !== undefined ? parseQuadrantBearing(call.radial_bearing) : null;
   const sign = call.curve_dir === "right" ? 1 : -1;
   const radialImplied = radialAz !== null ? mod(radialAz - sign * 90.0) : null;
   if (courseAz === null && chordAz !== null && call.direction_text && cardinalConflictsBearing(call.direction_text, chordAz)) throw Error("Incomplete or conflicting curve cardinal direction.");
@@ -326,7 +340,7 @@ function scenePoints(points, placement, nativeUnits = "unknown_ft", sceneUnits =
   const a = mod(placement.rotation_deg) * Math.PI/180, c = Math.cos(a), s = Math.sin(a);
   return points.map(([x,y]) => [(c*x+s*y)*factor+placement.translation[0],(-s*x+c*y)*factor+placement.translation[1]]);
 }
-const DashboardMath = deepFreeze({scenePoints, decimal, parseAngle, parseBearing, relativeHeadings, calculateScenario, diagnoseScenario});
+const DashboardMath = deepFreeze({scenePoints, decimal, parseAngle, parseBearing, parseQuadrantBearing, relativeHeadings, calculateScenario, diagnoseScenario});
 if (typeof module !== "undefined" && module.exports) module.exports = DashboardMath;
 if (typeof document !== "undefined") {
   const baseline = deepFreeze(JSON.parse(document.getElementById("dashboard-data").textContent));
@@ -394,7 +408,10 @@ if (typeof document !== "undefined") {
     const preset = bundle.scenarios.find(s => s.id === scenarioSelect.value); let unsupported = "";
     if (preset) for (const edit of preset.edits) {
       const item = working.find(c => c.id === edit.call_id); if (!item || !item.call) { unsupported = "Scenario targets an unresolved recorded call."; continue; }
-      if (edit.distance_ft !== null && edit.distance_ft !== undefined) item.call.distance_ft = edit.distance_ft;
+      if (edit.distance_ft !== null && edit.distance_ft !== undefined) {
+        if (hasCurveEvidence(item.call)) unsupported = "Curve dimension edits require the structured call editor.";
+        else item.call.distance_ft = edit.distance_ft;
+      }
       if (edit.bearing_azimuth_deg_from_north !== null && edit.bearing_azimuth_deg_from_north !== undefined) {
         if (selectedCalculation.method === "relative") unsupported = "A recorded-bearing substitution cannot establish a local angular constraint.";
         else item.call.bearing_azimuth_deg_from_north = edit.bearing_azimuth_deg_from_north;
@@ -438,18 +455,30 @@ if (typeof document !== "undefined") {
       fields.forEach(([cell, field, value, label]) => {
         if (!item.call || (field === "bearing_azimuth_deg_from_north" && selectedCalculation.method === "relative")) { cell.textContent = field === "bearing_azimuth_deg_from_north" ? (item.call && item.call.bearing_azimuth_deg_from_north !== null ? `Recorded ${item.call.bearing_azimuth_deg_from_north}°; local heading derived separately` : "Local heading derived; recorded bearing remains unknown") : "Unresolved"; return; }
         const input = document.createElement("input"); input.value = drafts.raw(item.id,field) ?? (value === null ? "" : value); input.setAttribute("aria-label", `${item.id}: ${label}`); input.dataset.field = field; input.dataset.index = index; const original = bundle.calls.find(c => c.id === item.id).call[field];
-        if(useStructured){input.disabled=true;input.title='Use the structured call editor for this draft.';}
-        const readInput = () => {
-          if (field === "bearing_azimuth_deg_from_north" && String(input.value).trim() === "" && original === null && item.call && (item.call.chord_bearing || item.call.radial_bearing)) {
-            item.call[field] = null; input.setAttribute("aria-invalid", "false"); input.classList.remove("edited"); input.title = ""; return;
-          }
-          try { const number = field === "distance_ft" ? decimal(input.value) : parseBearing(input.value); if (field === "distance_ft" && number <= 0) throw Error("Distance must be positive."); item.call[field] = number; input.setAttribute("aria-invalid", "false"); input.classList.toggle("edited", number !== original); input.title = ""; }
-          catch (error) { input.setAttribute("aria-invalid", "true"); input.title = error.message; }
-        };
-        readInput(); input.addEventListener("input", () => {
-          drafts.setField(draftIdentity(item),field,input.value); draftStatus(); readInput();
-          recompute();
-        }); cell.append(input);
+        const isCurve = hasCurveEvidence(item.call);
+        const disabledTitle = useStructured
+          ? "Use the structured call editor for this draft."
+          : isCurve && field === "distance_ft"
+            ? "Edit curve dimensions in the structured call editor."
+            : isCurve && field === "bearing_azimuth_deg_from_north" && Boolean(item.call.non_tangent || item.call.chord_bearing)
+              ? "Edit non-tangent or chord-oriented curve bearings in the structured call editor."
+              : "";
+        if (disabledTitle) {
+          input.disabled = true; input.title = disabledTitle; input.setAttribute("aria-invalid", "false");
+        } else {
+          const readInput = () => {
+            if (field === "bearing_azimuth_deg_from_north" && String(input.value).trim() === "" && original === null && item.call && (item.call.chord_bearing || item.call.radial_bearing)) {
+              item.call[field] = null; input.setAttribute("aria-invalid", "false"); input.classList.remove("edited"); input.title = ""; return;
+            }
+            try { const number = field === "distance_ft" ? decimal(input.value) : parseBearing(input.value); if (field === "distance_ft" && number <= 0) throw Error("Distance must be positive."); item.call[field] = number; input.setAttribute("aria-invalid", "false"); input.classList.toggle("edited", number !== original); input.title = ""; }
+            catch (error) { input.setAttribute("aria-invalid", "true"); input.title = error.message; }
+          };
+          readInput(); input.addEventListener("input", () => {
+            drafts.setField(draftIdentity(item),field,input.value); draftStatus(); readInput();
+            recompute();
+          });
+        }
+        cell.append(input);
       });
       row.append(distanceCell, bearingCell, text("td", item.stated_angle_text || "Not stated"), text("td", "—"), text("td", "—")); body.append(row);
     });

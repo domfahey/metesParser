@@ -497,45 +497,15 @@ def test_large_arc_over_180_deg_parity_and_svg_path() -> None:
     assert "A 50 50 0 1 1 " in py_arc_d
 
 
-def test_svg_arc_rendering_in_dom_enhance_and_plot() -> None:
-    """Execute dashboard.js DOM plot(result) & enhanceRecordPlot(result) in Node with minimal DOM shim."""
-    from mp_export.plot_svg import primitive_svg_path
-    from mp_models.plot import PlotPlacement
-    from mp_verify.plot import transform_point
-
-    radius = 50.0
-    delta = 210.0
-    arc_len = radius * math.radians(delta)
-    calls = [
-        DeedCall(
-            course=1, direction_text="N 0 E", bearing_azimuth_deg_from_north=0.0, distance_ft=100.0
-        ),
-        DeedCall(
-            course=2,
-            direction_text="large curve right",
-            bearing_azimuth_deg_from_north=0.0,
-            distance_ft=arc_len,
-            curve_dir="right",
-            radius_ft=radius,
-            delta_deg=delta,
-        ),
-        DeedCall(
-            course=3,
-            direction_text="S 90 W",
-            bearing_azimuth_deg_from_north=270.0,
-            distance_ft=25.0,
-        ),
-    ]
+def _make_dashboard_payload(
+    calls: list[DeedCall],
+    *,
+    placements: list[dict] | None = None,
+    scene_units: str = "international_ft",
+    scenarios: list[dict] | None = None,
+    edits: list[dict] | None = None,
+) -> dict:
     wrapped = _wrap_calls(calls)
-    placement = PlotPlacement(
-        id="placed",
-        calculation_id="calc-arc",
-        geometry_hash="a" * 64,
-        scene_id="scene-1",
-        rotation_deg=90.0,
-        translation=(1000.0, 2000.0),
-        rationale="Synthetic",
-    )
     bundle = {
         "schema_version": "1.1",
         "title": "Arc SVG test",
@@ -558,12 +528,10 @@ def test_svg_arc_rendering_in_dom_enhance_and_plot() -> None:
         "calls": wrapped,
         "evidence": [],
         "calculations": [_canonical_calculation()],
-        "scenarios": [],
-        "scenes": [
-            {"id": "scene-1", "name": "Scene", "kind": "local", "units": "international_ft"}
-        ],
+        "scenarios": scenarios or [],
+        "scenes": [{"id": "scene-1", "name": "Scene", "kind": "local", "units": scene_units}],
     }
-    prepared_payload = {
+    return {
         "bundle": bundle,
         "revision_template": {
             "id": "rev-1",
@@ -574,46 +542,75 @@ def test_svg_arc_rendering_in_dom_enhance_and_plot() -> None:
                     "id": "parcel-1",
                     "occurrence_id": "occ-arc",
                     "document_ids": ["doc-1"],
-                    "call_order": ["call-1", "call-2", "call-3"],
+                    "call_order": [item["id"] for item in wrapped],
                 }
             ],
-            "edits": [],
+            "edits": edits or [],
         },
         "diagnostics": [],
         "plots": {
             "geometries": [{"calculation_id": "calc-arc", "geometry_hash": "a" * 64}],
-            "placements": [placement.model_dump(mode="json")],
+            "placements": placements or [],
         },
     }
 
-    node_script = """
+
+def _run_dashboard_dom(
+    prepared_payload: dict,
+    tail_js: str,
+    *,
+    record_units: str = "international_ft",
+) -> dict:
+    node_script = (
+        """
     const fs = require('fs');
     const vm = require('vm');
     const code = fs.readFileSync(process.argv[1], 'utf8');
     const payload = JSON.parse(fs.readFileSync(0, 'utf8'));
+    function findDescendant(node, pred) {
+      for (const child of node.children) {
+        if (pred(child)) return child;
+        const nested = findDescendant(child, pred);
+        if (nested) return nested;
+      }
+      return null;
+    }
     function makeEl(tag) {
       const attrs = {};
       const children = [];
       const classes = new Set();
+      const listeners = {};
       const el = {
         tagName: tag,
         children,
         dataset: {},
         style: {},
         attrs,
+        disabled: false,
+        value: '',
+        title: '',
+        type: '',
         classList: {
           add: (...c) => c.forEach(x => classes.add(x)),
+          remove: (...c) => c.forEach(x => classes.delete(x)),
           toggle: (c, f) => (f ? classes.add(c) : classes.delete(c)),
           contains: c => classes.has(c),
         },
         setAttribute: (k, v) => { attrs[k] = String(v); },
         getAttribute: k => attrs[k] ?? null,
         toggleAttribute: () => {},
-        addEventListener: () => {},
+        addEventListener: (t, fn) => { (listeners[t] = listeners[t] || []).push(fn); },
+        dispatchEvent: ev => {
+          const evt = typeof ev === 'string' ? { type: ev, target: el, preventDefault: () => {} } : ev;
+          (listeners[evt.type] || []).forEach(fn => fn(evt));
+        },
         append: (...nodes) => children.push(...nodes),
         replaceChildren: (...nodes) => { children.length = 0; children.push(...nodes); },
         querySelector: sel => {
           if (sel === '[data-scenario-layer]') return scenarioLayer;
+          if (sel === '[aria-invalid="true"]') return findDescendant(el, c => c.attrs['aria-invalid'] === 'true');
+          const m = sel.match(/^\\[data-field="([^"]+)"\\]$/);
+          if (m) return findDescendant(el, c => c.dataset.field === m[1]);
           return null;
         },
         querySelectorAll: () => [],
@@ -624,26 +621,33 @@ def test_svg_arc_rendering_in_dom_enhance_and_plot() -> None:
         get cells() { return children; },
       };
       if (tag === 'tbody') Object.defineProperty(el, 'rows', { get: () => children });
+      else el.rows = 0;
       return el;
     }
     const scaleLabel = makeEl('p');
     const scenarioLayer = makeEl('g');
     const recordPlot = makeEl('svg');
     recordPlot.dataset.baselinePlot = 'calc-arc';
-    recordPlot.dataset.units = 'international_ft';
+    recordPlot.dataset.units = """
+        + json.dumps(record_units)
+        + """;
     const previewPlot = makeEl('svg');
     const dashboardData = makeEl('script');
     dashboardData.textContent = JSON.stringify(payload);
+    const callBody = makeEl('tbody');
+    const scenarioSelect = Object.assign(makeEl('select'), { value: '' });
+    const scenarioStatus = makeEl('p');
+    const scenarioMetrics = makeEl('div');
     const byIdMap = new Map([
       ['dashboard-data', dashboardData],
       ['calculation-select', Object.assign(makeEl('select'), { value: 'calc-arc' })],
-      ['scenario-select', Object.assign(makeEl('select'), { value: '' })],
+      ['scenario-select', scenarioSelect],
       ['parcel-select', Object.assign(makeEl('select'), { value: 'all' })],
-      ['call-body', makeEl('tbody')],
+      ['call-body', callBody],
       ['plot', previewPlot],
-      ['scenario-metrics', makeEl('div')],
+      ['scenario-metrics', scenarioMetrics],
       ['closing-angle-detail', makeEl('div')],
-      ['scenario-status', makeEl('p')],
+      ['scenario-status', scenarioStatus],
       ['scenario-rationale', makeEl('p')],
       ['baseline-diagnostics', makeEl('div')],
       ['scenario-diagnostics', makeEl('div')],
@@ -681,10 +685,25 @@ def test_svg_arc_rendering_in_dom_enhance_and_plot() -> None:
       window: { localStorage: { getItem: () => null, setItem: () => {} }, addEventListener: () => {} },
       MetesRevisionDrafts: {
         RevisionDraftStore: class {
-          constructor(tmpl) { this.tmpl = tmpl; this.persisted = true; this.recovered = false; this.version = 0; }
-          snapshot() { return this.tmpl; }
-          raw() { return null; }
-          setDescription() {}
+          constructor(tmpl) {
+            this.tmpl = JSON.parse(JSON.stringify(tmpl));
+            this.persisted = true; this.recovered = false; this.version = 0; this.error = '';
+          }
+          snapshot() { return JSON.parse(JSON.stringify(this.tmpl)); }
+          _edit(id, occId) {
+            let e = this.tmpl.edits.find(x => x.call_id === id);
+            if (!e) { e = { call_id: id, occurrence_id: occId, raw_fields: {} }; this.tmpl.edits.push(e); }
+            e.raw_fields = e.raw_fields || {};
+            return e;
+          }
+          raw(id, field) {
+            const e = this.tmpl.edits.find(x => x.call_id === id);
+            return e && e.raw_fields && e.raw_fields[field] !== undefined ? e.raw_fields[field] : null;
+          }
+          setField(identity, field, value) { this._edit(identity.call_id, identity.occurrence_id).raw_fields[field] = value; this.version++; }
+          setContext(identity, rationale, evidenceIds) { const e = this._edit(identity.call_id, identity.occurrence_id); e.rationale = rationale; e.evidence_ids = evidenceIds; }
+          resetOccurrence(occId) { this.tmpl.edits = this.tmpl.edits.filter(e => e.occurrence_id !== occId); }
+          setDescription(l, r) { this.tmpl.label = l; this.tmpl.rationale = r; }
         }
       },
       MetesStructuredEditor: { mount: () => ({ refresh: () => {} }) },
@@ -692,13 +711,9 @@ def test_svg_arc_rendering_in_dom_enhance_and_plot() -> None:
       setTimeout, module: { exports: {} },
     };
     vm.runInNewContext(code, sandbox);
-    const previewPath = previewPlot.children.find(c => c.tagName === 'path');
-    const scenarioPath = scenarioLayer.children.find(c => c.tagName === 'path');
-    process.stdout.write(JSON.stringify({
-      previewD: previewPath ? previewPath.attrs.d : null,
-      scenarioD: scenarioPath ? scenarioPath.attrs.d : null,
-    }));
     """
+        + tail_js
+    )
     proc = subprocess.run(
         [_node(), "-e", node_script, str(DASHBOARD_JS)],
         input=json.dumps(prepared_payload),
@@ -706,7 +721,61 @@ def test_svg_arc_rendering_in_dom_enhance_and_plot() -> None:
         capture_output=True,
     )
     assert proc.returncode == 0, f"Node failed: {proc.stderr}"
-    rendered = json.loads(proc.stdout)
+    return json.loads(proc.stdout)
+
+
+def test_svg_arc_rendering_in_dom_enhance_and_plot() -> None:
+    """Execute dashboard.js DOM plot(result) & enhanceRecordPlot(result) in Node with minimal DOM shim."""
+    from mp_export.plot_svg import primitive_svg_path
+    from mp_models.plot import PlotPlacement
+    from mp_verify.plot import transform_point
+
+    radius = 50.0
+    delta = 210.0
+    arc_len = radius * math.radians(delta)
+    calls = [
+        DeedCall(
+            course=1, direction_text="N 0 E", bearing_azimuth_deg_from_north=0.0, distance_ft=100.0
+        ),
+        DeedCall(
+            course=2,
+            direction_text="large curve right",
+            bearing_azimuth_deg_from_north=0.0,
+            distance_ft=arc_len,
+            curve_dir="right",
+            radius_ft=radius,
+            delta_deg=delta,
+        ),
+        DeedCall(
+            course=3,
+            direction_text="S 90 W",
+            bearing_azimuth_deg_from_north=270.0,
+            distance_ft=25.0,
+        ),
+    ]
+    placement = PlotPlacement(
+        id="placed",
+        calculation_id="calc-arc",
+        geometry_hash="a" * 64,
+        scene_id="scene-1",
+        rotation_deg=90.0,
+        translation=(1000.0, 2000.0),
+        rationale="Synthetic",
+    )
+    prepared_payload = _make_dashboard_payload(
+        calls, placements=[placement.model_dump(mode="json")]
+    )
+    rendered = _run_dashboard_dom(
+        prepared_payload,
+        """
+        const previewPath = previewPlot.children.find(c => c.tagName === 'path');
+        const scenarioPath = scenarioLayer.children.find(c => c.tagName === 'path');
+        process.stdout.write(JSON.stringify({
+          previewD: previewPath ? previewPath.attrs.d : null,
+          scenarioD: scenarioPath ? scenarioPath.attrs.d : null,
+        }));
+        """,
+    )
     assert rendered["previewD"] is not None and " A " in rendered["previewD"]
     assert rendered["scenarioD"] is not None and " A " in rendered["scenarioD"]
 
@@ -915,8 +984,8 @@ def test_svg_arc_rendering_in_dom_enhance_and_plot() -> None:
             "radius_ft": 50.0,
             "delta_deg": 90.0,
             "non_tangent": True,
-            "radial_bearing": "N 90 E",
-            "chord_bearing": "S 45 E",
+            "radial_bearing": "N 90° E",
+            "chord_bearing": "S 45° E",
         },
         # Tangent inconsistent radial and tangent bearings
         {
@@ -1096,3 +1165,484 @@ def test_calculate_scenario_with_curves_does_not_mutate_inputs_and_diagnose_stay
 
     diag = _run_js("math.diagnoseScenario(input.calculation, input.calls)", payload)
     assert diag["availability"] == "unsupported"
+
+
+def test_render_calls_dom_curve_guards_and_preset_guard() -> None:
+    radius = 50.0
+    arc_len = radius * math.pi / 2.0
+    calls = [
+        DeedCall(
+            course=1, direction_text="N 0 E", bearing_azimuth_deg_from_north=0.0, distance_ft=100.0
+        ),
+        DeedCall(
+            course=2,
+            direction_text="tangent curve right",
+            bearing_azimuth_deg_from_north=0.0,
+            distance_ft=arc_len,
+            curve_dir="right",
+            radius_ft=radius,
+            delta_deg=90.0,
+        ),
+        DeedCall(
+            course=3,
+            direction_text="non-tangent curve right",
+            distance_ft=arc_len,
+            curve_dir="right",
+            radius_ft=radius,
+            delta_deg=90.0,
+            non_tangent=True,
+            radial_bearing="S 90°00'00\" E",
+        ),
+        DeedCall(
+            course=4,
+            direction_text="chord-oriented curve right",
+            bearing_azimuth_deg_from_north=180.0,
+            distance_ft=arc_len,
+            curve_dir="right",
+            radius_ft=radius,
+            delta_deg=90.0,
+            chord_bearing="S 45°00'00\" W",
+        ),
+        DeedCall(
+            course=5,
+            direction_text="N 90 W",
+            bearing_azimuth_deg_from_north=270.0,
+            distance_ft=50.0,
+        ),
+    ]
+    scenarios = [
+        {
+            "id": "scen-curve-dist",
+            "label": "Edit curve distance",
+            "calculation_id": "calc-arc",
+            "edits": [
+                {
+                    "call_id": "call-2",
+                    "distance_ft": 99.0,
+                    "rationale": "Attempt distance edit on curved call",
+                    "evidence_ids": [],
+                }
+            ],
+        }
+    ]
+    payload = _make_dashboard_payload(calls, scenarios=scenarios)
+    dom = _run_dashboard_dom(
+        payload,
+        """
+        const rowState = row => {
+          const dist = row.querySelector('[data-field="distance_ft"]');
+          const bear = row.querySelector('[data-field="bearing_azimuth_deg_from_north"]');
+          return {
+            distDisabled: dist.disabled,
+            distTitle: dist.title,
+            bearDisabled: bear.disabled,
+            bearTitle: bear.title,
+          };
+        };
+        const initialRows = callBody.rows.map(rowState);
+        const beforePreviewD = previewPlot.children.find(c => c.tagName === 'path')?.attrs.d || null;
+        const beforeStatus = scenarioStatus.textContent;
+        const beforeMetrics = scenarioMetrics.children.map(m => m.children[0].textContent);
+
+        // Edit tangent bearing on call-2 (index 1) and verify geometry recomputes
+        const tangentBear = callBody.rows[1].querySelector('[data-field="bearing_azimuth_deg_from_north"]');
+        tangentBear.value = '15';
+        tangentBear.dispatchEvent('input');
+        const afterEditPreviewD = previewPlot.children.find(c => c.tagName === 'path')?.attrs.d || null;
+        const afterEditStatus = scenarioStatus.textContent;
+        const afterEditEdited = tangentBear.classList.contains('edited');
+        const afterEditMetrics = scenarioMetrics.children.map(m => m.children[0].textContent);
+
+        // Select preset attempting to edit distance_ft on curved call-2
+        scenarioSelect.value = 'scen-curve-dist';
+        scenarioSelect.dispatchEvent('change');
+        const presetStatus = scenarioStatus.textContent;
+        const presetScenarioPaths = scenarioLayer.children.filter(c => c.tagName === 'path').length;
+
+        process.stdout.write(JSON.stringify({
+          initialRows,
+          beforePreviewD,
+          beforeStatus,
+          beforeMetrics,
+          afterEditPreviewD,
+          afterEditStatus,
+          afterEditEdited,
+          afterEditMetrics,
+          presetStatus,
+          presetScenarioPaths,
+        }));
+        """,
+    )
+    rows = dom["initialRows"]
+    # Straight line row: both editable
+    assert rows[0]["distDisabled"] is False
+    assert rows[0]["bearDisabled"] is False
+    # Tangent curve row: distance_ft disabled, start tangent bearing editable
+    assert rows[1]["distDisabled"] is True
+    assert rows[1]["distTitle"] == "Edit curve dimensions in the structured call editor."
+    assert rows[1]["bearDisabled"] is False
+    # Non-tangent curve row: both disabled
+    assert rows[2]["distDisabled"] is True
+    assert rows[2]["distTitle"] == "Edit curve dimensions in the structured call editor."
+    assert rows[2]["bearDisabled"] is True
+    assert (
+        rows[2]["bearTitle"]
+        == "Edit non-tangent or chord-oriented curve bearings in the structured call editor."
+    )
+    # Chord-oriented curve row: both disabled
+    assert rows[3]["distDisabled"] is True
+    assert rows[3]["distTitle"] == "Edit curve dimensions in the structured call editor."
+    assert rows[3]["bearDisabled"] is True
+    assert (
+        rows[3]["bearTitle"]
+        == "Edit non-tangent or chord-oriented curve bearings in the structured call editor."
+    )
+
+    # Editing tangent curve start-tangent bearing recomputes geometry
+    assert dom["afterEditEdited"] is True
+    assert dom["afterEditStatus"].startswith("Browser advisory")
+    assert dom["afterEditPreviewD"] is not None
+    assert dom["afterEditPreviewD"] != dom["beforePreviewD"]
+    assert dom["afterEditMetrics"] != dom["beforeMetrics"]
+
+    # Preset attempting to edit distance_ft on a curved call fails closed
+    assert (
+        dom["presetStatus"]
+        == "Unresolved browser scenario: Curve dimension edits require the structured call editor."
+    )
+    assert dom["presetScenarioPaths"] == 0
+
+    # Structured-draft edit title takes precedence when useStructured is true
+    structured_payload = _make_dashboard_payload(
+        calls,
+        edits=[
+            {
+                "call_id": "call-2",
+                "occurrence_id": "occ-arc",
+                "structured_input": {"geometry_type": "circular_arc"},
+            }
+        ],
+    )
+    structured_dom = _run_dashboard_dom(
+        structured_payload,
+        """
+        const row = callBody.rows[1];
+        const dist = row.querySelector('[data-field="distance_ft"]');
+        const bear = row.querySelector('[data-field="bearing_azimuth_deg_from_north"]');
+        process.stdout.write(JSON.stringify({
+          distDisabled: dist.disabled,
+          distTitle: dist.title,
+          bearDisabled: bear.disabled,
+          bearTitle: bear.title,
+        }));
+        """,
+    )
+    assert structured_dom == {
+        "distDisabled": True,
+        "distTitle": "Use the structured call editor for this draft.",
+        "bearDisabled": True,
+        "bearTitle": "Use the structured call editor for this draft.",
+    }
+
+
+def test_enhance_record_plot_unit_conversion_rotation_and_unplaced() -> None:
+    from mp_export.plot_svg import primitive_svg_path
+    from mp_models.plot import PlotPlacement
+    from mp_verify.plot import transform_point
+
+    radius = 50.0
+    delta = 210.0
+    arc_len = radius * math.radians(delta)
+    calls = [
+        DeedCall(
+            course=1, direction_text="N 0 E", bearing_azimuth_deg_from_north=0.0, distance_ft=100.0
+        ),
+        DeedCall(
+            course=2,
+            direction_text="large curve right",
+            bearing_azimuth_deg_from_north=0.0,
+            distance_ft=arc_len,
+            curve_dir="right",
+            radius_ft=radius,
+            delta_deg=delta,
+        ),
+        DeedCall(
+            course=3,
+            direction_text="S 90 W",
+            bearing_azimuth_deg_from_north=270.0,
+            distance_ft=25.0,
+        ),
+    ]
+    plot = prepare_plot(
+        PlotRequest(
+            calculation_id="calc-arc",
+            title="Arc parity test",
+            calls=tuple(PlotCall(id=f"call-{i + 1}", call=c) for i, c in enumerate(calls)),
+        )
+    )
+
+    # Case 1: international_ft -> m with non-zero rotation 37.5 deg
+    placement = PlotPlacement(
+        id="placed-metric",
+        calculation_id="calc-arc",
+        geometry_hash="a" * 64,
+        scene_id="scene-1",
+        rotation_deg=37.5,
+        translation=(500.0, 1200.0),
+        rationale="Metric rotated placement",
+    )
+    metric_payload = _make_dashboard_payload(
+        calls,
+        placements=[placement.model_dump(mode="json")],
+        scene_units="m",
+    )
+    metric_dom = _run_dashboard_dom(
+        metric_payload,
+        """
+        const scenarioPath = scenarioLayer.children.find(c => c.tagName === 'path');
+        process.stdout.write(JSON.stringify({
+          scenarioD: scenarioPath ? scenarioPath.attrs.d : null,
+          rotation: scenarioLayer.dataset.rotation,
+        }));
+        """,
+        record_units="m",
+    )
+    assert float(metric_dom["rotation"]) == 37.5
+    assert metric_dom["scenarioD"] is not None and " A " in metric_dom["scenarioD"]
+    py_arc_d, _ = primitive_svg_path(
+        plot.geometry.primitives[1],
+        lambda p: transform_point(p, placement, native_units="international_ft", scene_units="m"),
+    )
+    py_arc_nums = [float(x) for x in ("A " + py_arc_d.split(" A ", 1)[1]).split()[1:]]
+    js_arc_cmd = "A " + metric_dom["scenarioD"].split(" A ", 1)[1].split(" L ", 1)[0]
+    js_arc_nums = [float(x) for x in js_arc_cmd.split()[1:]]
+    assert js_arc_nums == pytest.approx(py_arc_nums, abs=1e-6)
+    # Radius converted to meters: 50 * 0.3048 = 15.24
+    assert js_arc_nums[0] == pytest.approx(50.0 * 0.3048, abs=1e-6)
+
+    # Case 2: placement == null (empty placements) and status == "unplaced"
+    for extra_placements in (
+        [],
+        [
+            {
+                "id": "unplaced-1",
+                "calculation_id": "calc-arc",
+                "geometry_hash": "a" * 64,
+                "scene_id": "scene-1",
+                "status": "unplaced",
+                "rotation_deg": 45.0,
+                "translation": [999.0, 999.0],
+                "rationale": "Unplaced",
+            }
+        ],
+    ):
+        unplaced_payload = _make_dashboard_payload(calls, placements=extra_placements)
+        unplaced_dom = _run_dashboard_dom(
+            unplaced_payload,
+            """
+            const scenarioPath = scenarioLayer.children.find(c => c.tagName === 'path');
+            process.stdout.write(JSON.stringify({
+              scenarioD: scenarioPath ? scenarioPath.attrs.d : null,
+              rotation: scenarioLayer.dataset.rotation,
+              translation: scenarioLayer.dataset.translation,
+            }));
+            """,
+        )
+        assert float(unplaced_dom["rotation"]) == 0.0
+        assert unplaced_dom["translation"] == "[0,0]"
+        py_native_arc_d, _ = primitive_svg_path(plot.geometry.primitives[1])
+        py_native_nums = [float(x) for x in ("A " + py_native_arc_d.split(" A ", 1)[1]).split()[1:]]
+        js_native_cmd = "A " + unplaced_dom["scenarioD"].split(" A ", 1)[1].split(" L ", 1)[0]
+        js_native_nums = [float(x) for x in js_native_cmd.split()[1:]]
+        assert js_native_nums == pytest.approx(py_native_nums, abs=1e-6)
+
+
+def test_two_180_deg_arcs_full_circle_area_parity() -> None:
+    radius = 50.0
+    arc_len = radius * math.pi
+    calls = [
+        DeedCall(
+            course=1,
+            direction_text="curve right first half",
+            bearing_azimuth_deg_from_north=0.0,
+            distance_ft=arc_len,
+            curve_dir="right",
+            radius_ft=radius,
+            delta_deg=180.0,
+        ),
+        DeedCall(
+            course=2,
+            direction_text="curve right second half",
+            bearing_azimuth_deg_from_north=180.0,
+            distance_ft=arc_len,
+            curve_dir="right",
+            radius_ft=radius,
+            delta_deg=180.0,
+        ),
+    ]
+    js = _assert_parity(calls)
+    assert js["misclosure_ft"] == pytest.approx(0.0, abs=1e-9)
+    assert js["area_sq_ft"] == pytest.approx(math.pi * radius**2, abs=1e-6)
+
+
+def test_non_tangent_radial_misleading_bearing_and_fail_closed_cases() -> None:
+    radius = 60.0
+    delta = 72.0
+    arc_len = radius * math.radians(delta)
+    # non_tangent=True + radial_bearing + misleading bearing_azimuth_deg_from_north (no chord_bearing)
+    calls = [
+        DeedCall(
+            course=1, direction_text="N 0 E", bearing_azimuth_deg_from_north=0.0, distance_ft=100.0
+        ),
+        DeedCall(
+            course=2,
+            direction_text="non-tangent curve left",
+            bearing_azimuth_deg_from_north=123.0,
+            distance_ft=arc_len,
+            curve_dir="left",
+            radius_ft=radius,
+            delta_deg=delta,
+            non_tangent=True,
+            radial_bearing="N 15°00'00\" W",
+        ),
+        DeedCall(
+            course=3, direction_text="S 0 E", bearing_azimuth_deg_from_north=180.0, distance_ft=90.0
+        ),
+    ]
+    _assert_parity(calls)
+
+    # Inherited tangent (bearing == null, non_tangent=False, no chord_bearing) fails closed
+    inherited_tangent_payload = {
+        "calculation": _canonical_calculation(),
+        "calls": [
+            {
+                "id": "c1",
+                "call": {
+                    "course": 1,
+                    "direction_text": "N 0 E",
+                    "bearing_azimuth_deg_from_north": 0.0,
+                    "distance_ft": 100.0,
+                },
+            },
+            {
+                "id": "c2",
+                "call": {
+                    "course": 2,
+                    "direction_text": "curve right",
+                    "bearing_azimuth_deg_from_north": None,
+                    "distance_ft": arc_len,
+                    "curve_dir": "right",
+                    "radius_ft": radius,
+                    "delta_deg": delta,
+                    "non_tangent": False,
+                },
+            },
+        ],
+    }
+    assert _run_js_throws(
+        "math.calculateScenario(input.calculation, input.calls)", inherited_tangent_payload
+    )
+
+    # Positive deflection mismatch (deflection > 0 yet deflection != delta / 2) fails closed
+    pos_deflection_mismatch = {
+        "calculation": _canonical_calculation(),
+        "calls": [
+            {
+                "id": "c1",
+                "call": {
+                    "course": 1,
+                    "direction_text": "N 0 E",
+                    "bearing_azimuth_deg_from_north": 0.0,
+                    "distance_ft": 100.0,
+                },
+            },
+            {
+                "id": "c2",
+                "call": {
+                    "course": 2,
+                    "direction_text": "curve right",
+                    "bearing_azimuth_deg_from_north": 0.0,
+                    "distance_ft": 50.0 * math.pi / 2.0,
+                    "curve_dir": "right",
+                    "radius_ft": 50.0,
+                    "delta_deg": 90.0,
+                    "chord_bearing": "N 30° E",
+                },
+            },
+        ],
+    }
+    assert _run_js_throws(
+        "math.calculateScenario(input.calculation, input.calls)", pos_deflection_mismatch
+    )
+
+
+def test_parse_quadrant_bearing_and_calculate_scenario_parity() -> None:
+    from mp_bearing.azimuth import bearing_to_azimuth
+
+    samples = [
+        "North 45° E",
+        "N 45º E",
+        'N 45° 30" E',
+        "N 45°30', 15\" E",
+    ]
+    for text in samples:
+        py_az = bearing_to_azimuth(text)
+        assert py_az is not None
+        js_q = _run_js("math.parseQuadrantBearing(input.text)", {"text": text})
+        assert js_q == pytest.approx(py_az, abs=1e-9)
+        js_b = _run_js("math.parseBearing(input.text)", {"text": text})
+        assert js_b == pytest.approx(py_az, abs=1e-9)
+
+        # Also verify calculateScenario parity when supplied via chord_bearing
+        calls = [
+            DeedCall(
+                course=1,
+                direction_text="N 0 E",
+                bearing_azimuth_deg_from_north=0.0,
+                distance_ft=100.0,
+            ),
+            DeedCall(
+                course=2,
+                direction_text="non-tangent curve right",
+                distance_ft=60.0 * math.radians(60.0),
+                curve_dir="right",
+                radius_ft=60.0,
+                delta_deg=60.0,
+                non_tangent=True,
+                chord_bearing=text,
+            ),
+            DeedCall(
+                course=3,
+                direction_text="S 90 W",
+                bearing_azimuth_deg_from_north=270.0,
+                distance_ft=50.0,
+            ),
+        ]
+        _assert_parity(calls)
+
+    # parseBearing still accepts bare numeric azimuths for straight-course workbench input
+    assert _run_js("math.parseBearing(input.text)", {"text": "45"}) == pytest.approx(45.0)
+
+    # parseQuadrantBearing and curve chord_bearing / radial_bearing reject bare numeric "45"
+    assert bearing_to_azimuth("45") is None
+    assert _run_js_throws("math.parseQuadrantBearing(input.text)", {"text": "45"})
+    for field in ("chord_bearing", "radial_bearing"):
+        bad_payload = {
+            "calculation": _canonical_calculation(),
+            "calls": [
+                {
+                    "id": "c1",
+                    "call": {
+                        "course": 1,
+                        "direction_text": "curve right",
+                        "distance_ft": 78.54,
+                        "curve_dir": "right",
+                        "radius_ft": 50.0,
+                        "delta_deg": 90.0,
+                        "non_tangent": True,
+                        field: "45",
+                    },
+                }
+            ],
+        }
+        assert _run_js_throws("math.calculateScenario(input.calculation, input.calls)", bad_payload)
