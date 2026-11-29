@@ -1,0 +1,140 @@
+"""Double-entry call comparison checks."""
+
+from __future__ import annotations
+
+from mp_models import DeedCall
+
+
+def _has_curve_fields(call: DeedCall) -> bool:
+    """True when the call states any curve measurement, even without a full curve."""
+    return (
+        any(
+            value is not None
+            for value in (
+                call.curve_dir,
+                call.radius_ft,
+                call.delta_deg,
+                call.arc_length_ft,
+                call.chord_length_ft,
+                call.chord_bearing,
+                call.radial_bearing,
+            )
+        )
+        or call.non_tangent
+    )
+
+
+def _compare_optional_float(
+    discrepancies: list[str],
+    course_num: int,
+    label: str,
+    value1: float | None,
+    value2: float | None,
+    tolerance: float = 0.01,
+    decimals: int = 2,
+) -> None:
+    if value1 is None and value2 is None:
+        return
+    if value1 is None or value2 is None:
+        discrepancies.append(f"Course {course_num}: {label} presence mismatch")
+        return
+    if abs(value1 - value2) > tolerance:
+        discrepancies.append(
+            f"Course {course_num}: {label} mismatch - {value1:.{decimals}f} vs {value2:.{decimals}f}"
+        )
+
+
+def _compare_curve_fields(
+    discrepancies: list[str], course_num: int, c1: DeedCall, c2: DeedCall
+) -> None:
+    if c1.curve_dir != c2.curve_dir:
+        discrepancies.append(f"Course {course_num}: Curve direction mismatch")
+
+    _compare_optional_float(discrepancies, course_num, "Radius", c1.radius_ft, c2.radius_ft)
+    _compare_optional_float(
+        discrepancies, course_num, "Delta", c1.delta_deg, c2.delta_deg, tolerance=0.0001, decimals=4
+    )
+    _compare_optional_float(
+        discrepancies, course_num, "Arc length", c1.arc_length_ft, c2.arc_length_ft
+    )
+    _compare_optional_float(
+        discrepancies, course_num, "Chord length", c1.chord_length_ft, c2.chord_length_ft
+    )
+
+    if c1.chord_bearing != c2.chord_bearing:
+        discrepancies.append(
+            f"Course {course_num}: Chord bearing mismatch - '{c1.chord_bearing}' vs '{c2.chord_bearing}'"
+        )
+    if c1.non_tangent != c2.non_tangent:
+        discrepancies.append(
+            f"Course {course_num}: Non-tangent flag mismatch - {c1.non_tangent} vs {c2.non_tangent}"
+        )
+    if c1.radial_bearing != c2.radial_bearing:
+        discrepancies.append(
+            f"Course {course_num}: Radial bearing mismatch - '{c1.radial_bearing}' vs '{c2.radial_bearing}'"
+        )
+
+
+def _compare_call_pair(
+    discrepancies: list[str], course_num: int, c1: DeedCall, c2: DeedCall
+) -> None:
+    if c1.bearing_quadrant != c2.bearing_quadrant:
+        discrepancies.append(
+            f"Course {course_num}: Bearing mismatch - '{c1.bearing_quadrant}' vs '{c2.bearing_quadrant}'"
+        )
+
+    az1 = c1.bearing_azimuth_deg_from_north
+    az2 = c2.bearing_azimuth_deg_from_north
+    if az1 is None or az2 is None:
+        if az1 != az2:
+            discrepancies.append(f"Course {course_num}: Azimuth presence mismatch")
+    elif abs((az1 - az2 + 180.0) % 360.0 - 180.0) > 0.0001:
+        discrepancies.append(f"Course {course_num}: Azimuth mismatch - {az1:.6f} vs {az2:.6f}")
+
+    _compare_optional_float(discrepancies, course_num, "Distance", c1.distance_ft, c2.distance_ft)
+
+    if c1.is_exception != c2.is_exception:
+        discrepancies.append(
+            f"Course {course_num}: Exception flag mismatch - {c1.is_exception} vs {c2.is_exception}"
+        )
+    if c1.is_tie_in != c2.is_tie_in:
+        discrepancies.append(
+            f"Course {course_num}: Tie-in flag mismatch - {c1.is_tie_in} vs {c2.is_tie_in}"
+        )
+    if c1.is_meander != c2.is_meander:
+        discrepancies.append(
+            f"Course {course_num}: Meander flag mismatch - {c1.is_meander} vs {c2.is_meander}"
+        )
+
+    curve1 = c1.is_curve()
+    curve2 = c2.is_curve()
+    if curve1 != curve2:
+        discrepancies.append(f"Course {course_num}: Curve geometry presence mismatch")
+
+    if c1.curve_type != c2.curve_type:
+        discrepancies.append(
+            f"Course {course_num}: Curve type mismatch - '{c1.curve_type}' vs '{c2.curve_type}'"
+        )
+
+    # A curve-less call may still carry stray curve fields.
+    if curve1 or curve2 or _has_curve_fields(c1) or _has_curve_fields(c2):
+        _compare_curve_fields(discrepancies, course_num, c1, c2)
+
+
+def compare_double_entry(calls1: list[DeedCall], calls2: list[DeedCall]) -> list[str]:
+    """Compare two entry sets for discrepancies (double-entry validation).
+
+    Args:
+        calls1: First set of calls.
+        calls2: Second set of calls.
+
+    Returns:
+        List of discrepancy messages.
+    """
+    if len(calls1) != len(calls2):
+        return [f"Different number of calls: {len(calls1)} vs {len(calls2)}"]
+
+    discrepancies: list[str] = []
+    for i, (c1, c2) in enumerate(zip(calls1, calls2, strict=False), start=1):
+        _compare_call_pair(discrepancies, i, c1, c2)
+    return discrepancies
