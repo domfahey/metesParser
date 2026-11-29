@@ -17,11 +17,17 @@ from typing import Any, Literal, cast
 
 from mp_bearing.azimuth import (
     azimuth_to_quadrant,
+    bearing_to_azimuth,
     parse_packed_dms,
     parse_quadrant_bearing,
     quadrant_to_azimuth,
 )
-from mp_bearing.curves import calculate_curve_properties
+from mp_bearing.curves import (
+    arc_length_tolerance_ft,
+    calculate_curve_properties,
+    chord_length_tolerance_ft,
+)
+from mp_bearing.deltas import calculate_deltas
 from mp_models import canonical_json, canonical_sha256
 from mp_models.comparison import ComparisonDescription, ComparisonRequest
 from mp_models.corridor import CorridorRequest
@@ -42,16 +48,18 @@ from mp_models.revisions import (
     RevisionSourceChange,
     bind_baseline,
 )
-from mp_verify.checks import tangent_chord_issue
+from mp_verify.checks import radial_chord_issue, radial_tangent_issue, tangent_chord_issue
 from mp_verify.comparison import compare_descriptions
 from mp_verify.plot import (
     prepare_plot,
     unit_factor,
     validate_prepared_plot,
 )
+from mp_verify.tangents import is_spiral, line_distance, start_tangent, stated_sweep_with_error
+from mp_verify.traverse import effective_indefinite
 
-from .dashboard import _load
 from .json_input import parse_json
+from .relative import _invalid_number, _unique_object
 
 
 def _number(raw: str, field: str) -> float:
@@ -362,30 +370,83 @@ def _supported_geometry(geometry: RevisionGeometry) -> bool:
     )
 
 
-def _ending_tangent(
-    previous: list[RevisionPreparedCall], foot_definition: LinearUnit
-) -> float | None:
-    if not previous or previous[-1].role != "boundary" or previous[-1].call is None:
+def _step_tangent(
+    call: DeedCall, current: tuple[float, float]
+) -> tuple[tuple[float, float], float] | Literal["skip"] | None:
+    """Advance one boundary call from ``current`` and return (end, exit_tangent_deg)."""
+    if call.is_tie_in:
+        return "skip"
+    if is_spiral(call) or call.is_chord_only_curve() or call.is_exception or call.is_meander:
         return None
-    # Every preceding displacement must resolve; never jump over excluded evidence.
-    if any(c.role != "boundary" or c.call is None for c in previous):
+    if effective_indefinite(call):
         return None
-    plot = prepare_plot(
-        PlotRequest(
-            title="Inherited orientation prerequisite",
-            calls=tuple(PlotCall(id=c.id, call=c.call) for c in previous),
-            foot_definition=foot_definition,
-        )
-    )
-    if plot.geometry.completeness != "complete" or not plot.geometry.primitives:
+    try:
+        if call.is_curve():
+            if call.radius_ft is None or call.curve_dir is None:
+                return None
+            props = calculate_curve_properties(
+                call.radius_ft, delta_deg=call.delta_deg, arc_length_ft=call.arc_length_ft
+            )
+            sweep = props["delta_deg"]
+            arc_ft = props["arc_length_ft"]
+            chord_ft = props["chord_length_ft"]
+            if sweep is None or arc_ft is None or chord_ft is None or sweep <= 0 or sweep > 360:
+                return None
+            _, delta_error = stated_sweep_with_error(call)
+            if (
+                call.delta_deg is not None
+                and call.arc_length_ft is not None
+                and abs(call.arc_length_ft - arc_ft)
+                > arc_length_tolerance_ft(call.radius_ft, sweep)
+            ):
+                return None
+            if call.chord_length_ft is not None and abs(
+                call.chord_length_ft - chord_ft
+            ) > chord_length_tolerance_ft(call.radius_ft, sweep, delta_error):
+                return None
+            sign = 1 if call.curve_dir == "right" else -1
+            if (
+                tangent_chord_issue(call) is not None
+                or radial_chord_issue(call) is not None
+                or radial_tangent_issue(call) is not None
+            ):
+                return None
+            if call.chord_bearing is not None:
+                chord = bearing_to_azimuth(call.chord_bearing)
+                if chord is None:
+                    return None
+                tangent = (chord - sign * sweep / 2) % 360
+            else:
+                orientation = start_tangent(call, sweep, None)
+                if orientation is None:
+                    return None
+                tangent = orientation
+            cx, cy = calculate_deltas(tangent + sign * 90, call.radius_ft)
+            if not (math.isfinite(current[0] + cx) and math.isfinite(current[1] + cy)):
+                return None
+            dx, dy = calculate_deltas(tangent + sign * sweep / 2, chord_ft)
+            end = (current[0] + dx, current[1] + dy)
+            if not (math.isfinite(end[0]) and math.isfinite(end[1])):
+                return None
+            expected = 2 * call.radius_ft * abs(math.sin(math.radians(sweep) / 2))
+            actual = math.hypot(end[0] - current[0], end[1] - current[1])
+            if abs(actual - expected) > min(1e-6, arc_ft * 1e-6):
+                return None
+            return end, (tangent + sign * sweep) % 360
+        bearing = call.bearing_azimuth_deg_from_north
+        if bearing is None:
+            return None
+        distance = line_distance(call)
+        dx, dy = calculate_deltas(bearing, distance)
+        end = (current[0] + dx, current[1] + dy)
+        if not (math.isfinite(end[0]) and math.isfinite(end[1])):
+            return None
+        actual = math.hypot(end[0] - current[0], end[1] - current[1])
+        if abs(actual - distance) > min(1e-6, distance * 1e-6):
+            return None
+        return end, math.degrees(math.atan2(end[0] - current[0], end[1] - current[1])) % 360
+    except (ValueError, OverflowError):
         return None
-    last = plot.geometry.primitives[-1]
-    if last.kind == "arc":
-        assert last.start_tangent_deg is not None and last.sweep_deg is not None
-        return (
-            last.start_tangent_deg + (1 if last.curve_dir == "right" else -1) * last.sweep_deg
-        ) % 360
-    return math.degrees(math.atan2(last.end[0] - last.start[0], last.end[1] - last.start[1])) % 360
 
 
 def _prepare_calls(
@@ -400,6 +461,11 @@ def _prepare_calls(
     output = []
     for tract in revision.tracts:
         previous: list[RevisionPreparedCall] = []
+        chain_valid = True
+        running_tangent: float | None = None
+        running_point: tuple[float, float] = (0.0, 0.0)
+        source_order = [c.id for c in bundle.calls if c.occurrence_id == tract.occurrence_id]
+        source_index_by_id = {cid: idx for idx, cid in enumerate(source_order)}
         calculations = [c for c in bundle.calculations if c.occurrence_id == tract.occurrence_id]
         definitions = {c.frame.foot_definition for c in calculations}
         foot = next(iter(definitions)) if len(definitions) == 1 else "unknown_ft"
@@ -435,21 +501,18 @@ def _prepare_calls(
             )
             if edit and edit.structured_input is not None and edit.action != "remove":
                 try:
-                    inherited = _ending_tangent(previous, foot)
-                    if (
-                        original is not None
-                        and edit.structured_input.get("orientation") == "inherited_tangent"
-                    ):
-                        source_order = [
-                            c.id for c in bundle.calls if c.occurrence_id == tract.occurrence_id
-                        ]
-                        source_index = source_order.index(cid)
-                        if (
-                            source_index == 0
-                            or not previous
-                            or previous[-1].id != source_order[source_index - 1]
-                        ):
-                            inherited = None
+                    inherited: float | None = None
+                    if edit.structured_input.get("orientation") == "inherited_tangent":
+                        if original is not None:
+                            source_index = source_index_by_id[cid]
+                            if (
+                                source_index > 0
+                                and previous
+                                and previous[-1].id == source_order[source_index - 1]
+                            ):
+                                inherited = running_tangent if chain_valid else None
+                        else:
+                            inherited = running_tangent if chain_valid else None
                     call, role = _structured_call(edit.structured_input, index, foot, inherited)
                 except ValueError as exc:
                     call = None
@@ -496,6 +559,17 @@ def _prepare_calls(
             output.append(prepared)
             if not prepared.removed:
                 previous.append(prepared)
+                if chain_valid:
+                    if prepared.role != "boundary" or prepared.call is None:
+                        chain_valid = False
+                        running_tangent = None
+                    else:
+                        step = _step_tangent(prepared.call, running_point)
+                        if step is None:
+                            chain_valid = False
+                            running_tangent = None
+                        elif step != "skip":
+                            running_point, running_tangent = step
     return tuple(output)
 
 
@@ -856,18 +930,14 @@ def _comparisons(
     return tuple(output)
 
 
-def import_revision(
+def _parse_revision_envelope(
     bundle: DashboardBundle,
     payload: DashboardRevision | dict[str, Any] | str | bytes,
     *,
     expected_revision_id: str | None = None,
     expected_generation: int | None = None,
-    last_valid: PreparedRevision | None = None,
-) -> PreparedRevision:
-    """Validate an envelope; domain-invalid form values remain an exact recoverable draft."""
+) -> DashboardRevision:
     if isinstance(payload, (str, bytes)):
-        from .relative import _invalid_number, _unique_object
-
         payload = parse_json(
             payload, object_pairs_hook=_unique_object, parse_constant=_invalid_number
         )
@@ -879,6 +949,24 @@ def import_revision(
     if expected_generation is not None and revision.generation != expected_generation:
         raise ValueError("Save generation is stale or mismatched")
     _validate_identities(bundle, revision)
+    return revision
+
+
+def import_revision(
+    bundle: DashboardBundle,
+    payload: DashboardRevision | dict[str, Any] | str | bytes,
+    *,
+    expected_revision_id: str | None = None,
+    expected_generation: int | None = None,
+    last_valid: PreparedRevision | None = None,
+) -> PreparedRevision:
+    """Validate an envelope; domain-invalid form values remain an exact recoverable draft."""
+    revision = _parse_revision_envelope(
+        bundle,
+        payload,
+        expected_revision_id=expected_revision_id,
+        expected_generation=expected_generation,
+    )
     values: dict[str, dict[str, Any]] = {}
     errors = []
     parsed = []
@@ -1119,25 +1207,33 @@ def publish_revision(
         "artifacts": {},
     }
     try:
-        # Validate before any writes. Parent lookup supplies independently labeled fallback.
-        prepared = import_revision(
+        # Validate envelope, root safety, and parent before creating directories or running replay once.
+        revision = _parse_revision_envelope(
             bundle,
             payload,
             expected_revision_id=expected_revision_id,
             expected_generation=expected_generation,
         )
-        revision = prepared.revision
         result.update(revision_id=revision.id, generation=revision.generation)
         root = Path(output_dir)
         if root.is_symlink():
             raise ValueError("Revision store must not be a symlink")
-        root.mkdir(parents=True, exist_ok=True)
-        if revision.parent_revision_id:
-            parent = load_revision(bundle, root / revision.parent_revision_id)
-            prepared = import_revision(bundle, revision, last_valid=parent)
+        parent = (
+            load_revision(bundle, root / revision.parent_revision_id)
+            if revision.parent_revision_id
+            else None
+        )
+        prepared = import_revision(
+            bundle,
+            revision,
+            expected_revision_id=expected_revision_id,
+            expected_generation=expected_generation,
+            last_valid=parent,
+        )
         directory = root / revision.id
         if directory.is_symlink():
             raise ValueError("Revision directory must not be a symlink")
+        root.mkdir(parents=True, exist_ok=True)
         directory.mkdir(exist_ok=True)
         _write_once(
             directory / "pending.json",
@@ -1181,10 +1277,10 @@ def publish_revision(
     return result
 
 
-def load_revision(
+def load_revision_with_bytes(
     bundle: DashboardBundle, directory: Path | str, *, _visited: frozenset[str] = frozenset()
-) -> PreparedRevision:
-    """Require a complete manifest and replay every artifact from the baseline."""
+) -> tuple[PreparedRevision, bytes, bytes]:
+    """Require a complete manifest, replay from baseline, and return validated raw bytes."""
     path = Path(directory)
     if path.is_symlink() or not path.is_dir():
         raise ValueError("Revision directory unavailable or unsafe")
@@ -1193,20 +1289,34 @@ def load_revision(
         raise ValueError("Revision publication incomplete: manifest is missing")
     if manifest_path.is_symlink():
         raise ValueError("Unsafe revision manifest")
-    manifest = _load(manifest_path)
+    manifest_bytes = manifest_path.read_bytes()
+    manifest_obj = parse_json(
+        manifest_bytes, object_pairs_hook=_unique_object, parse_constant=_invalid_number
+    )
     try:
-        manifest = RevisionManifest.model_validate(manifest).model_dump(mode="json")
+        manifest = RevisionManifest.model_validate(manifest_obj).model_dump(mode="json")
     except ValueError as exc:
         raise ValueError("Malformed revision manifest schema") from exc
+    if "revision.json" not in manifest["artifacts"]:
+        raise ValueError("Revision manifest is missing revision.json")
+    raw_artifacts: dict[str, bytes] = {}
     for name, digest in manifest["artifacts"].items():
         if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.:-]*\.json", name):
             raise ValueError("Unsafe revision artifact name")
         artifact = path / name
         if artifact.is_symlink() or not artifact.is_file():
             raise ValueError("Revision publication incomplete or unsafe artifact")
-        if hashlib.sha256(artifact.read_bytes()).hexdigest() != digest:
+        content = artifact.read_bytes()
+        if hashlib.sha256(content).hexdigest() != digest:
             raise ValueError("Revision artifact hash mismatch")
-    revision = DashboardRevision.model_validate(_load(path / "revision.json"))
+        raw_artifacts[name] = content
+    revision = DashboardRevision.model_validate(
+        parse_json(
+            raw_artifacts["revision.json"],
+            object_pairs_hook=_unique_object,
+            parse_constant=_invalid_number,
+        )
+    )
     if (
         revision.id != manifest["revision_id"]
         or revision.generation != manifest["generation"]
@@ -1226,6 +1336,14 @@ def load_revision(
     if set(expected) != set(manifest["artifacts"]):
         raise ValueError("Revision manifest artifact inventory mismatch")
     for name, data in expected.items():
-        if canonical_json(data).encode("utf-8") != (path / name).read_bytes():
+        if canonical_json(data).encode("utf-8") != raw_artifacts[name]:
             raise ValueError("Revision artifact differs from fresh deterministic replay")
+    return fresh, raw_artifacts["revision.json"], manifest_bytes
+
+
+def load_revision(
+    bundle: DashboardBundle, directory: Path | str, *, _visited: frozenset[str] = frozenset()
+) -> PreparedRevision:
+    """Require a complete manifest and replay every artifact from the baseline."""
+    fresh, _, _ = load_revision_with_bytes(bundle, directory, _visited=_visited)
     return fresh
