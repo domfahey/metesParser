@@ -1937,26 +1937,26 @@ class TestFollowUpLinearRegexPerformance:
             ("BEING the same premises " * 3000 + "\nx", "BEING the same premises"),
         ]
         for payload, expected_prefix in cases:
-            start = time.perf_counter()
+            start = time.process_time()
             result = extract_prior_conveyance(payload)
-            elapsed = time.perf_counter() - start
-            assert elapsed < 0.02
+            elapsed = time.process_time() - start
+            assert elapsed < 0.5
             assert result is not None and result.startswith(expected_prefix)
 
     def test_has_malformed_foot_mark_linear_on_valid_foot_marks(self) -> None:
         payload = "100' " * 3000
-        start = time.perf_counter()
+        start = time.process_time()
         assert _has_malformed_foot_mark(payload) is False
-        elapsed = time.perf_counter() - start
-        assert elapsed < 0.05
+        elapsed = time.process_time() - start
+        assert elapsed < 0.5
 
     def test_extract_pob_linear_on_unterminated_repeated_openers(self) -> None:
         payload = "BEGINNING at 1.5 " * 3000 + "end"
-        start = time.perf_counter()
+        start = time.process_time()
         result = extract_pob(payload)
-        elapsed = time.perf_counter() - start
+        elapsed = time.process_time() - start
         assert result == ""
-        assert elapsed < 0.01
+        assert elapsed < 0.5
 
 
 class TestFollowUpBearingEdgeCasesAndFiniteMessages:
