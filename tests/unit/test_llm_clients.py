@@ -270,7 +270,7 @@ def test_gemini_client_thought_only_candidates_do_not_touch_response_text(monkey
 
 def test_gemini_client_retry_exhaustion_with_backoff_and_real_sdk_types(monkeypatch):
     sleeps: list[float] = []
-    monkeypatch.setattr("metesparser.llm_clients.time.sleep", sleeps.append)
+    monkeypatch.setattr("mp_ocr.clients.time.sleep", sleeps.append)
 
     def handler(*, model, contents, config, client_error, server_error):
         raise server_error(503)
@@ -332,7 +332,7 @@ def test_gemini_client_failover_and_retry_with_real_sdk_api_errors(monkeypatch):
 
     seen: list[str] = []
     sleeps: list[float] = []
-    monkeypatch.setattr("metesparser.llm_clients.time.sleep", sleeps.append)
+    monkeypatch.setattr("mp_ocr.clients.time.sleep", sleeps.append)
 
     def fake_generate(*, model: str, contents: object, config: object) -> object:
         seen.append(model)
@@ -430,7 +430,7 @@ def test_openrouter_client_monolith_pdf_failover_and_missing_key(monkeypatch, tm
 
     calls: list[dict[str, object]] = []
     sleeps: list[float] = []
-    monkeypatch.setattr("metesparser.llm_clients.time.sleep", sleeps.append)
+    monkeypatch.setattr("mp_ocr.clients.time.sleep", sleeps.append)
 
     class FakeStatusError(Exception):
         def __init__(self, status_code: int) -> None:
@@ -708,7 +708,7 @@ def test_openrouter_client_json_decode_error_failover_and_exhaustion(monkeypatch
 
 def test_openrouter_client_status_retry_backoff_and_non_retryable(monkeypatch):
     sleeps: list[float] = []
-    monkeypatch.setattr("metesparser.llm_clients.time.sleep", sleeps.append)
+    monkeypatch.setattr("mp_ocr.clients.time.sleep", sleeps.append)
 
     # Non-retryable 400 raises immediately with no failover or sleep
     _, err_calls, status_error, _ = _install_fake_openrouter_openai(

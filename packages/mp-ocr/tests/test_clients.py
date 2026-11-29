@@ -1702,3 +1702,85 @@ def test_cached_client_write_failure_is_non_fatal_and_cleans_temp_file(
 
     monkeypatch.setattr(Path, "unlink", fail_tmp_unlink)
     assert cached.generate_text("prompt-2") == "fresh response"
+
+
+def test_read_pdf_enforces_regular_file_non_empty_and_max_size(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import mp_ocr.clients as clients_mod
+    from mp_ocr.clients import _read_pdf
+
+    assert getattr(clients_mod, "_MAX_PDF_BYTES", None) == 50 * 1024 * 1024
+
+    # Missing file -> FileNotFoundError
+    with pytest.raises(FileNotFoundError, match="PDF not found"):
+        _read_pdf(str(tmp_path / "missing.pdf"))
+
+    # Directory -> ValueError (not a regular file)
+    pdf_dir = tmp_path / "not_a_file.pdf"
+    pdf_dir.mkdir()
+    with pytest.raises(ValueError, match="PDF path is not a regular file"):
+        _read_pdf(str(pdf_dir))
+
+    # Empty 0-byte PDF -> ValueError
+    empty_pdf = tmp_path / "empty.pdf"
+    empty_pdf.write_bytes(b"")
+    with pytest.raises(ValueError, match="PDF file is empty: empty.pdf"):
+        _read_pdf(str(empty_pdf))
+
+    # Oversized PDF -> ValueError before reading bytes into memory
+    big_pdf = tmp_path / "big.pdf"
+    big_pdf.write_bytes(b"%PDF-1.4\n" + b"x" * 32)
+    monkeypatch.setattr(clients_mod, "_MAX_PDF_BYTES", 16)
+    read_called = False
+    orig_read_bytes = Path.read_bytes
+
+    def _guard_read_bytes(self: Path) -> bytes:
+        nonlocal read_called
+        if self == big_pdf:
+            read_called = True
+        return orig_read_bytes(self)
+
+    monkeypatch.setattr(Path, "read_bytes", _guard_read_bytes)
+    with pytest.raises(
+        ValueError, match=r"PDF file big\.pdf \(\d+ bytes\) exceeds maximum size of 16 bytes"
+    ):
+        _read_pdf(str(big_pdf))
+    assert read_called is False
+
+    # Boundary: size == _MAX_PDF_BYTES is accepted; TOCTOU empty read is rejected
+    monkeypatch.setattr(clients_mod, "_MAX_PDF_BYTES", big_pdf.stat().st_size)
+    monkeypatch.setattr(Path, "read_bytes", orig_read_bytes)
+    name, data = _read_pdf(str(big_pdf))
+    assert name == "big.pdf"
+    assert len(data) == big_pdf.stat().st_size
+
+    monkeypatch.setattr(Path, "read_bytes", lambda _self: b"")
+    with pytest.raises(ValueError, match="PDF file is empty: big.pdf"):
+        _read_pdf(str(big_pdf))
+
+
+def test_clients_and_cache_reject_invalid_pdf_paths(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import mp_ocr.clients as clients_mod
+
+    _install_fake_openai(monkeypatch)
+    client = OpenAIClient(api_key="sk-secret")
+
+    empty_pdf = tmp_path / "empty.pdf"
+    empty_pdf.write_bytes(b"")
+    with pytest.raises(ValueError, match="PDF file is empty"):
+        client.generate_text_with_pdf("read", str(empty_pdf))
+
+    pdf_dir = tmp_path / "dir.pdf"
+    pdf_dir.mkdir()
+    with pytest.raises(ValueError, match="not a regular file"):
+        client.generate_text_with_pdf("read", str(pdf_dir))
+
+    normal_pdf = tmp_path / "normal.pdf"
+    normal_pdf.write_bytes(b"%PDF-1.4\n1234567890")
+    cached = CachedLLMClient(client, cache_dir=tmp_path / "cache")
+    monkeypatch.setattr(clients_mod, "_MAX_PDF_BYTES", 8)
+    with pytest.raises(ValueError, match="exceeds maximum size"):
+        cached.generate_text_with_pdf("read", str(normal_pdf))

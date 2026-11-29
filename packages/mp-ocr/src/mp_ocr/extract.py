@@ -38,6 +38,17 @@ from .preprocessing import count_pdf_pages, preprocess_pdf_pages_for_ocr, valida
 
 logger = structlog.get_logger(__name__)
 
+_ORIGINAL_PREPROCESS_PDF_PAGES: Any = preprocess_pdf_pages_for_ocr
+
+
+def _resolve_preprocess_pdf_pages() -> Any:
+    """Honor patches on ``mp_ocr.extract`` or top-level ``mp_ocr``."""
+    if preprocess_pdf_pages_for_ocr is not _ORIGINAL_PREPROCESS_PDF_PAGES:
+        return preprocess_pdf_pages_for_ocr
+    import mp_ocr
+
+    return mp_ocr.preprocess_pdf_pages_for_ocr
+
 
 # ---------------------------------------------------------------------------
 # Module-level confidence scorer (was PDFProcessor._compute_llm_confidence)
@@ -660,9 +671,37 @@ class PDFProcessor:
         )
         if cache_enabled:
             resolved_cache_dir = cache_dir or Path(os.getenv("METESPARSER_CACHE_DIR", ".cache/llm"))
-            self.client = CachedLLMClient(
+            self.client = self._cached_client_class()(
                 self._unwrap_client(self.client), cache_dir=resolved_cache_dir
             )
+
+    def _client_classes(self) -> tuple[Any, Any, Any]:
+        """Return ``(OpenAIClient, GeminiClient, OpenRouterClient)`` classes."""
+        return OpenAIClient, GeminiClient, OpenRouterClient
+
+    def _cached_client_class(self) -> Any:
+        """Return the ``CachedLLMClient`` wrapper class."""
+        return CachedLLMClient
+
+    def _provider_name_for(self, client: object) -> str:
+        """Infer canonical provider name from an unwrapped client instance."""
+        openai_cls, gemini_cls, openrouter_cls = self._client_classes()
+        for candidate, name in (
+            (openai_cls, "openai"),
+            (gemini_cls, "gemini"),
+            (openrouter_cls, "openrouter"),
+        ):
+            if isinstance(candidate, type) and isinstance(client, candidate):
+                return name
+        return "unknown"
+
+    @staticmethod
+    def _parse_prompt_yaml(prompt_name: str, prompt_text: str) -> dict[str, Any]:
+        """Parse and validate a YAML prompt document as a mapping."""
+        prompt_config = yaml.safe_load(prompt_text)
+        if not isinstance(prompt_config, dict):
+            raise ValueError(f"Prompt file '{prompt_name}' did not contain a mapping")
+        return cast(dict[str, Any], prompt_config)
 
     def _load_prompt(self, prompt_name: str) -> dict[str, Any]:
         """Load a prompt from YAML file.
@@ -700,12 +739,7 @@ class PDFProcessor:
                 f"Prompt file not found for '{prompt_name}' in configured prompt locations"
             )
 
-        prompt_config = yaml.safe_load(prompt_text)
-
-        if not isinstance(prompt_config, dict):
-            raise ValueError(f"Prompt file '{prompt_name}' did not contain a mapping")
-
-        return cast(dict[str, Any], prompt_config)
+        return self._parse_prompt_yaml(prompt_name, prompt_text)
 
     def extract_text_from_pdf(self, pdf_path: str, *, audit: bool = False) -> str:
         """Extract all text from a PDF using the configured LLM provider."""
@@ -843,7 +877,7 @@ class PDFProcessor:
                     batch_pages = list(
                         range(batch_start + 1, min(batch_start + batch_size, total_pages) + 1)
                     )
-                    batch = preprocess_pdf_pages_for_ocr(
+                    batch = _resolve_preprocess_pdf_pages()(
                         pdf_path,
                         Path(tmpdir),
                         pages=batch_pages,
@@ -1032,7 +1066,7 @@ class PDFProcessor:
                 def _get_page_pngs(target_pages: list[int]) -> list[Path]:
                     missing = [p for p in target_pages if p not in page_cache]
                     if missing:
-                        new_pngs = preprocess_pdf_pages_for_ocr(
+                        new_pngs = _resolve_preprocess_pdf_pages()(
                             pdf_path,
                             active_dir,
                             pages=missing,
@@ -1128,15 +1162,7 @@ class PDFProcessor:
         if self._audit_stage_records is None:
             return
         inner = self._unwrap_client(self.client)
-        provider = (
-            "openai"
-            if isinstance(inner, OpenAIClient)
-            else "gemini"
-            if isinstance(inner, GeminiClient)
-            else "openrouter"
-            if isinstance(inner, OpenRouterClient)
-            else "unknown"
-        )
+        provider = self._provider_name_for(inner)
         model = self._get_model_name()
         self._audit_stage_records.append(
             LLMStageRecord(
@@ -1187,6 +1213,7 @@ class PDFProcessor:
         normalized_text: str,
         distance_unit: str,
         parser_version: str = "unknown",
+        llm_stages: Sequence[LLMStageRecord] | None = None,
     ) -> Any:
         """Build an ``AuditContext`` populated with run metadata and extraction record.
 
@@ -1196,22 +1223,17 @@ class PDFProcessor:
             normalized_text: Normalised legal description text.
             distance_unit: Resolved distance unit string.
             parser_version: Caller-provided version string (e.g. ``metesparser.__version__``).
+            llm_stages: Optional explicit stage records (defaults to collected processor stages).
         """
         from mp_models import AuditContext, ExtractionRecord, RunMetadata
 
         inner = self._unwrap_client(self.client)
-        if isinstance(inner, OpenAIClient):
-            llm_provider = "openai"
-        elif isinstance(inner, GeminiClient):
-            llm_provider = "gemini"
-        elif isinstance(inner, OpenRouterClient):
-            llm_provider = "openrouter"
-        else:
-            llm_provider = "unknown"
-
+        llm_provider = self._provider_name_for(inner)
         llm_model = self._get_model_name()
         prompt_hash = self._compute_prompt_hash("normalize_text")
         log_level = os.getenv("METESPARSER_LOG_LEVEL") or os.getenv("LOG_LEVEL") or "INFO"
+        cached_cls = self._cached_client_class()
+        cache_enabled = isinstance(cached_cls, type) and isinstance(self.client, cached_cls)
 
         run_metadata = RunMetadata(
             parser_version=parser_version,
@@ -1220,7 +1242,7 @@ class PDFProcessor:
             prompt_hash=prompt_hash,
             timestamp_utc=datetime.now(UTC),
             source_pdf=Path(pdf_path).name,
-            cache_enabled=isinstance(self.client, CachedLLMClient),
+            cache_enabled=cache_enabled,
             config={
                 "closure_tolerance_ft": 0.01,
                 "distance_unit": distance_unit,
@@ -1231,13 +1253,16 @@ class PDFProcessor:
         ctx = AuditContext(run_metadata=run_metadata)
 
         llm_confidence, confidence_signals = compute_llm_confidence(normalized_text)
+        stages = (
+            list(llm_stages) if llm_stages is not None else list(self._audit_stage_records or [])
+        )
 
         ctx.extraction_record = ExtractionRecord(
             raw_llm_response=legal_desc_text,
             normalized_text=normalized_text,
             llm_confidence=llm_confidence,
             confidence_signals=confidence_signals,
-            llm_stages=list(self._audit_stage_records or []),
+            llm_stages=stages,
         )
         self._audit_stage_records = None
 
@@ -1276,12 +1301,13 @@ class PDFProcessor:
 
     def _create_client(self, provider: str | None) -> BaseLLMClient:
         provider_name = (provider or os.getenv("METESPARSER_LLM_PROVIDER") or "openai").lower()
+        openai_cls, gemini_cls, openrouter_cls = self._client_classes()
 
         try:
             if provider_name == "openai":
-                return OpenAIClient(api_key=self._configured_api_key)
+                return cast(BaseLLMClient, openai_cls(api_key=self._configured_api_key))
             if provider_name == "gemini":
-                return GeminiClient(api_key=self._configured_api_key)
+                return cast(BaseLLMClient, gemini_cls(api_key=self._configured_api_key))
             if provider_name == "openrouter":
                 openrouter_kwargs: dict[str, Any] = {"api_key": self._configured_api_key}
                 if or_model := (os.getenv("OPENROUTER_MODEL") or "").strip():
@@ -1300,7 +1326,7 @@ class PDFProcessor:
                         openrouter_kwargs["reasoning_effort"] = None
                     else:
                         openrouter_kwargs["reasoning_effort"] = or_effort
-                return OpenRouterClient(**openrouter_kwargs)
+                return cast(BaseLLMClient, openrouter_cls(**openrouter_kwargs))
         except LLMClientError as exc:
             raise ValueError(str(exc)) from exc
 

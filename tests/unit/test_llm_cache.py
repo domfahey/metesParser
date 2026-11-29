@@ -272,7 +272,7 @@ def test_write_cache_swallows_replace_and_temp_unlink_oserror(
             raise OSError("permission denied")
         orig_unlink(self, missing_ok=missing_ok)
 
-    monkeypatch.setattr("metesparser.llm_cache.os.replace", _fail_replace)
+    monkeypatch.setattr("mp_ocr.cache.os.replace", _fail_replace)
     monkeypatch.setattr(Path, "unlink", _fail_tmp_unlink)
 
     assert cached.generate_text("prompt") == "live result"

@@ -36,11 +36,27 @@ def _has_invalid_header_chars(value: str) -> bool:
     return not value.isascii() or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value)
 
 
-def _read_pdf(pdf_path: str) -> tuple[str, bytes]:
+_MAX_PDF_BYTES = 50 * 1024 * 1024
+
+
+def _read_pdf(pdf_path: str | Path) -> tuple[str, bytes]:
     path = Path(pdf_path)
     if not path.exists():
         raise FileNotFoundError(f"PDF not found at {pdf_path}")
-    return path.name, path.read_bytes()
+    if not path.is_file():
+        raise ValueError(f"PDF path is not a regular file: {pdf_path}")
+    file_size = path.stat().st_size
+    if file_size == 0:
+        raise ValueError(f"PDF file is empty: {path.name}")
+    if file_size > _MAX_PDF_BYTES:
+        raise ValueError(
+            f"PDF file {path.name} ({file_size} bytes) exceeds maximum size "
+            f"of {_MAX_PDF_BYTES} bytes"
+        )
+    data = path.read_bytes()
+    if not data:
+        raise ValueError(f"PDF file is empty: {path.name}")
+    return path.name, data
 
 
 _IMAGE_MIME_TYPES: dict[str, str] = {

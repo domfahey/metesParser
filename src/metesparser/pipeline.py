@@ -115,16 +115,6 @@ def _call_process_deed_pdf(processor: Any, pdf_path: str, *, audit: bool) -> Any
 
 def _infer_processor_provider(processor: Any, fallback: str | None) -> str | None:
     """Infer the real provider of *processor*'s client so injected clients do not collide with default ``provider='openai'``."""
-    from mp_ocr.clients import (
-        GeminiClient as PkgGeminiClient,
-    )
-    from mp_ocr.clients import (
-        OpenAIClient as PkgOpenAIClient,
-    )
-    from mp_ocr.clients import (
-        OpenRouterClient as PkgOpenRouterClient,
-    )
-
     from .llm_clients import GeminiClient, OpenAIClient, OpenRouterClient
 
     raw = getattr(processor, "client", None)
@@ -134,11 +124,11 @@ def _infer_processor_provider(processor: Any, fallback: str | None) -> str | Non
         raw = getattr(raw, "_client", None)
     if raw is None:
         return fallback
-    if isinstance(raw, (OpenRouterClient, PkgOpenRouterClient)):
+    if isinstance(raw, OpenRouterClient):
         return "openrouter"
-    if isinstance(raw, (OpenAIClient, PkgOpenAIClient)):
+    if isinstance(raw, OpenAIClient):
         return "openai"
-    if isinstance(raw, (GeminiClient, PkgGeminiClient)):
+    if isinstance(raw, GeminiClient):
         return "gemini"
     return fallback
 
