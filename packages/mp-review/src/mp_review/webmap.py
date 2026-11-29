@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal, cast
 
 from mp_models import canonical_sha256
@@ -49,6 +49,7 @@ from .webmap_projection import WebMapProjection, WebMapUnavailable, build_web_ma
 class PreparedWebMap:
     artifact: WebMapArtifact
     assets: tuple[tuple[str, bytes], ...] = ()
+    context: WebMapContext | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass
@@ -373,7 +374,11 @@ def require_area(projection: WebMapProjection, extent: Extent | None) -> None:
 
 
 def prepare_web_map(
-    prepared: WebMapInput, *, scene_id: str, options: WebMapOptions
+    prepared: WebMapInput,
+    *,
+    scene_id: str,
+    options: WebMapOptions,
+    context: WebMapContext | None = None,
 ) -> PreparedWebMap:
     """Prepare bounded display evidence after fresh canonical and raster validation.
 
@@ -382,7 +387,10 @@ def prepare_web_map(
     ``(relative PNG path, exact PNG bytes)`` pairs.
     """
     options = WebMapOptions.model_validate(options.model_dump(mode="json"))
-    context = normalize_web_map_context(prepared)
+    if context is None:
+        context = normalize_web_map_context(prepared)
+    elif not isinstance(context, WebMapContext):
+        raise TypeError("context must be a WebMapContext")
     scenes = {s.id: s for s in context.scenes}
     if scene_id not in scenes:
         raise ValueError("Requested web-map scene does not exist")
@@ -547,4 +555,5 @@ def prepare_web_map(
             bounds=bounds,
         ),
         assets=tuple(assets),
+        context=context,
     )

@@ -587,13 +587,14 @@ def _description_comparison_section(prepared: PreparedDashboard) -> str:
     )
 
 
-def render_dashboard(prepared: PreparedDashboard) -> str:
+def render_dashboard(prepared: PreparedDashboard, *, prevalidated: bool = False) -> str:
     """Render a prepared dashboard reproducibly without reading external assets.
 
     Fresh validation rejects invalid references, unsafe image URIs, stale stage
     hashes and results that disagree with the deterministic calculation stage.
     """
-    prepared = validate_prepared_dashboard(prepared)
+    if not prevalidated:
+        prepared = validate_prepared_dashboard(prepared)
     bundle = prepared.bundle
     payload = prepared.model_dump(mode="json", exclude={"manifest": {"cache_reused"}})
     payload["revision_template"] = revision_template(bundle).model_dump(mode="json")

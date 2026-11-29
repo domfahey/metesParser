@@ -17,7 +17,12 @@ from mp_models.raster import RasterLayer
 from mp_models.webmap import WebMapOptions, WebMapProjectionRecord, WebMapRaster
 
 from .raster_registration import SUPPORTED_RASTER_FORMATS, transform_pixel, validate_raster_layer
-from .webmap_projection import WebMapProjection, WebMapUnavailable, build_web_map_projection
+from .webmap_projection import (
+    WebMapProjection,
+    WebMapUnavailable,
+    build_web_map_projection,
+    proj_database_sha256,
+)
 
 
 @dataclass(frozen=True)
@@ -153,7 +158,7 @@ def prepare_web_map_raster(
     except ValueError as exc:
         # Legacy layers saved before orientation was enforced: omit with a reason, never warp.
         raise WebMapUnavailable("raster_orientation", str(exc)) from exc
-    validate_raster_layer(layer, scene)
+    validated_image = validate_raster_layer(layer, scene)
     xmin, ymin, xmax, ymax = _bounds(layer, projection, options)
     resolution = options.raster_pixel_size_m
     if not all(math.isfinite(v) for v in (xmin, ymin, xmax, ymax)) or xmin >= xmax or ymin >= ymax:
@@ -195,10 +200,16 @@ def prepare_web_map_raster(
         )
     a, b, c, d, e, f = layer.registration.matrix
     source_affine = Affine(a, b, c - 0.5 * a - 0.5 * b, d, e, f - 0.5 * d - 0.5 * e)
-    data = base64.b64decode(layer.data_base64, validate=True)
     try:
-        with Image.open(BytesIO(data), formats=SUPPORTED_RASTER_FORMATS) as image:
-            rgba = np.asarray(image.convert("RGBA"), dtype="float32") / 255.0
+        if validated_image is not None:
+            try:
+                rgba = np.asarray(validated_image.convert("RGBA"), dtype="float32") / 255.0
+            finally:
+                validated_image.close()
+        else:
+            data = base64.b64decode(layer.data_base64, validate=True)
+            with Image.open(BytesIO(data), formats=SUPPORTED_RASTER_FORMATS) as image:
+                rgba = np.asarray(image.convert("RGBA"), dtype="float32") / 255.0
         # Interpolate premultiplied colors and opacity independently. Hidden RGB
         # in transparent source pixels cannot create dark or colored fringes.
         rgba[:, :, :3] *= rgba[:, :, 3:4]
@@ -240,9 +251,7 @@ def prepare_web_map_raster(
         for directory in get_proj_data_search_paths():
             database = Path(directory) / "proj.db"
             if database.is_file():
-                versions.append(
-                    ("proj_database_sha256", hashlib.sha256(database.read_bytes()).hexdigest())
-                )
+                versions.append(("proj_database_sha256", proj_database_sha256(database)))
                 break
     except Exception as exc:
         raise WebMapUnavailable(

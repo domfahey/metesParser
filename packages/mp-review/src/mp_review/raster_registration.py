@@ -6,8 +6,13 @@ import base64
 import hashlib
 import math
 import warnings
+import zlib
 from collections.abc import Sequence
 from io import BytesIO
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from PIL.Image import Image as PILImage
 
 from mp_models.plot import XY, MapSource, PlotScene
 from mp_models.raster import (
@@ -114,14 +119,31 @@ def fit_affine(controls: tuple[RasterControl, ...]) -> RasterRegistration:
     return initial
 
 
-def image_layer(
+def _verify_png_chunks(data: bytes) -> None:
+    """Verify PNG chunk CRCs and IEND termination without reopening Pillow."""
+    offset = 8
+    total = len(data)
+    while offset + 12 <= total:
+        length = int.from_bytes(data[offset : offset + 4], "big")
+        end = offset + 8 + length
+        if end + 4 > total:
+            raise ValueError("truncated PNG file")
+        chunk_type = data[offset + 4 : offset + 8]
+        expected_crc = int.from_bytes(data[end : end + 4], "big")
+        if (zlib.crc32(data[offset + 4 : end]) & 0xFFFFFFFF) != expected_crc:
+            raise ValueError(f"broken PNG file (bad checksum in {chunk_type!r})")
+        offset = end + 4
+        if chunk_type == b"IEND":
+            return
+    raise ValueError("truncated PNG file")
+
+
+def _decode_checked_raster(
     data: bytes,
     *,
     scene: PlotScene,
-    registration: RasterRegistration,
-    filename: str,
     allow_legacy_orientation: bool = False,
-) -> tuple[RasterLayer, MapSource]:
+) -> tuple[str, int, int, str, PILImage]:
     if len(data) > 20 * 1024 * 1024:
         raise ValueError("Raster exceeds 20 MiB limit")
     if scene.units == "unknown_ft":
@@ -134,8 +156,6 @@ def image_layer(
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
             with Image.open(BytesIO(data), formats=SUPPORTED_RASTER_FORMATS) as image:
-                image.verify()
-            with Image.open(BytesIO(data), formats=SUPPORTED_RASTER_FORMATS) as image:
                 if image.format not in SUPPORTED_RASTER_FORMATS:
                     raise ValueError("Only PNG/JPEG/WebP images are supported")
                 if getattr(image, "n_frames", 1) != 1:
@@ -145,18 +165,36 @@ def image_layer(
                     raise ValueError("Raster dimensions exceed import limit")
                 if not allow_legacy_orientation and image_orientation(data) not in (None, 1):
                     raise ValueError(RASTER_ORIENTATION_MESSAGE)
+                if image.format == "PNG":
+                    _verify_png_chunks(data)
                 image.load()
                 mime = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp"}[
                     image.format
                 ]
+                loaded = image.copy()
     except UnidentifiedImageError as exc:
         raise ValueError(
             f"Invalid raster content: {exc}; only PNG/JPEG/WebP images are supported"
         ) from exc
     except Exception as exc:
         raise ValueError(f"Invalid raster content: {exc}") from exc
-    digest = hashlib.sha256(data).hexdigest()
+    return mime, width, height, hashlib.sha256(data).hexdigest(), loaded
+
+
+def image_layer(
+    data: bytes,
+    *,
+    scene: PlotScene,
+    registration: RasterRegistration,
+    filename: str,
+    allow_legacy_orientation: bool = False,
+) -> tuple[RasterLayer, MapSource]:
+    mime, width, height, digest, loaded = _decode_checked_raster(
+        data, scene=scene, allow_legacy_orientation=allow_legacy_orientation
+    )
+    loaded.close()
     source_id = f"map-{digest[:16]}"
+    encoded_data = base64.b64encode(data).decode()
     layer = RasterLayer.model_validate(
         {
             "id": f"raster-{digest[:16]}",
@@ -167,7 +205,7 @@ def image_layer(
             "width": width,
             "height": height,
             "sha256": digest,
-            "data_base64": base64.b64encode(data).decode(),
+            "data_base64": encoded_data,
             "registration": registration,
         }
     )
@@ -177,7 +215,7 @@ def image_layer(
         filename=filename,
         sha256=digest,
         native_units="pixel",
-        data_base64=base64.b64encode(data).decode(),
+        data_base64=encoded_data,
         processing_history=(
             "Supplied scan; integer pixel centers; affine calibration is approximate, not survey accuracy.",
         ),
@@ -187,11 +225,12 @@ def image_layer(
 
 def validate_raster_layer(
     layer: RasterLayer, scene: PlotScene, *, allow_legacy_orientation: bool = False
-) -> None:
+) -> Any:
     """Freshly decode a supplied layer and validate its derived registration outputs.
 
     ``allow_legacy_orientation`` lets renderers that omit EXIF-rotated rasters (saved before
     import-time enforcement) report an omission instead of failing the whole stage.
+    Returns the decoded, loaded Pillow image so downstream callers can reuse it directly.
     """
     if layer.scene_id != scene.id:
         raise ValueError("Raster scene reference mismatch")
@@ -209,17 +248,16 @@ def validate_raster_layer(
         or layer.registration.checkpoint_rms != registration.checkpoint_rms
     ):
         raise ValueError("Raster registration residuals do not match controls")
-    decoded, _ = image_layer(
-        base64.b64decode(layer.data_base64, validate=True),
-        scene=scene,
-        registration=registration,
-        filename=layer.label,
-        allow_legacy_orientation=allow_legacy_orientation,
+    raw = base64.b64decode(layer.data_base64, validate=True)
+    mime, width, height, digest, loaded = _decode_checked_raster(
+        raw, scene=scene, allow_legacy_orientation=allow_legacy_orientation
     )
-    if (decoded.width, decoded.height, decoded.mime_type, decoded.sha256) != (
+    if (width, height, mime, digest) != (
         layer.width,
         layer.height,
         layer.mime_type,
         layer.sha256,
     ):
+        loaded.close()
         raise ValueError("Raster declared dimensions/MIME/hash do not match decoded content")
+    return loaded

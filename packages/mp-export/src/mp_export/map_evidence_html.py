@@ -6,7 +6,7 @@ import html
 import json
 
 from mp_models.webmap import StandaloneWebMapInput
-from mp_verify.webmap import normalize_web_map_context
+from mp_verify.webmap import WebMapContext, normalize_web_map_context
 
 from .plot_html import render_plot
 from .raster_guard import RASTER_ORIENTATION_REASON, raster_orientation_omission
@@ -20,14 +20,19 @@ def _metadata(value: object) -> str:
     return "<pre>" + _escape(json.dumps(value, ensure_ascii=False, indent=2)) + "</pre>"
 
 
-def render_map_evidence(prepared: StandaloneWebMapInput) -> str:
+def render_map_evidence(
+    prepared: StandaloneWebMapInput, *, context: WebMapContext | None = None
+) -> str:
     """Render retained scans, metadata and shared local plots without external loads.
 
     Supplied inputs are validated through the shared display math before rendering.
     Source references are preserved; no source pages or reading status are invented.
     """
-    prepared = StandaloneWebMapInput.model_validate(prepared.model_dump())
-    context = normalize_web_map_context(prepared)
+    if context is None:
+        prepared = StandaloneWebMapInput.model_validate(prepared.model_dump())
+        context = normalize_web_map_context(prepared)
+    elif not isinstance(context, WebMapContext):
+        raise TypeError("context must be a WebMapContext")
     plots = "".join(
         f"<section><h2>{_escape(plot.request.title)}</h2>"
         f'<iframe title="Local plot: {_escape(plot.request.title)}" '

@@ -197,7 +197,7 @@ def dashboard_file(
         )
         directory.mkdir(parents=True, exist_ok=False)
         prepared = prepare_dashboard(bundle, cache_dir=cache_dir)
-        output = render_dashboard(prepared)
+        output = render_dashboard(prepared, prevalidated=True)
         render_manifest = {
             "renderer_sha256": renderer_fingerprint(),
             "html_sha256": hashlib.sha256(output.encode("utf-8")).hexdigest(),
@@ -235,13 +235,20 @@ def dashboard_file(
                 online_renderer_fingerprint,
                 render_online_map,
             )
+            from mp_verify.webmap import normalize_web_map_context
 
             from .webmap import prepare_web_map
 
+            context = normalize_web_map_context(prepared, prevalidated=True)
             web_map = prepare_web_map(
-                prepared, scene_id=online_map.scene_id, options=online_map.display
+                prepared,
+                scene_id=online_map.scene_id,
+                options=online_map.display,
+                context=context,
             )
-            online_html = render_online_map(prepared, web_map.artifact, view=online_map.view)
+            online_html = render_online_map(
+                prepared, web_map.artifact, view=online_map.view, context=web_map.context
+            )
             request_data = online_map.model_dump(mode="json")
             display_data = web_map.artifact.model_dump(mode="json")
             artifacts.update(

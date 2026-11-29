@@ -142,12 +142,19 @@ def _json(value: object) -> str:
 
 
 def render_online_map(
-    prepared: WebMapInput, artifact: WebMapArtifact, *, view: MapboxViewOptions
+    prepared: WebMapInput,
+    artifact: WebMapArtifact,
+    *,
+    view: MapboxViewOptions,
+    context: WebMapContext | None = None,
 ) -> str:
     """Validate stage identities, serialize evidence, and render without GIS work."""
-    artifact = validate_web_map_artifact(prepared, artifact)
+    if context is None:
+        context = normalize_web_map_context(prepared)
+    elif not isinstance(context, WebMapContext):
+        raise TypeError("context must be a WebMapContext")
+    artifact = validate_web_map_artifact(prepared, artifact, context=context)
     view = MapboxViewOptions.model_validate(view.model_dump())
-    context = normalize_web_map_context(prepared)
     if isinstance(prepared, PreparedDashboard):
         source = prepared.bundle.model_dump(mode="json")
         offline_path, offline_label = "dashboard.html", "Open offline dashboard"

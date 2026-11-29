@@ -808,7 +808,10 @@ class _Inspector:
                     "Valid map inputs are required to validate placement.",
                     "unverifiable",
                 )
-            fresh = calculate_dashboard(state["bundle"])
+            if state["bundle"] == core.bundle:
+                fresh = core
+            else:
+                fresh = calculate_dashboard(state["bundle"])
             self.contexts[str(directory)] = fresh
             expected = {
                 "placements": [p.model_dump(mode="json") for p in fresh.plots.placements],
@@ -885,7 +888,15 @@ class _Inspector:
                         "plot_view": None,
                     }
                 )
-                compared = calculate_dashboard(comparison_bundle)
+                if (
+                    str(directory) in self.contexts
+                    and comparison_bundle == self.contexts[str(directory)].bundle
+                ):
+                    compared = self.contexts[str(directory)]
+                elif comparison_bundle == core.bundle:
+                    compared = core
+                else:
+                    compared = calculate_dashboard(comparison_bundle)
                 comparison_node["identities"].update(
                     calculation_input_hash=saved.calculation_input_hash,
                     comparison_input_hash=saved.description_comparisons_input_hash,
@@ -1039,8 +1050,8 @@ class _Inspector:
                     "Online map source kind or validated dashboard prerequisite is unavailable.",
                     "unverifiable",
                 )
-            context = normalize_web_map_context(prepared)
-            validate_web_map_artifact(prepared, artifact)
+            context = normalize_web_map_context(prepared, prevalidated=(kind == "dashboard"))
+            validate_web_map_artifact(prepared, artifact, context=context)
             if isinstance(prepared, StandaloneWebMapInput):
                 node["identities"]["plot_dependencies"] = [
                     {

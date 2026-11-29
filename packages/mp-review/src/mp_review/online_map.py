@@ -57,8 +57,10 @@ def render_map_file(
         )
         request = WebMapRequest.model_validate(online_map.model_dump(mode="json"))
         web_map = prepare_web_map(prepared, scene_id=request.scene_id, options=request.display)
-        evidence_html = render_map_evidence(prepared)
-        online_html = render_online_map(prepared, web_map.artifact, view=request.view)
+        evidence_html = render_map_evidence(prepared, context=web_map.context)
+        online_html = render_online_map(
+            prepared, web_map.artifact, view=request.view, context=web_map.context
+        )
         request_data = request.model_dump(mode="json")
         artifact_data = web_map.artifact.model_dump(mode="json")
         display_files: dict[str, bytes] = {

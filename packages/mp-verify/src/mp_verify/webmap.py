@@ -66,11 +66,14 @@ class WebMapContext:
     input_hashes: tuple[tuple[str, str], ...]
 
 
-def normalize_web_map_context(prepared: WebMapInput) -> WebMapContext:
+def normalize_web_map_context(
+    prepared: WebMapInput, *, prevalidated: bool = False
+) -> WebMapContext:
     """Recompute every input geometry and preserve existing dashboard manifest hashes."""
     if isinstance(prepared, PreparedDashboard):
-        prepared = PreparedDashboard.model_validate(prepared.model_dump())
-        prepared = validate_prepared_dashboard(prepared)
+        if not prevalidated:
+            prepared = PreparedDashboard.model_validate(prepared.model_dump())
+            prepared = validate_prepared_dashboard(prepared)
         bundle = prepared.bundle
         return WebMapContext(
             title=bundle.title,
@@ -90,20 +93,27 @@ def normalize_web_map_context(prepared: WebMapInput) -> WebMapContext:
         )
     if not isinstance(prepared, StandaloneWebMapInput):
         raise TypeError("online map requires a prepared dashboard or standalone map input")
-    standalone = StandaloneWebMapInput.model_validate(prepared.model_dump())
-    plots = tuple(validate_prepared_plot(plot) for plot in standalone.plots)
+    standalone = (
+        prepared if prevalidated else StandaloneWebMapInput.model_validate(prepared.model_dump())
+    )
+    plots = (
+        standalone.plots
+        if prevalidated
+        else tuple(validate_prepared_plot(plot) for plot in standalone.plots)
+    )
     geometries = {plot.request.calculation_id: plot.geometry for plot in plots}
     units = {plot.request.calculation_id: plot.request.foot_definition for plot in plots}
     scenes = {scene.id: scene for scene in standalone.scenes}
-    for placement in standalone.placements:
-        validate_plot_placement(
-            geometries[placement.calculation_id],
-            placement,
-            scenes[placement.scene_id],
-            native_units=units[placement.calculation_id],
-            orientation_supported=False,
-            allow_unknown_units=True,
-        )
+    if not prevalidated:
+        for placement in standalone.placements:
+            validate_plot_placement(
+                geometries[placement.calculation_id],
+                placement,
+                scenes[placement.scene_id],
+                native_units=units[placement.calculation_id],
+                orientation_supported=False,
+                allow_unknown_units=True,
+            )
     data = standalone.model_dump(mode="json")
     return WebMapContext(
         title=standalone.title,
@@ -386,13 +396,21 @@ def _validate_bindings(context: WebMapContext, artifact: WebMapArtifact) -> None
             raise ValueError("stale online raster binding")
 
 
-def validate_web_map_artifact(prepared: WebMapInput, artifact: WebMapArtifact) -> WebMapArtifact:
+def validate_web_map_artifact(
+    prepared: WebMapInput,
+    artifact: WebMapArtifact,
+    *,
+    context: WebMapContext | None = None,
+) -> WebMapArtifact:
     """Revalidate models, canonical calculations, and display evidence bindings.
 
     This does not verify geographic coordinate derivation or derived PNG bytes;
     those checks belong to geographic preparation and asset staging upstream.
     """
-    context = normalize_web_map_context(prepared)
+    if context is None:
+        context = normalize_web_map_context(prepared)
+    elif not isinstance(context, WebMapContext):
+        raise TypeError("context must be a WebMapContext")
     artifact = WebMapArtifact.model_validate(artifact.model_dump())
     if dict(artifact.input_hashes) != dict(context.input_hashes):
         raise ValueError("stale online display input hashes")
