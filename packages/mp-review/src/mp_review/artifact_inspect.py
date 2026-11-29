@@ -49,6 +49,21 @@ LIMITATIONS = (
 )
 
 
+_STATUS_RANK = {
+    "present_valid": 0,
+    "unverifiable": 1,
+    "missing": 2,
+    "stale": 3,
+    "blocked": 4,
+    "invalid": 5,
+}
+
+
+def _escalate_status(node: dict[str, Any], status: str) -> None:
+    if _STATUS_RANK[status] > _STATUS_RANK[node["status"]]:
+        node["status"] = status
+
+
 def _sha(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
@@ -166,16 +181,9 @@ class _Inspector:
         node["reasons"].append(
             {"code": code, "message": message, "path": path, "dependency_id": dependency_id}
         )
-        rank = {
-            "present_valid": 0,
-            "unverifiable": 1,
-            "missing": 2,
-            "stale": 3,
-            "blocked": 4,
-            "invalid": 5,
-        }
-        if rank[status] > rank[node["local_status"]]:
-            node["local_status"] = node["status"] = status
+        if _STATUS_RANK[status] > _STATUS_RANK[node["local_status"]]:
+            node["local_status"] = status
+        _escalate_status(node, status)
 
     def run(self, node: dict[str, Any], operation: Callable[[], object]) -> None:
         try:
@@ -1341,7 +1349,7 @@ class _Inspector:
                             dict.fromkeys((*node["dependency_ids"], occurrences[0]["id"]))
                         )
                 elif len(matches) > 1:
-                    node["status"] = "unverifiable"
+                    _escalate_status(node, "unverifiable")
                     node["reasons"].append(
                         {
                             "code": "ambiguous_source_occurrence",
@@ -1351,7 +1359,7 @@ class _Inspector:
                         }
                     )
                 elif acquisitions:
-                    node["status"] = "unverifiable"
+                    _escalate_status(node, "unverifiable")
                     node["reasons"].append(
                         {
                             "code": "unlinked_source_identity",
@@ -1373,7 +1381,7 @@ class _Inspector:
                 node["dependency_ids"] = [matches[0]["id"]]
             elif len(matches) > 1:
                 # Keep local usability intact while refusing an occurrence assignment.
-                node["status"] = "unverifiable"
+                _escalate_status(node, "unverifiable")
                 node["reasons"].append(
                     {
                         "code": "ambiguous_source_occurrence",
@@ -1383,7 +1391,7 @@ class _Inspector:
                     }
                 )
             elif selections and node["identities"].get("input_kind") == "text":
-                node["status"] = "unverifiable"
+                _escalate_status(node, "unverifiable")
                 node["reasons"].append(
                     {
                         "code": "unlinked_source_occurrence",
@@ -1417,7 +1425,7 @@ class _Inspector:
                         dict.fromkeys((*node["dependency_ids"], matches[0]["id"]))
                     )
                 elif len(matches) > 1:
-                    node["status"] = "unverifiable"
+                    _escalate_status(node, "unverifiable")
                     node["reasons"].append(
                         {
                             "code": "ambiguous_plot_identity",
@@ -1435,7 +1443,7 @@ class _Inspector:
                     if dependency["status"] in {"stale", "invalid", "missing", "blocked"} and node[
                         "status"
                     ] in {"present_valid", "unverifiable"}:
-                        node["status"] = "blocked"
+                        _escalate_status(node, "blocked")
                         node["reasons"].append(
                             {
                                 "code": "upstream_invalid",
@@ -1448,7 +1456,7 @@ class _Inspector:
                     elif (
                         dependency["status"] == "unverifiable" and node["status"] == "present_valid"
                     ):
-                        node["status"] = "unverifiable"
+                        _escalate_status(node, "unverifiable")
                         node["reasons"].append(
                             {
                                 "code": "upstream_unverifiable",
@@ -1629,7 +1637,7 @@ class _Inspector:
 
     def command(self, stage: str) -> dict[str, Any] | None:
         if any(
-            n["status"] == "unverifiable"
+            n["status"] != "present_valid"
             and any(r["code"].startswith("ambiguous_") for r in n["reasons"])
             for n in self.artifacts
             if n["kind"] in {"review", "plot", "comparison", "online_map"}
