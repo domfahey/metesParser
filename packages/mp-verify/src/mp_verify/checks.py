@@ -49,7 +49,11 @@ from .tangents import (
     stated_sweep_with_error,
     stated_tangent,
 )
-from .topology import CLOSURE_TOLERANCE_FT, check_curved_boundary_intersections
+from .topology import (
+    CLOSURE_TOLERANCE_FT,
+    _is_closing_junction_contact,
+    check_curved_boundary_intersections,
+)
 
 
 def check_boundary_intersections(
@@ -543,30 +547,99 @@ def check_straight_boundary_intersections(
             and min(a.y, b.y) - tolerance_ft <= p.y <= max(a.y, b.y) + tolerance_ft
         )
 
-    warnings: list[str] = []
-    closed = (
-        math.hypot(coordinates[-1].x - coordinates[0].x, coordinates[-1].y - coordinates[0].y)
-        < closure_tolerance_ft
+    misclosure = math.hypot(
+        coordinates[-1].x - coordinates[0].x,
+        coordinates[-1].y - coordinates[0].y,
     )
+    closed = misclosure < closure_tolerance_ft
+    # Match topology.py: 2x misclosure covers corners down to 30 deg across the
+    # full closure range and collapses to tolerance_ft on exact closure.
+    closing_tol = 2.0 * misclosure + tolerance_ft if closed else 0.0
+    pob = (coordinates[0].x, coordinates[0].y)
+    end = (coordinates[-1].x, coordinates[-1].y)
+
+    def in_closing_neighborhood(p: Point) -> bool:
+        return _is_closing_junction_contact((p.x, p.y), pob, end, closing_tol)
+
+    def has_invalid_closing_intersection(a: Point, b: Point, c: Point, d: Point) -> bool:
+        if len(calls) <= 2:
+            return True
+
+        ab_len = math.hypot(b.x - a.x, b.y - a.y)
+        cd_len = math.hypot(d.x - c.x, d.y - c.y)
+        is_collinear = (ab_len > 0.0 and side(a, b, c) == 0 and side(a, b, d) == 0) or (
+            cd_len > 0.0 and side(c, d, a) == 0 and side(c, d, b) == 0
+        )
+        if is_collinear:
+            if ab_len >= cd_len:
+                ux = (b.x - a.x) / ab_len
+                uy = (b.y - a.y) / ab_len
+            else:
+                ux = (d.x - c.x) / cd_len
+                uy = (d.y - c.y) / cd_len
+            ta = (0.0, (b.x - a.x) * ux + (b.y - a.y) * uy)
+            tc = ((c.x - a.x) * ux + (c.y - a.y) * uy, (d.x - a.x) * ux + (d.y - a.y) * uy)
+            lo = max(min(ta), min(tc))
+            hi = min(max(ta), max(tc))
+            if lo > hi + tolerance_ft:
+                return False
+            if lo > hi:
+                lo = hi = 0.5 * (lo + hi)
+            p_lo = Point(x=a.x + lo * ux, y=a.y + lo * uy)
+            p_hi = Point(x=a.x + hi * ux, y=a.y + hi * uy)
+            return not (in_closing_neighborhood(p_lo) and in_closing_neighborhood(p_hi))
+
+        proper_crossing = side(a, b, c) * side(a, b, d) < 0 and side(c, d, a) * side(c, d, b) < 0
+        if proper_crossing:
+            dx1, dy1 = b.x - a.x, b.y - a.y
+            dx2, dy2 = d.x - c.x, d.y - c.y
+            denom = dx1 * dy2 - dy1 * dx2
+            if denom == 0.0:
+                return True
+            t = ((c.x - a.x) * dy2 - (c.y - a.y) * dx2) / denom
+            intersection = Point(x=a.x + t * dx1, y=a.y + t * dy1)
+            return not in_closing_neighborhood(intersection)
+
+        touch_points = [
+            pt
+            for cond, pt in (
+                (on_segment(a, b, c), c),
+                (on_segment(a, b, d), d),
+                (on_segment(c, d, a), a),
+                (on_segment(c, d, b), b),
+            )
+            if cond
+        ]
+        return any(not in_closing_neighborhood(pt) for pt in touch_points)
+
+    warnings: list[str] = []
     for i, first in enumerate(calls):
         if is_curved_course(first):
             continue
         a, b = coordinates[i], coordinates[i + 1]
         for j in range(i + 1, len(calls)):
             second = calls[j]
-            if (
-                is_curved_course(second)
-                or j == i + 1
-                or (closed and i == 0 and j == len(calls) - 1)
-            ):
+            if is_curved_course(second):
+                continue
+            is_closing = closed and i == 0 and j == len(calls) - 1
+            if j == i + 1 and not is_closing:
                 continue
             c, d = coordinates[j], coordinates[j + 1]
-            proper_crossing = (
-                side(a, b, c) * side(a, b, d) < 0 and side(c, d, a) * side(c, d, b) < 0
-            )
-            if proper_crossing or any(
-                (on_segment(a, b, c), on_segment(a, b, d), on_segment(c, d, a), on_segment(c, d, b))
-            ):
+            if is_closing:
+                intersects = has_invalid_closing_intersection(a, b, c, d)
+            else:
+                proper_crossing = (
+                    side(a, b, c) * side(a, b, d) < 0 and side(c, d, a) * side(c, d, b) < 0
+                )
+                intersects = proper_crossing or any(
+                    (
+                        on_segment(a, b, c),
+                        on_segment(a, b, d),
+                        on_segment(c, d, a),
+                        on_segment(c, d, b),
+                    )
+                )
+            if intersects:
                 warnings.append(
                     f"Courses {first.course}-{second.course}: straight boundary self-intersection "
                     "(crossing, overlap, or nonadjacent touch)"
