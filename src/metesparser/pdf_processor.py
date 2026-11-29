@@ -13,6 +13,7 @@ import mp_models
 import structlog
 from mp_ocr.extract import PDFProcessor as PackagePDFProcessor
 from mp_ocr.extract import compute_llm_confidence
+from mp_ocr.preprocessing import count_pdf_pages
 
 from .llm_cache import CachedLLMClient
 from .llm_clients import (
@@ -81,6 +82,8 @@ class PDFProcessor(PackagePDFProcessor):
         client: BaseLLMClient | None = None,
         cache: bool | None = None,
         cache_dir: Path | None = None,
+        skip_llm_normalize: bool = False,
+        triage_primary_pages: bool = False,
     ) -> None:
         super().__init__(
             api_key=api_key,
@@ -88,6 +91,8 @@ class PDFProcessor(PackagePDFProcessor):
             client=client,
             cache=cache,
             cache_dir=cache_dir,
+            skip_llm_normalize=skip_llm_normalize,
+            triage_primary_pages=triage_primary_pages,
         )
         self.prompts_dir = Path(__file__).parent.parent.parent / "prompts"
 
@@ -117,7 +122,12 @@ class PDFProcessor(PackagePDFProcessor):
             return self._parse_prompt_yaml(prompt_name, prompt_text)
 
     def process_deed_pdf(
-        self, pdf_path: str, *, audit: bool = False
+        self,
+        pdf_path: str,
+        *,
+        audit: bool = False,
+        skip_llm_normalize: bool | None = None,
+        triage_primary_pages: bool | None = None,
     ) -> LegalDescription | tuple[LegalDescription, AuditContext]:
         """Process a deed PDF and return structured LegalDescription.
 
@@ -125,30 +135,130 @@ class PDFProcessor(PackagePDFProcessor):
             pdf_path: Path to the deed PDF file.
             audit: When True, return ``(LegalDescription, AuditContext)``
                 with full pipeline provenance. Defaults to False.
+            skip_llm_normalize: Optional override for bypassing Stage 3 LLM
+                normalization (defaults to ``self.skip_llm_normalize``).
+            triage_primary_pages: Optional override for multi-page page triage
+                (defaults to ``self.triage_primary_pages``).
         """
         processing_logger = logger.bind(pdf_path=pdf_path)
+        effective_skip_norm = (
+            self.skip_llm_normalize if skip_llm_normalize is None else bool(skip_llm_normalize)
+        )
+        effective_triage = (
+            self.triage_primary_pages
+            if triage_primary_pages is None
+            else bool(triage_primary_pages)
+        )
+
+        def _extract_full_pdf_texts() -> tuple[str, str, list[mp_models.LLMStageRecord] | None]:
+            self._audit_stage_records = [] if audit else None
+            try:
+                processing_logger.info("Extracting legal description from PDF")
+                raw_legal = _call_with_optional_audit(
+                    self.extract_legal_description, pdf_path, audit=audit
+                )
+                if effective_skip_norm:
+                    norm_legal = raw_legal
+                else:
+                    processing_logger.info("Normalizing text")
+                    norm_legal = _call_with_optional_audit(
+                        self.normalize_legal_description, raw_legal, audit=audit
+                    )
+                stages = self.pop_audit_stage_records() if audit else None
+            finally:
+                self._audit_stage_records = None
+            return raw_legal, norm_legal, stages
+
+        def _sync_override_metadata(
+            out: LegalDescription | tuple[LegalDescription, AuditContext],
+        ) -> LegalDescription | tuple[LegalDescription, AuditContext]:
+            if not isinstance(out, tuple):
+                return out
+            legal_desc, ctx = out
+            cfg = dict(ctx.run_metadata.config)
+            updates: dict[str, Any] = {}
+            if cfg.get("skip_llm_normalize") != effective_skip_norm:
+                cfg["skip_llm_normalize"] = effective_skip_norm
+                updates["prompt_hash"] = self._compute_prompt_hash(
+                    "extract_legal_description" if effective_skip_norm else "normalize_text"
+                )
+            if effective_triage and not cfg.get("triage_primary_pages"):
+                cfg["triage_primary_pages"] = True
+            elif not effective_triage and "triage_primary_pages" in cfg:
+                cfg.pop("triage_primary_pages", None)
+            if cfg != ctx.run_metadata.config or updates:
+                updates["config"] = cfg
+                ctx.run_metadata = type(ctx.run_metadata).model_validate(
+                    {**ctx.run_metadata.model_dump(), **updates}
+                )
+            return legal_desc, ctx
+
+        if not effective_triage:
+            legal_desc_text, normalized_text, llm_stage_records = _extract_full_pdf_texts()
+            return _sync_override_metadata(
+                self.process_legal_text(
+                    pdf_path,
+                    legal_desc_text=legal_desc_text,
+                    normalized_text=normalized_text,
+                    llm_stage_records=llm_stage_records,
+                    audit=audit,
+                )
+            )
 
         self._audit_stage_records = [] if audit else None
         try:
-            processing_logger.info("Extracting legal description from PDF")
-            legal_desc_text = _call_with_optional_audit(
-                self.extract_legal_description, pdf_path, audit=audit
+            processing_logger.info("Extracting legal description from PDF with page triage")
+            triage_kwargs: dict[str, Any] = {"audit": audit}
+            if skip_llm_normalize is not None:
+                triage_kwargs["skip_llm_normalize"] = effective_skip_norm
+            legal_desc_text, normalized_text, resolved_pages = (
+                self.extract_primary_legal_text_with_triage(pdf_path, **triage_kwargs)
             )
-
-            processing_logger.info("Normalizing text")
-            normalized_text = _call_with_optional_audit(
-                self.normalize_legal_description, legal_desc_text, audit=audit
-            )
-            llm_stage_records = self.pop_audit_stage_records()
+            triage_stage_records = self.pop_audit_stage_records() if audit else None
         finally:
             self._audit_stage_records = None
 
-        return self.process_legal_text(
-            pdf_path,
-            legal_desc_text=legal_desc_text,
-            normalized_text=normalized_text,
-            llm_stage_records=llm_stage_records,
-            audit=audit,
+        is_strict_subset = len(resolved_pages) < count_pdf_pages(pdf_path)
+        fallback_reason: str | None = None
+        result: LegalDescription | tuple[LegalDescription, AuditContext] | None = None
+        try:
+            result = self.process_legal_text(
+                pdf_path,
+                legal_desc_text=legal_desc_text,
+                normalized_text=normalized_text,
+                llm_stage_records=triage_stage_records,
+                audit=audit,
+            )
+        except ValueError as exc:
+            if not is_strict_subset:
+                raise
+            fallback_reason = (
+                f"Triaged pages failed strict parsing ({exc}); falling back to full-PDF extraction"
+            )
+
+        if result is not None:
+            parsed_desc = result[0] if isinstance(result, tuple) else result
+            if parsed_desc.num_calls() == 0 and is_strict_subset:
+                fallback_reason = (
+                    "Triaged pages parsed to 0 calls; falling back to full-PDF extraction"
+                )
+            else:
+                return _sync_override_metadata(result)
+
+        assert fallback_reason is not None
+        processing_logger.warning(fallback_reason, triaged_pages=resolved_pages)
+        fb_legal_text, fb_norm_text, fb_stage_records = _extract_full_pdf_texts()
+        combined_stages = (
+            [*(triage_stage_records or []), *(fb_stage_records or [])] if audit else None
+        )
+        return _sync_override_metadata(
+            self.process_legal_text(
+                pdf_path,
+                legal_desc_text=fb_legal_text,
+                normalized_text=fb_norm_text,
+                llm_stage_records=combined_stages,
+                audit=audit,
+            )
         )
 
     def process_legal_text(

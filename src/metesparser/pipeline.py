@@ -99,6 +99,35 @@ def _resolve_pdf_processor_cls() -> Any:
     return _pdf_processor_module.PDFProcessor
 
 
+def _accepts_kwarg(fn: Any, kwarg: str) -> bool:
+    """Return True if *fn* accepts keyword argument *kwarg* (explicitly or via ``**kwargs``)."""
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+    return kwarg in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+
+
+def _build_processor(
+    processor_cls: Any,
+    *,
+    provider: str | None,
+    client: BaseLLMClient | None,
+    cache: bool,
+    skip_llm_normalize: bool = False,
+    triage_primary_pages: bool = False,
+) -> Any:
+    """Instantiate *processor_cls*, forwarding opt-in flags only when enabled and supported."""
+    kwargs: dict[str, Any] = {"provider": provider, "cache": cache}
+    if client is not None:
+        kwargs["client"] = client
+    if skip_llm_normalize and _accepts_kwarg(processor_cls, "skip_llm_normalize"):
+        kwargs["skip_llm_normalize"] = True
+    if triage_primary_pages and _accepts_kwarg(processor_cls, "triage_primary_pages"):
+        kwargs["triage_primary_pages"] = True
+    return processor_cls(**kwargs)
+
+
 def _call_process_deed_pdf(processor: Any, pdf_path: str, *, audit: bool) -> Any:
     """Invoke ``processor.process_deed_pdf``, preserving compatibility with legacy 1-arg test stubs."""
     fn = processor.process_deed_pdf
@@ -454,6 +483,8 @@ class Pipeline:
         escalation_dpi: int = 300,
         strip_watermark: bool = True,
         crop_margins: bool = True,
+        skip_llm_normalize: bool = False,
+        triage_primary_pages: bool = False,
     ) -> None:
         validated_policy = validate_escalation_policy(escalation_policy)
         validated_dpi = validate_render_dpi(escalation_dpi, name="escalation_dpi")
@@ -479,6 +510,8 @@ class Pipeline:
         self.escalation_dpi = validated_dpi
         self.strip_watermark = strip_watermark
         self.crop_margins = crop_margins
+        self.skip_llm_normalize = bool(skip_llm_normalize)
+        self.triage_primary_pages = bool(triage_primary_pages)
         self._thread_state = threading.local()
 
     @property
@@ -539,10 +572,13 @@ class Pipeline:
         owned_processors: list[Any] = []
         try:
             processor_cls = _resolve_pdf_processor_cls()
-            processor = (
-                processor_cls(provider=self.provider, cache=self.cache)
-                if self.client is None
-                else processor_cls(provider=self.provider, client=self.client, cache=self.cache)
+            processor = _build_processor(
+                processor_cls,
+                provider=self.provider,
+                client=self.client,
+                cache=self.cache,
+                skip_llm_normalize=self.skip_llm_normalize,
+                triage_primary_pages=self.triage_primary_pages,
             )
             if self.client is None:
                 owned_processors.append(processor)
@@ -661,10 +697,12 @@ class Pipeline:
                 ):
                     esc_processor = processor
                 else:
-                    esc_processor = processor_cls(
+                    esc_processor = _build_processor(
+                        processor_cls,
                         provider=self.escalation_provider or self.provider,
                         client=self.escalation_client,
                         cache=self.cache,
+                        skip_llm_normalize=self.skip_llm_normalize,
                     )
                     if self.escalation_client is None:
                         owned_processors.append(esc_processor)
@@ -684,18 +722,25 @@ class Pipeline:
                         LegalDescription | None, AuditContext | None, list[int], Exception | None
                     ]:
                         assert esc_processor is not None
+                        esc_kwargs: dict[str, Any] = {
+                            "pages": pages,
+                            "dpi": self.escalation_dpi,
+                            "strip_watermark": self.strip_watermark,
+                            "crop_margins": self.crop_margins,
+                            "audit": self.audit,
+                            "stage_prefix": stage_prefix,
+                            "locator_processor": pass_locator,
+                            "rendered_by_page": rendered_by_page,
+                            "work_dir": esc_work_dir,
+                        }
+                        if self.skip_llm_normalize and _accepts_kwarg(
+                            esc_processor.extract_legal_description_from_images,
+                            "skip_llm_normalize",
+                        ):
+                            esc_kwargs["skip_llm_normalize"] = True
                         esc_legal_text, esc_norm_text, pass_pages = (
                             esc_processor.extract_legal_description_from_images(
-                                str(pdf_path_obj),
-                                pages=pages,
-                                dpi=self.escalation_dpi,
-                                strip_watermark=self.strip_watermark,
-                                crop_margins=self.crop_margins,
-                                audit=self.audit,
-                                stage_prefix=stage_prefix,
-                                locator_processor=pass_locator,
-                                rendered_by_page=rendered_by_page,
-                                work_dir=esc_work_dir,
+                                str(pdf_path_obj), **esc_kwargs
                             )
                         )
                         if self.audit:

@@ -34,7 +34,12 @@ from .clients import (
     OpenRouterClient,
     _validate_image_paths,
 )
-from .preprocessing import count_pdf_pages, preprocess_pdf_pages_for_ocr, validate_pdf_pages
+from .preprocessing import (
+    count_pdf_pages,
+    preprocess_pdf_pages_for_ocr,
+    validate_pdf_pages,
+    validate_render_dpi,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -647,6 +652,8 @@ class PDFProcessor:
         client: BaseLLMClient | None = None,
         cache: bool | None = None,
         cache_dir: Path | None = None,
+        skip_llm_normalize: bool = False,
+        triage_primary_pages: bool = False,
     ):
         """Initialize PDF processor with configurable LLM provider.
 
@@ -656,9 +663,13 @@ class PDFProcessor:
             client: Optional pre-constructed LLM client implementation
             cache: Enable/disable LLM response caching (default: True, env: METESPARSER_LLM_CACHE)
             cache_dir: Directory for cached responses (env: METESPARSER_CACHE_DIR)
+            skip_llm_normalize: Opt-in flag to bypass Stage 3 LLM normalization (default: False)
+            triage_primary_pages: Opt-in flag to locate legal-description pages before primary OCR
         """
         self._configured_api_key = api_key
         self._audit_stage_records: list[LLMStageRecord] | None = None
+        self.skip_llm_normalize = bool(skip_llm_normalize)
+        self.triage_primary_pages = bool(triage_primary_pages)
         self.client = client or self._create_client(provider)
         # Default prompts directory: package-embedded prompts
         self.prompts_dir = Path(__file__).parent / "prompts"
@@ -796,6 +807,9 @@ class PDFProcessor:
             # Keep an active extract_legal_description -> normalize_legal_description
             # audited chain intact while resetting on repeated standalone calls.
             self._audit_stage_records = []
+
+        if self.skip_llm_normalize:
+            return legal_desc_text
 
         try:
             prompt_config = self._load_prompt("normalize_text")
@@ -1022,6 +1036,8 @@ class PDFProcessor:
         locator_processor: PDFProcessor | None = None,
         rendered_by_page: dict[int, Path] | None = None,
         work_dir: Path | None = None,
+        skip_llm_normalize: bool | None = None,
+        _skip_norm_if_no_signals: bool = False,
     ) -> tuple[str, str, list[int]]:
         """Run a blind 3-stage extraction on preprocessed high-DPI legal-page PNGs.
 
@@ -1032,6 +1048,9 @@ class PDFProcessor:
         if rendered_by_page is not None and work_dir is None:
             raise ValueError("work_dir is required when rendered_by_page is provided")
 
+        effective_skip_norm = (
+            self.skip_llm_normalize if skip_llm_normalize is None else bool(skip_llm_normalize)
+        )
         collected_stages: list[LLMStageRecord] | None = [] if audit else None
         self._audit_stage_records = None
 
@@ -1107,7 +1126,9 @@ class PDFProcessor:
                             f"{prefix}extract_legal_description", s2_prompt, legal_text
                         )
 
-                    if skip_norm_if_no_signals and not has_legal_measurement_signals(legal_text):
+                    if effective_skip_norm or (
+                        skip_norm_if_no_signals and not has_legal_measurement_signals(legal_text)
+                    ):
                         return legal_text, legal_text
 
                     s3_config = self._load_prompt("normalize_text")
@@ -1133,7 +1154,7 @@ class PDFProcessor:
                 legal_desc_text, normalized_text = _run_on_pages(
                     resolved_pages,
                     stage_prefix,
-                    skip_norm_if_no_signals=can_fallback,
+                    skip_norm_if_no_signals=can_fallback or _skip_norm_if_no_signals,
                 )
                 if can_fallback and not has_legal_measurement_signals(legal_desc_text):
                     all_pages = list(range(1, total_pages + 1))
@@ -1156,6 +1177,79 @@ class PDFProcessor:
             raise
 
         return legal_desc_text, normalized_text, resolved_pages
+
+    def extract_primary_legal_text_with_triage(
+        self,
+        pdf_path: str,
+        *,
+        audit: bool = False,
+        triage_min_pages: int = 3,
+        render_dpi: int = 200,
+        skip_llm_normalize: bool | None = None,
+    ) -> tuple[str, str, list[int]]:
+        """Locate legal-description pages on multi-page PDFs before primary extraction.
+
+        Always retains page 1 so deed metadata (grantor, grantee, recording info)
+        on the cover page is preserved, and automatically falls back to full-PDF
+        extraction when all pages are needed or triaged text lacks measurement signals.
+        """
+        validated_dpi = validate_render_dpi(render_dpi, name="render_dpi")
+        effective_skip_norm = (
+            self.skip_llm_normalize if skip_llm_normalize is None else bool(skip_llm_normalize)
+        )
+        total_pages = count_pdf_pages(pdf_path)
+        if total_pages == 0:
+            raise ValueError(f"PDF has no pages: {pdf_path}")
+
+        all_pages = list(range(1, total_pages + 1))
+
+        def _run_full_pdf(
+            prior_stages: list[LLMStageRecord] | None = None,
+        ) -> tuple[str, str, list[int]]:
+            legal_text = self.extract_legal_description(pdf_path, audit=audit)
+            if effective_skip_norm:
+                norm_text = legal_text
+            else:
+                norm_text = self.normalize_legal_description(legal_text, audit=audit)
+            if audit and prior_stages:
+                current = list(self._audit_stage_records or [])
+                self._audit_stage_records = [*prior_stages, *current]
+            return legal_text, norm_text, all_pages
+
+        if total_pages < triage_min_pages:
+            return _run_full_pdf()
+
+        located_pages = self.locate_legal_description_pages(pdf_path, audit=audit)
+        locator_stages = self.pop_audit_stage_records() if audit else []
+        target_pages = sorted({1, *located_pages})
+        if len(target_pages) >= total_pages:
+            return _run_full_pdf(prior_stages=locator_stages)
+
+        legal_text, norm_text, resolved_pages = self.extract_legal_description_from_images(
+            pdf_path,
+            pages=target_pages,
+            dpi=validated_dpi,
+            strip_watermark=False,
+            crop_margins=False,
+            audit=audit,
+            stage_prefix="triage_",
+            skip_llm_normalize=effective_skip_norm,
+            _skip_norm_if_no_signals=True,
+        )
+        triage_stages = self.pop_audit_stage_records() if audit else []
+        combined_stages = [*locator_stages, *triage_stages]
+
+        if not has_legal_measurement_signals(legal_text):
+            logger.warning(
+                "Triaged pages produced no legal measurements; falling back to full-PDF extraction",
+                triaged_pages=resolved_pages,
+                total_pages=total_pages,
+            )
+            return _run_full_pdf(prior_stages=combined_stages)
+
+        if audit:
+            self._audit_stage_records = combined_stages
+        return legal_text, norm_text, resolved_pages
 
     def _record_llm_stage(self, stage: str, prompt: str, response: str) -> None:
         """Capture provenance only while an audited caller has enabled collection."""
@@ -1230,10 +1324,21 @@ class PDFProcessor:
         inner = self._unwrap_client(self.client)
         llm_provider = self._provider_name_for(inner)
         llm_model = self._get_model_name()
-        prompt_hash = self._compute_prompt_hash("normalize_text")
+        prompt_hash = self._compute_prompt_hash(
+            "extract_legal_description" if self.skip_llm_normalize else "normalize_text"
+        )
         log_level = os.getenv("METESPARSER_LOG_LEVEL") or os.getenv("LOG_LEVEL") or "INFO"
         cached_cls = self._cached_client_class()
         cache_enabled = isinstance(cached_cls, type) and isinstance(self.client, cached_cls)
+
+        config: dict[str, float | str | bool] = {
+            "closure_tolerance_ft": 0.01,
+            "distance_unit": distance_unit,
+            "log_level": log_level,
+            "skip_llm_normalize": self.skip_llm_normalize,
+        }
+        if self.triage_primary_pages:
+            config["triage_primary_pages"] = True
 
         run_metadata = RunMetadata(
             parser_version=parser_version,
@@ -1243,11 +1348,7 @@ class PDFProcessor:
             timestamp_utc=datetime.now(UTC),
             source_pdf=Path(pdf_path).name,
             cache_enabled=cache_enabled,
-            config={
-                "closure_tolerance_ft": 0.01,
-                "distance_unit": distance_unit,
-                "log_level": log_level,
-            },
+            config=config,
         )
 
         ctx = AuditContext(run_metadata=run_metadata)
