@@ -74,7 +74,7 @@ def test_baseline_quarter_circle_is_an_arc_without_browser_curve_editing():
     arc = re.search(r"A ([^ ]+) ([^ ]+) 0 0 1 ([^ ]+) ([^ ]+)", path)
     assert arc is not None
     assert list(map(float, arc.groups())) == pytest.approx([100, 100, 100, -100], abs=0.001)
-    assert "Browser geometry supports complete straight boundaries only" in result
+    assert "Browser geometry supports complete straight and circular-arc boundaries only" in result
 
 
 def test_python_browser_placement_agreement_requires_actual_node():
