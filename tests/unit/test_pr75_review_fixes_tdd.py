@@ -271,14 +271,16 @@ def test_multi_tract_double_entry_length_mismatch_blocks_earlier_main_tract() ->
 
 
 # ---------------------------------------------------------------------------
-# Codex #3 (P2) & Adversarial #5: CLI _unwrap_llm_model and aggregate_tract_closure
+# Codex #3 (P2) & Adversarial #5: pipeline._safe_model_name and aggregate_tract_closure
 # ---------------------------------------------------------------------------
 
 
-def test_unwrap_llm_model_stops_at_provider_client_with_sdk_client(
+def test_safe_model_name_stops_at_provider_client_with_sdk_client(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Codex P2: OpenAIClient and GeminiClient own ._client (SDK) — must not unwrap past .model."""
+    from metesparser.pipeline import _safe_model_name
+
     fake_openai = types.ModuleType("openai")
     fake_openai.OpenAI = lambda api_key: SimpleNamespace(api_key=api_key)  # type: ignore[attr-defined]
     fake_google = types.ModuleType("google")
@@ -305,10 +307,10 @@ def test_unwrap_llm_model_stops_at_provider_client_with_sdk_client(
         def __init__(self, client: Any) -> None:
             self.client = client
 
-    assert cli._unwrap_llm_model(_Proc(openai_client)) == "gpt-5.2"
-    assert cli._unwrap_llm_model(_Proc(gemini_client)) == "gemini-3-flash-preview"
-    assert cli._unwrap_llm_model(_Proc(cached_openai)) == "gpt-5.2"
-    assert cli._unwrap_llm_model(_Proc(cached_gemini)) == "gemini-3-flash-preview"
+    assert _safe_model_name(_Proc(openai_client)) == "gpt-5.2"
+    assert _safe_model_name(_Proc(gemini_client)) == "gemini-3-flash-preview"
+    assert _safe_model_name(_Proc(cached_openai)) == "gpt-5.2"
+    assert _safe_model_name(_Proc(cached_gemini)) == "gemini-3-flash-preview"
 
 
 def test_aggregate_tract_closure_preserves_all_warnings_and_handles_empty() -> None:

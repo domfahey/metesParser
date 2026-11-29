@@ -530,8 +530,9 @@ def test_verify_command_rejects_boolean_stated_area(
     assert exc.value.code == 1
 
 
-def test_unwrap_llm_model_prefers_public_model_name_before_private_client() -> None:
-    """_unwrap_llm_model should prefer processor.model_name / client.model_name over _client."""
+def test_safe_model_name_prefers_public_model_name_before_private_client() -> None:
+    """pipeline._safe_model_name should prefer processor.model_name / client.model_name over _client."""
+    from metesparser.pipeline import _safe_model_name
 
     class _PrivateTrapClient:
         model_name = "public-client-model"
@@ -547,13 +548,11 @@ def test_unwrap_llm_model_prefers_public_model_name_before_private_client() -> N
         def client(self) -> object:
             raise AssertionError("Should not touch client when processor.model_name exists")
 
-    assert cli._unwrap_llm_model(_ProcessorWithModelName()) == "public-processor-model"
-    assert (
-        cli._unwrap_llm_model(SimpleNamespace(client=_PrivateTrapClient())) == "public-client-model"
-    )
+    assert _safe_model_name(_ProcessorWithModelName()) == "public-processor-model"
+    assert _safe_model_name(SimpleNamespace(client=_PrivateTrapClient())) == "public-client-model"
     # Legacy fallback still works when model_name is absent
     legacy_wrapper = SimpleNamespace(_client=SimpleNamespace(model="legacy-inner-model"))
-    assert cli._unwrap_llm_model(SimpleNamespace(client=legacy_wrapper)) == "legacy-inner-model"
+    assert _safe_model_name(SimpleNamespace(client=legacy_wrapper)) == "legacy-inner-model"
 
 
 def test_extract_command_multi_tract_unverified_fallback(

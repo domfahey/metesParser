@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import math
 import os
 import sys
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -23,7 +25,11 @@ from mp_ocr import (
 from .logging_config import configure_logging, get_log_format
 
 if TYPE_CHECKING:
+    import argparse
+
     from mp_models import AuditContext as PkgAuditContext
+    from mp_models.plot import PlotGeometry, PlotPrimitive
+    from mp_models.plot_request import PlotRequest
 
 logger = structlog.get_logger(__name__)
 
@@ -34,6 +40,18 @@ _PROVIDER_API_KEY_ENV: dict[str, str] = {
     "gemini": "GEMINI_API_KEY",
     "openrouter": "OPENROUTER_API_KEY",
 }
+
+_SUPPORTED_EXPORT_FORMATS: frozenset[str] = frozenset({"geojson", "review-handoff", "handoff"})
+
+
+@dataclass(frozen=True)
+class _ExtractOutcome:
+    is_verified: bool
+    manifest_closure: Any
+    call_count: int
+    written_paths: list[str]
+    detailed: Any
+    effective_provider: str
 
 
 def _validate_escalation_args(
@@ -63,6 +81,41 @@ def _validate_escalation_args(
     return validated_policy, normalized_provider, validated_dpi
 
 
+def _validate_escalation_and_keys(
+    escalate_policy: EscalationPolicy,
+    escalate_provider: str | None,
+    escalate_dpi: int | None,
+) -> tuple[EscalationPolicy, str | None, int]:
+    """Validate escalation arguments and check required escalation provider API key."""
+    try:
+        validated_policy, normalized_esc_provider, validated_dpi = _validate_escalation_args(
+            escalate_policy, escalate_provider, escalate_dpi
+        )
+    except ValueError as exc:
+        logger.error("Invalid escalation arguments", error=str(exc))
+        sys.exit(1)
+
+    if normalized_esc_provider is not None:
+        required_env = _PROVIDER_API_KEY_ENV[normalized_esc_provider]
+        if not (os.getenv(required_env) or "").strip():
+            logger.error(
+                "Missing API key for escalation provider",
+                escalate_provider=normalized_esc_provider,
+                required_env=required_env,
+            )
+            sys.exit(1)
+    return validated_policy, normalized_esc_provider, validated_dpi
+
+
+def _validate_stated_area(stated_area: float | None) -> None:
+    """Validate optional positive finite stated area (rejecting booleans)."""
+    if stated_area is not None and (
+        isinstance(stated_area, bool) or not math.isfinite(stated_area) or stated_area <= 0
+    ):
+        logger.error("Stated area must be finite and positive", stated_area=stated_area)
+        sys.exit(1)
+
+
 def _write_unverified_audit(
     audit_ctx: PkgAuditContext,
     output_csv: str,
@@ -82,23 +135,6 @@ def _write_unverified_audit(
     audit_html_path = output_file.with_name(f"{stem}.audit.html")
     write_report(audit_ctx, audit_html_path)
     command_logger.info("Audit HTML report written", path=str(audit_html_path))
-
-
-def _unwrap_llm_model(processor: object) -> str:
-    """Resolve the underlying model identifier, preferring public model_name properties."""
-    model_name = getattr(processor, "model_name", None)
-    if isinstance(model_name, str) and model_name:
-        return model_name
-    client: Any = getattr(processor, "client", None)
-    seen: set[int] = set()
-    while client is not None and id(client) not in seen:
-        seen.add(id(client))
-        for attr in ("model_name", "model"):
-            model = getattr(client, attr, None)
-            if isinstance(model, str) and model:
-                return model
-        client = getattr(client, "_client", None)
-    return "unknown"
 
 
 def aggregate_tract_closure(tract_results: list[tuple[Any, Any]]) -> Any:
@@ -191,6 +227,174 @@ def _emit_closure_summary(summary: str, command_logger: structlog.stdlib.BoundLo
         print()
 
 
+def _publish_cli_csv(
+    *,
+    calls: list[Any],
+    closure_result: Any,
+    output: str,
+    legal_desc: Any,
+    exportable: bool,
+    command_logger: structlog.stdlib.BoundLogger,
+    monolith_audit_ctx: Any | None = None,
+    pkg_audit_ctx: PkgAuditContext | None = None,
+    tract_results: list[tuple[Any, Any]] | None = None,
+) -> tuple[bool, list[str]]:
+    """Export verified or unverified CSV (and audit sidecars), preserving exact signatures."""
+    from .csv_builder import CSVBuilder
+
+    if exportable:
+        command_logger.info("Exporting verified CSV")
+        export_kwargs: dict[str, Any] = {}
+        if tract_results is not None:
+            export_kwargs["tract_results"] = tract_results
+        if monolith_audit_ctx is not None:
+            export_kwargs["audit_context"] = monolith_audit_ctx
+        written = CSVBuilder.export_verified_csv(
+            calls, closure_result, output, legal_desc, **export_kwargs
+        )
+        written_paths = [str(p) for p in written] if written else [output]
+        return True, written_paths
+
+    command_logger.warning("Verification did not pass completely; exporting unverified CSV")
+    CSVBuilder.legal_description_to_csv(legal_desc, output)
+    command_logger.info("Exported unverified CSV")
+    if pkg_audit_ctx is not None:
+        _write_unverified_audit(pkg_audit_ctx, output, command_logger)
+    return False, [output]
+
+
+def _extract_and_publish(
+    pdf_file: Path,
+    output: str,
+    *,
+    llm_provider: str | None,
+    no_cache: bool,
+    audit: bool,
+    validated_policy: EscalationPolicy,
+    normalized_esc_provider: str | None,
+    validated_dpi: int,
+    command_logger: structlog.stdlib.BoundLogger,
+) -> _ExtractOutcome:
+    """Run ``Pipeline`` on a single PDF and publish verified or unverified CSV output."""
+    from mp_models import (
+        is_boundary_tract,
+        mark_roles_review,
+        roles_need_review,
+        roles_review_detail,
+    )
+
+    from .closure_checker import ClosureChecker
+    from .package_bridge import (
+        monolith_audit_context,
+        monolith_legal_description,
+        monolith_result,
+    )
+    from .pipeline import Pipeline
+
+    effective_provider = (
+        llm_provider or (os.getenv("METESPARSER_LLM_PROVIDER") or "").strip() or "openai"
+    )
+    pipe = Pipeline(
+        provider=effective_provider,
+        cache=not no_cache,
+        audit=audit,
+        escalation_policy=validated_policy,
+        escalation_provider=normalized_esc_provider,
+        escalation_dpi=validated_dpi,
+    )
+    detailed = pipe.run_detailed(pdf_file)
+
+    esc_report = detailed.escalation_report
+    if esc_report is not None and esc_report.triggered:
+        command_logger.warning(
+            "OCR escalation triggered",
+            policy=esc_report.policy,
+            selected=esc_report.selected,
+            selection_reason=esc_report.selection_reason,
+            agrees=esc_report.agrees,
+            disagreements=len(esc_report.disagreements),
+            legal_pages=list(esc_report.legal_pages),
+            primary_model=esc_report.primary_model,
+            escalation_model=esc_report.escalation_model,
+        )
+
+    legal_desc = monolith_legal_description(detailed.legal_description)
+    monolith_audit_ctx = (
+        monolith_audit_context(detailed.audit_context)
+        if detailed.audit_context is not None
+        else None
+    )
+
+    # Guessed description roles (several descriptions, a role inferred from
+    # wording) are never verified or exported, whatever the flat geometry: the
+    # calls carry the role-review mark, so the unverified CSV fails `verify` too.
+    role_review = roles_need_review(legal_desc.tracts, legal_desc.calls)
+    if role_review:
+        command_logger.warning(roles_review_detail(role_review))
+        legal_desc = legal_desc.model_copy(
+            update={
+                "calls": mark_roles_review(legal_desc.calls),
+                "tracts": [
+                    t.model_copy(update={"calls": mark_roles_review(t.calls)})
+                    for t in legal_desc.tracts
+                ],
+            }
+        )
+
+    calls_for_verify = legal_desc.all_calls if legal_desc.tracts else legal_desc.calls
+
+    if isinstance(detailed.closure, tuple):
+        closure_list = [monolith_result(r) for r in detailed.closure]
+        tract_results = list(zip(legal_desc.tracts, closure_list, strict=True))
+        summary = "\n\n".join(
+            f"--- {tract.label} ---\n"
+            + ClosureChecker.get_closure_summary(tract_res, calls=tract.calls)
+            for tract, tract_res in tract_results
+        )
+        _emit_closure_summary(summary, command_logger)
+        exportable = not role_review and any(
+            is_boundary_tract(tract.tract_type) and tract_res.is_fully_verified()
+            for tract, tract_res in tract_results
+        )
+        is_verified, written_paths = _publish_cli_csv(
+            calls=calls_for_verify,
+            closure_result=closure_list[0],
+            output=output,
+            legal_desc=legal_desc,
+            exportable=exportable,
+            command_logger=command_logger,
+            monolith_audit_ctx=monolith_audit_ctx,
+            pkg_audit_ctx=detailed.audit_context,
+            tract_results=tract_results,
+        )
+        manifest_closure = aggregate_tract_closure(tract_results)
+    else:
+        closure_result = monolith_result(detailed.closure)
+        summary = ClosureChecker.get_closure_summary(closure_result, calls=calls_for_verify)
+        _emit_closure_summary(summary, command_logger)
+        exportable = closure_result.is_fully_verified() and not role_review
+        is_verified, written_paths = _publish_cli_csv(
+            calls=legal_desc.calls,
+            closure_result=closure_result,
+            output=output,
+            legal_desc=legal_desc,
+            exportable=exportable,
+            command_logger=command_logger,
+            monolith_audit_ctx=monolith_audit_ctx,
+            pkg_audit_ctx=detailed.audit_context,
+        )
+        manifest_closure = closure_result
+
+    return _ExtractOutcome(
+        is_verified=is_verified,
+        manifest_closure=manifest_closure,
+        call_count=len(calls_for_verify),
+        written_paths=written_paths,
+        detailed=detailed,
+        effective_provider=effective_provider,
+    )
+
+
 def extract_command(
     pdf_path: str,
     output: str | None = None,
@@ -214,22 +418,6 @@ def extract_command(
         escalate_provider: Optional LLM provider override for escalation pass
         escalate_dpi: Optional render DPI for escalated OCR images (1-600)
     """
-    from mp_models import (
-        is_boundary_tract,
-        mark_roles_review,
-        roles_need_review,
-        roles_review_detail,
-    )
-
-    from .closure_checker import ClosureChecker
-    from .csv_builder import CSVBuilder
-    from .package_bridge import (
-        monolith_audit_context,
-        monolith_legal_description,
-        monolith_result,
-    )
-    from .pipeline import Pipeline
-
     pdf_file = Path(pdf_path)
     if not pdf_file.exists():
         logger.error("PDF file not found", path=pdf_path)
@@ -238,23 +426,9 @@ def extract_command(
     if not output:
         output = str(pdf_file.with_suffix(".csv"))
 
-    try:
-        validated_policy, normalized_esc_provider, validated_dpi = _validate_escalation_args(
-            escalate_policy, escalate_provider, escalate_dpi
-        )
-    except ValueError as exc:
-        logger.error("Invalid escalation arguments", error=str(exc))
-        sys.exit(1)
-
-    if normalized_esc_provider is not None:
-        required_env = _PROVIDER_API_KEY_ENV[normalized_esc_provider]
-        if not (os.getenv(required_env) or "").strip():
-            logger.error(
-                "Missing API key for escalation provider",
-                escalate_provider=normalized_esc_provider,
-                required_env=required_env,
-            )
-            sys.exit(1)
+    validated_policy, normalized_esc_provider, validated_dpi = _validate_escalation_and_keys(
+        escalate_policy, escalate_provider, escalate_dpi
+    )
 
     run_id = str(uuid.uuid4())
     ctx = {"command": "extract", "input_pdf": pdf_path, "output_csv": output, "run_id": run_id}
@@ -263,130 +437,20 @@ def extract_command(
     command_logger.info("Processing deed PDF")
 
     try:
-        effective_provider = (
-            llm_provider or (os.getenv("METESPARSER_LLM_PROVIDER") or "").strip() or "openai"
-        )
-        pipe = Pipeline(
-            provider=effective_provider,
-            cache=not no_cache,
+        outcome = _extract_and_publish(
+            pdf_file,
+            output,
+            llm_provider=llm_provider,
+            no_cache=no_cache,
             audit=audit,
-            escalation_policy=validated_policy,
-            escalation_provider=normalized_esc_provider,
-            escalation_dpi=validated_dpi,
+            validated_policy=validated_policy,
+            normalized_esc_provider=normalized_esc_provider,
+            validated_dpi=validated_dpi,
+            command_logger=command_logger,
         )
-        detailed = pipe.run_detailed(pdf_file)
-
-        esc_report = detailed.escalation_report
-        if esc_report is not None and esc_report.triggered:
-            command_logger.warning(
-                "OCR escalation triggered",
-                policy=esc_report.policy,
-                selected=esc_report.selected,
-                selection_reason=esc_report.selection_reason,
-                agrees=esc_report.agrees,
-                disagreements=len(esc_report.disagreements),
-                legal_pages=list(esc_report.legal_pages),
-                primary_model=esc_report.primary_model,
-                escalation_model=esc_report.escalation_model,
-            )
-
-        legal_desc = monolith_legal_description(detailed.legal_description)
-        monolith_audit_ctx = (
-            monolith_audit_context(detailed.audit_context)
-            if detailed.audit_context is not None
-            else None
-        )
-
-        # Guessed description roles (several descriptions, a role inferred from
-        # wording) are never verified or exported, whatever the flat geometry: the
-        # calls carry the role-review mark, so the unverified CSV fails `verify` too.
-        role_review = roles_need_review(legal_desc.tracts, legal_desc.calls)
-        if role_review:
-            command_logger.warning(roles_review_detail(role_review))
-            legal_desc = legal_desc.model_copy(
-                update={
-                    "calls": mark_roles_review(legal_desc.calls),
-                    "tracts": [
-                        t.model_copy(update={"calls": mark_roles_review(t.calls)})
-                        for t in legal_desc.tracts
-                    ],
-                }
-            )
-
-        calls_for_verify = legal_desc.all_calls if legal_desc.tracts else legal_desc.calls
-
-        if isinstance(detailed.closure, tuple):
-            closure_list = [monolith_result(r) for r in detailed.closure]
-            tract_results = list(zip(legal_desc.tracts, closure_list, strict=True))
-            summary = "\n\n".join(
-                f"--- {tract.label} ---\n"
-                + ClosureChecker.get_closure_summary(tract_res, calls=tract.calls)
-                for tract, tract_res in tract_results
-            )
-            _emit_closure_summary(summary, command_logger)
-            any_exportable = not role_review and any(
-                is_boundary_tract(tract.tract_type) and tract_res.is_fully_verified()
-                for tract, tract_res in tract_results
-            )
-            if any_exportable:
-                command_logger.info("Exporting verified CSV")
-                if monolith_audit_ctx is not None:
-                    CSVBuilder.export_verified_csv(
-                        calls_for_verify,
-                        closure_list[0],
-                        output,
-                        legal_desc,
-                        tract_results=tract_results,
-                        audit_context=monolith_audit_ctx,
-                    )
-                else:
-                    CSVBuilder.export_verified_csv(
-                        calls_for_verify,
-                        closure_list[0],
-                        output,
-                        legal_desc,
-                        tract_results=tract_results,
-                    )
-            else:
-                command_logger.warning(
-                    "Verification did not pass completely; exporting unverified CSV"
-                )
-                CSVBuilder.legal_description_to_csv(legal_desc, output)
-                command_logger.info("Exported unverified CSV")
-                if detailed.audit_context is not None:
-                    _write_unverified_audit(detailed.audit_context, output, command_logger)
-            manifest_closure = aggregate_tract_closure(tract_results)
-        else:
-            closure_result = monolith_result(detailed.closure)
-            summary = ClosureChecker.get_closure_summary(closure_result, calls=calls_for_verify)
-            _emit_closure_summary(summary, command_logger)
-
-            if closure_result.is_fully_verified() and not role_review:
-                command_logger.info("Exporting verified CSV")
-                if monolith_audit_ctx is not None:
-                    CSVBuilder.export_verified_csv(
-                        legal_desc.calls,
-                        closure_result,
-                        output,
-                        legal_desc,
-                        audit_context=monolith_audit_ctx,
-                    )
-                else:
-                    CSVBuilder.export_verified_csv(
-                        legal_desc.calls, closure_result, output, legal_desc
-                    )
-            else:
-                command_logger.warning(
-                    "Verification did not pass completely; exporting unverified CSV"
-                )
-                CSVBuilder.legal_description_to_csv(legal_desc, output)
-                command_logger.info("Exported unverified CSV")
-                if detailed.audit_context is not None:
-                    _write_unverified_audit(detailed.audit_context, output, command_logger)
-            manifest_closure = closure_result
 
         # Write run manifest (never fails the main extract flow)
-        if detailed.prompts_dir is not None:
+        if outcome.detailed.prompts_dir is not None:
             try:
                 import metesparser
 
@@ -397,16 +461,16 @@ def extract_command(
                     write_run_manifest,
                 )
 
-                prompt_versions = get_prompt_versions(detailed.prompts_dir)
+                prompt_versions = get_prompt_versions(outcome.detailed.prompts_dir)
                 manifest = RunManifest(
                     run_id=run_id,
                     timestamp_utc=datetime.now(UTC),
                     source_pdf=pdf_file.name,
-                    llm_provider=detailed.selected_provider or effective_provider,
-                    llm_model=detailed.selected_model or "unknown",
+                    llm_provider=outcome.detailed.selected_provider or outcome.effective_provider,
+                    llm_model=outcome.detailed.selected_model or "unknown",
                     cache_enabled=not no_cache,
                     prompt_versions=prompt_versions,
-                    results=RunResults.from_closure(manifest_closure, len(calls_for_verify)),
+                    results=RunResults.from_closure(outcome.manifest_closure, outcome.call_count),
                     parser_version=metesparser.__version__,
                 )
                 write_run_manifest(manifest, RUNS_DIR)
@@ -435,11 +499,7 @@ def verify_command(csv_path: str, stated_area: float | None = None) -> None:
         logger.error("CSV file not found", path=csv_path)
         sys.exit(1)
 
-    if stated_area is not None and (
-        isinstance(stated_area, bool) or not math.isfinite(stated_area) or stated_area <= 0
-    ):
-        logger.error("Stated area must be finite and positive", stated_area=stated_area)
-        sys.exit(1)
+    _validate_stated_area(stated_area)
 
     command_logger = logger.bind(command="verify", input_csv=csv_path)
     command_logger.info("Verifying calls from CSV")
@@ -467,16 +527,499 @@ def verify_command(csv_path: str, stated_area: float | None = None) -> None:
         sys.exit(1)
 
 
-def export_command(csv_path: str, format: str = "geojson", output: str | None = None) -> None:
-    """Export calls to GeoJSON or KML (currently not implemented).
+def _build_plot_request(calls: list[Any], csv_file: Path) -> PlotRequest:
+    """Build a canonical ``PlotRequest`` from CSV calls without inventing source references."""
+    from mp_models.plot_request import PlotCall, PlotRequest
+
+    from .package_bridge import package_calls
+
+    pkg_calls = package_calls(calls)
+    plot_calls = [
+        PlotCall(
+            id=f"call-{idx}",
+            call=call,
+            source_reference=f"{csv_file.name}: row {idx}",
+            quote=call.direction_text or "",
+        ).model_dump(mode="json")
+        for idx, call in enumerate(pkg_calls, 1)
+    ]
+    title = csv_file.stem.strip() or csv_file.name or "deed-plot"
+    return PlotRequest.model_validate(
+        {
+            "title": title,
+            "calculation_id": "export",
+            "calls": plot_calls,
+            "foot_definition": "unknown_ft",
+        }
+    )
+
+
+def _primitive_geojson_coords(primitive: PlotPrimitive) -> list[list[float]]:
+    """Return local-feet coordinates for a line or sampled circular-arc primitive."""
+    from mp_verify.plot import arc_point
+
+    if primitive.kind == "line":
+        return [
+            [float(primitive.start[0]), float(primitive.start[1])],
+            [float(primitive.end[0]), float(primitive.end[1])],
+        ]
+    assert primitive.sweep_deg is not None
+    steps = max(8, min(64, int(math.ceil(primitive.sweep_deg / 5.0))))
+    coords: list[list[float]] = [[float(primitive.start[0]), float(primitive.start[1])]]
+    for step in range(1, steps):
+        px, py = arc_point(primitive, step / steps)
+        coords.append([float(px), float(py)])
+    coords.append([float(primitive.end[0]), float(primitive.end[1])])
+    return coords
+
+
+def _closure_summary_dict(closure_result: Any) -> dict[str, Any]:
+    return {
+        "misclosure_ft": (
+            closure_result.misclosure_ft if closure_result.misclosure_available else None
+        ),
+        "misclosure_x_ft": (
+            closure_result.misclosure_x_ft if closure_result.misclosure_available else None
+        ),
+        "misclosure_y_ft": (
+            closure_result.misclosure_y_ft if closure_result.misclosure_available else None
+        ),
+        "misclosure_available": closure_result.misclosure_available,
+        "area_sq_ft": closure_result.area_sq_ft if closure_result.area_available else None,
+        "area_acres": closure_result.area_acres if closure_result.area_available else None,
+        "area_available": closure_result.area_available,
+        "perimeter_ft": (
+            closure_result.perimeter_ft if closure_result.perimeter_available else None
+        ),
+        "perimeter_available": closure_result.perimeter_available,
+        "closure_passed": closure_result.closure_passed,
+        "angle_check_passed": closure_result.angle_check_passed,
+        "curve_consistency_passed": closure_result.curve_consistency_passed,
+        "warnings": list(closure_result.warnings),
+    }
+
+
+def _build_geojson_payload(
+    csv_path: str,
+    calls: list[Any],
+    closure_result: Any,
+    geometry: PlotGeometry,
+    *,
+    geometry_verified: bool,
+) -> dict[str, Any]:
+    """Build a local-feet GeoJSON FeatureCollection without fabricating geographic CRS."""
+    from mp_models.plot import plot_point_of_beginning
+
+    pob = plot_point_of_beginning(geometry) or (0.0, 0.0)
+    calls_by_id = {f"call-{idx}": call for idx, call in enumerate(calls, 1)}
+
+    features: list[dict[str, Any]] = [
+        {
+            "type": "Feature",
+            "geometry": {"type": "Point", "coordinates": [float(pob[0]), float(pob[1])]},
+            "properties": {
+                "feature_kind": "point_of_beginning",
+                "coordinate_frame": "local_feet",
+                "label": "POB",
+            },
+        }
+    ]
+
+    boundary_coords: list[list[float]] = []
+    course_features: list[dict[str, Any]] = []
+    for prim in geometry.primitives:
+        seg = _primitive_geojson_coords(prim)
+        if not boundary_coords:
+            boundary_coords.extend(seg)
+        elif boundary_coords[-1] == seg[0]:
+            boundary_coords.extend(seg[1:])
+        else:
+            boundary_coords.extend(seg)
+
+        call = calls_by_id.get(prim.call_id)
+        course_features.append(
+            {
+                "type": "Feature",
+                "geometry": {"type": "LineString", "coordinates": seg},
+                "properties": {
+                    "feature_kind": "course",
+                    "call_id": prim.call_id,
+                    "kind": prim.kind,
+                    "course": call.course if call is not None else None,
+                    "direction_text": call.direction_text if call is not None else None,
+                    "distance_ft": call.distance_ft if call is not None else None,
+                    "length_ft": float(prim.length_ft),
+                    "coordinate_frame": "local_feet",
+                },
+            }
+        )
+
+    if len(boundary_coords) >= 2 and len(geometry.chains) <= 1:
+        is_closed_polygon = (
+            geometry_verified
+            and geometry.completeness == "complete"
+            and len(geometry.chains) == 1
+            and len(boundary_coords) >= 3
+        )
+        if is_closed_polygon:
+            dx = boundary_coords[-1][0] - boundary_coords[0][0]
+            dy = boundary_coords[-1][1] - boundary_coords[0][1]
+            if math.hypot(dx, dy) <= 0.01:
+                ring = [*boundary_coords[:-1], list(boundary_coords[0])]
+            else:
+                ring = [*boundary_coords, list(boundary_coords[0])]
+            boundary_geom: dict[str, Any] = {"type": "Polygon", "coordinates": [ring]}
+        else:
+            boundary_geom = {"type": "LineString", "coordinates": boundary_coords}
+        features.append(
+            {
+                "type": "Feature",
+                "geometry": boundary_geom,
+                "properties": {
+                    "feature_kind": "boundary",
+                    "coordinate_frame": "local_feet",
+                    "geometry_verified": geometry_verified,
+                    "source_review_status": "unreviewed",
+                },
+            }
+        )
+
+    features.extend(course_features)
+
+    summary_fields = _closure_summary_dict(closure_result)
+    shared_meta = {
+        "coordinate_frame": "local_feet",
+        "geographic_crs_established": False,
+        "geometry_verified": geometry_verified,
+        "source_review_status": "unreviewed",
+        "misclosure_ft": summary_fields["misclosure_ft"],
+        "area_sq_ft": summary_fields["area_sq_ft"],
+        "perimeter_ft": summary_fields["perimeter_ft"],
+        "warnings": summary_fields["warnings"],
+    }
+    return {
+        "type": "FeatureCollection",
+        "crs": None,
+        "metadata": {
+            "schema_version": "1.0",
+            "source_csv": str(csv_path),
+            "units": "feet",
+            **shared_meta,
+            **summary_fields,
+            "plot_completeness": geometry.completeness,
+            "geometry_hash": geometry.geometry_hash,
+            "unresolved": [u.model_dump(mode="json") for u in geometry.unresolved],
+        },
+        "properties": shared_meta,
+        "features": features,
+    }
+
+
+def _build_review_handoff_payload(
+    csv_path: str,
+    closure_result: Any,
+    plot_request: PlotRequest,
+    *,
+    geometry_verified: bool,
+) -> dict[str, Any]:
+    """Build a structured JSON handoff consumable by ``mp-review`` / ``metes-review plot``."""
+    return {
+        "schema_version": "1.0",
+        "handoff_kind": "metesparser_to_mp_review",
+        "source_csv": str(csv_path),
+        "source_review_status": "unreviewed",
+        "geometry_verified": geometry_verified,
+        "coordinate_frame": "local_feet",
+        "geographic_crs_established": False,
+        "closure_summary": _closure_summary_dict(closure_result),
+        "plot_request": plot_request.model_dump(mode="json"),
+    }
+
+
+def export_command(
+    csv_path: str,
+    format: str = "geojson",
+    output: str | None = None,
+    *,
+    stated_area: float | None = None,
+) -> None:
+    """Export calls from CSV to local-feet GeoJSON or an ``mp-review`` handoff artifact.
 
     Args:
         csv_path: Path to CSV file
-        format: Output format (geojson or kml)
-        output: Output file path (default: derived from input)
+        format: Output format (``geojson`` or ``review-handoff`` / ``handoff``, case-insensitive)
+        output: Output file path (default: derived from input CSV)
+        stated_area: Optional stated area in sq ft for verification check
     """
-    logger.error("Export functionality not yet implemented")
-    sys.exit(1)
+    from mp_models import roles_need_review
+    from mp_verify.plot import prepare_plot
+
+    from .closure_checker import ClosureChecker
+    from .csv_builder import CSVBuilder
+    from .package_bridge import package_calls
+
+    normalized_fmt = (format or "").strip().lower()
+    if normalized_fmt not in _SUPPORTED_EXPORT_FORMATS:
+        logger.error(
+            "Unsupported export format",
+            format=format,
+            supported=("geojson", "review-handoff", "handoff"),
+        )
+        sys.exit(1)
+
+    _validate_stated_area(stated_area)
+
+    csv_file = Path(csv_path)
+    if not csv_file.exists():
+        logger.error("CSV file not found", path=csv_path)
+        sys.exit(1)
+
+    if output:
+        out_file = Path(output)
+    elif normalized_fmt == "geojson":
+        out_file = csv_file.with_suffix(".geojson")
+    else:
+        out_file = csv_file.with_name(f"{csv_file.stem}.review-handoff.json")
+
+    command_logger = logger.bind(
+        command="export", input_csv=csv_path, format=normalized_fmt, output=str(out_file)
+    )
+    command_logger.info("Exporting calls from CSV")
+
+    try:
+        calls = CSVBuilder.csv_to_calls(csv_path)
+        if not calls:
+            command_logger.error("No deed calls found in CSV", path=csv_path)
+            sys.exit(1)
+
+        closure_result = ClosureChecker.verify_closure(
+            calls,
+            stated_area_sq_ft=stated_area or 0.0,
+        )
+        role_review = roles_need_review((), package_calls(calls))
+        geometry_verified = closure_result.is_fully_verified() and not role_review
+
+        plot_request = _build_plot_request(calls, csv_file)
+        prepared = prepare_plot(plot_request)
+
+        if normalized_fmt == "geojson":
+            payload = _build_geojson_payload(
+                csv_path,
+                calls,
+                closure_result,
+                prepared.geometry,
+                geometry_verified=geometry_verified,
+            )
+        else:
+            payload = _build_review_handoff_payload(
+                csv_path,
+                closure_result,
+                prepared.request,
+                geometry_verified=geometry_verified,
+            )
+
+        out_file.parent.mkdir(parents=True, exist_ok=True)
+        out_file.write_text(
+            json.dumps(payload, indent=2, allow_nan=False) + "\n",
+            encoding="utf-8",
+        )
+        command_logger.info(
+            "Export written",
+            path=str(out_file),
+            geometry_verified=geometry_verified,
+            source_review_status="unreviewed",
+        )
+    except SystemExit:
+        raise
+    except Exception:
+        command_logger.exception("Failed to export CSV")
+        sys.exit(1)
+
+
+def _discover_batch_pdfs(inputs: list[str]) -> list[Path]:
+    """Resolve and deterministically sort unique PDF files from file/directory inputs."""
+    discovered: list[Path] = []
+    seen: set[Path] = set()
+    for raw in inputs:
+        candidate = Path(raw)
+        if not candidate.exists():
+            logger.error("Batch input path not found", path=raw)
+            sys.exit(1)
+        if candidate.is_dir():
+            items = sorted(
+                (p for p in candidate.rglob("*") if p.is_file() and p.suffix.lower() == ".pdf"),
+                key=lambda p: str(p),
+            )
+        else:
+            items = [candidate]
+        for item in items:
+            resolved = item.resolve()
+            if resolved not in seen:
+                seen.add(resolved)
+                discovered.append(item)
+    if not discovered:
+        logger.error("No PDF files found in batch inputs", inputs=inputs)
+        sys.exit(1)
+    return discovered
+
+
+def _assign_batch_csv_names(pdf_files: list[Path]) -> list[tuple[Path, str]]:
+    """Assign collision-free CSV filenames under ``output_dir`` for a batch of PDFs."""
+    stem_counts: dict[str, int] = {}
+    for pdf_file in pdf_files:
+        stem_counts[pdf_file.stem] = stem_counts.get(pdf_file.stem, 0) + 1
+
+    used: set[str] = set()
+    assigned: list[tuple[Path, str]] = []
+    for pdf_file in pdf_files:
+        if stem_counts[pdf_file.stem] == 1:
+            base = pdf_file.stem
+        else:
+            parent_label = pdf_file.parent.name or "root"
+            base = f"{parent_label}_{pdf_file.stem}"
+        candidate = f"{base}.csv"
+        counter = 2
+        while candidate in used:
+            candidate = f"{base}_{counter}.csv"
+            counter += 1
+        used.add(candidate)
+        assigned.append((pdf_file, candidate))
+    return assigned
+
+
+def batch_command(
+    inputs: list[str],
+    output_dir: str,
+    *,
+    llm_provider: str | None = None,
+    no_cache: bool = False,
+    audit: bool = False,
+    escalate_policy: EscalationPolicy = "never",
+    escalate_provider: str | None = None,
+    escalate_dpi: int | None = None,
+    continue_on_error: bool = True,
+    summary_json: str | None = None,
+) -> None:
+    """Run extraction and canonical CSV verification across a batch of PDFs.
+
+    Args:
+        inputs: List of PDF file paths and/or directories containing PDFs
+        output_dir: Directory for output CSVs and batch summary JSON
+        llm_provider: Optional LLM provider override
+        no_cache: Disable LLM response caching
+        audit: Record full audit trail and write audit sidecars
+        escalate_policy: Blind high-DPI OCR escalation policy
+        escalate_provider: Optional LLM provider override for escalation pass
+        escalate_dpi: Optional render DPI for escalated OCR images (1-600)
+        continue_on_error: Continue remaining PDFs if one errors (False for fail-fast)
+        summary_json: Optional explicit summary JSON path
+    """
+    validated_policy, normalized_esc_provider, validated_dpi = _validate_escalation_and_keys(
+        escalate_policy, escalate_provider, escalate_dpi
+    )
+
+    pdf_files = _discover_batch_pdfs(inputs)
+    assigned_pairs = _assign_batch_csv_names(pdf_files)
+
+    out_dir = Path(output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    summary_path = Path(summary_json) if summary_json else out_dir / "batch-summary.json"
+
+    entries: list[dict[str, Any]] = []
+    stopped_early = False
+
+    for pdf_file, csv_name in assigned_pairs:
+        target_csv = str(out_dir / csv_name)
+        run_id = str(uuid.uuid4())
+        ctx = {
+            "command": "batch",
+            "input_pdf": str(pdf_file),
+            "output_csv": target_csv,
+            "run_id": run_id,
+        }
+        structlog.contextvars.bind_contextvars(**ctx)
+        command_logger = logger.bind(**ctx)
+        command_logger.info("Processing deed PDF in batch")
+
+        try:
+            outcome = _extract_and_publish(
+                pdf_file,
+                target_csv,
+                llm_provider=llm_provider,
+                no_cache=no_cache,
+                audit=audit,
+                validated_policy=validated_policy,
+                normalized_esc_provider=normalized_esc_provider,
+                validated_dpi=validated_dpi,
+                command_logger=command_logger,
+            )
+            mc = outcome.manifest_closure
+            entries.append(
+                {
+                    "input_pdf": str(pdf_file),
+                    "status": "verified" if outcome.is_verified else "unverified",
+                    "misclosure_ft": mc.misclosure_ft if mc.misclosure_available else None,
+                    "call_count": outcome.call_count,
+                    "output_csv": outcome.written_paths[0],
+                    "output_files": outcome.written_paths,
+                    "source_review_status": "unreviewed",
+                    "warnings": list(mc.warnings),
+                }
+            )
+        except Exception as exc:
+            command_logger.exception("Failed to process PDF in batch")
+            entries.append(
+                {
+                    "input_pdf": str(pdf_file),
+                    "status": "error",
+                    "error": f"{type(exc).__name__}: {exc}",
+                    "misclosure_ft": None,
+                    "call_count": 0,
+                    "output_csv": None,
+                    "output_files": [],
+                    "source_review_status": "unreviewed",
+                    "warnings": [],
+                }
+            )
+            if not continue_on_error:
+                stopped_early = True
+                break
+        finally:
+            structlog.contextvars.clear_contextvars()
+
+    verified_count = sum(1 for item in entries if item["status"] == "verified")
+    unverified_count = sum(1 for item in entries if item["status"] == "unverified")
+    error_count = sum(1 for item in entries if item["status"] == "error")
+
+    summary_payload = {
+        "schema_version": "1.0",
+        "output_dir": str(out_dir),
+        "total_discovered": len(pdf_files),
+        "total_processed": len(entries),
+        "counts": {
+            "verified": verified_count,
+            "unverified": unverified_count,
+            "error": error_count,
+        },
+        "stopped_early": stopped_early,
+        "source_review_status": "unreviewed",
+        "items": entries,
+    }
+    summary_path.parent.mkdir(parents=True, exist_ok=True)
+    summary_path.write_text(
+        json.dumps(summary_payload, indent=2, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
+    logger.info(
+        "Batch summary written",
+        path=str(summary_path),
+        verified=verified_count,
+        unverified=unverified_count,
+        errors=error_count,
+    )
+
+    if error_count > 0 or stopped_early:
+        sys.exit(1)
 
 
 def compare_runs_command(runs_dir: str | None = None, pdf_filter: str | None = None) -> None:
@@ -495,6 +1038,45 @@ def compare_runs_command(runs_dir: str | None = None, pdf_filter: str | None = N
     except Exception:
         command_logger.exception("Failed to compare runs")
         sys.exit(1)
+
+
+def _add_pipeline_options(subparser: argparse.ArgumentParser) -> None:
+    """Attach shared LLM, cache, audit, and OCR escalation flags to a parser."""
+    subparser.add_argument(
+        "--llm-provider",
+        choices=["openai", "gemini", "openrouter"],
+        help="LLM provider to use (overrides METESPARSER_LLM_PROVIDER env var)",
+    )
+    subparser.add_argument(
+        "--no-cache",
+        action="store_true",
+        default=False,
+        help="Disable LLM response caching (re-query the LLM for every call)",
+    )
+    subparser.add_argument(
+        "--audit",
+        action="store_true",
+        default=False,
+        help="Record full audit trail and write .audit.json and .audit.html sidecars",
+    )
+    subparser.add_argument(
+        "--escalate-policy",
+        choices=list(VALID_ESCALATION_POLICIES),
+        default="never",
+        help="Blind high-DPI OCR escalation policy (default: never)",
+    )
+    subparser.add_argument(
+        "--escalate-provider",
+        choices=list(_PROVIDER_API_KEY_ENV),
+        default=None,
+        help="LLM provider override for escalated OCR pass (requires --escalate-policy != never)",
+    )
+    subparser.add_argument(
+        "--escalate-dpi",
+        type=int,
+        default=None,
+        help="Render DPI for escalated OCR images (1-600; default 300 when escalating)",
+    )
 
 
 def main() -> None:
@@ -532,46 +1114,50 @@ def main() -> None:
     extract_parser.add_argument(
         "-o", "--output", help="Output CSV file path (default: derived from input)"
     )
-    extract_parser.add_argument(
-        "--llm-provider",
-        choices=["openai", "gemini", "openrouter"],
-        help="LLM provider to use (overrides METESPARSER_LLM_PROVIDER env var)",
-    )
-    extract_parser.add_argument(
-        "--no-cache",
-        action="store_true",
-        default=False,
-        help="Disable LLM response caching (re-query the LLM for every call)",
-    )
-    extract_parser.add_argument(
-        "--audit",
-        action="store_true",
-        default=False,
-        help="Record full audit trail and write .audit.json and .audit.html sidecars",
-    )
-    extract_parser.add_argument(
-        "--escalate-policy",
-        choices=list(VALID_ESCALATION_POLICIES),
-        default="never",
-        help="Blind high-DPI OCR escalation policy (default: never)",
-    )
-    extract_parser.add_argument(
-        "--escalate-provider",
-        choices=list(_PROVIDER_API_KEY_ENV),
-        default=None,
-        help="LLM provider override for escalated OCR pass (requires --escalate-policy != never)",
-    )
-    extract_parser.add_argument(
-        "--escalate-dpi",
-        type=int,
-        default=None,
-        help="Render DPI for escalated OCR images (1-600; default 300 when escalating)",
-    )
+    _add_pipeline_options(extract_parser)
 
     verify_parser = subparsers.add_parser("verify", help="Verify a CSV file of calls")
     verify_parser.add_argument("csv", help="Path to CSV file")
     verify_parser.add_argument(
         "-a", "--area", type=float, help="Stated area in square feet (for comparison)"
+    )
+
+    export_parser = subparsers.add_parser(
+        "export", help="Export CSV calls to local-feet GeoJSON or mp-review handoff"
+    )
+    export_parser.add_argument("csv", help="Path to CSV file")
+    export_parser.add_argument(
+        "--format",
+        default="geojson",
+        metavar="{geojson,review-handoff}",
+        help="Output format: geojson or review-handoff (default: geojson)",
+    )
+    export_parser.add_argument(
+        "-o", "--output", help="Output file path (default: derived from input CSV)"
+    )
+    export_parser.add_argument(
+        "-a", "--area", type=float, help="Stated area in square feet (for verification check)"
+    )
+
+    batch_parser = subparsers.add_parser("batch", help="Extract and verify multiple PDFs")
+    batch_parser.add_argument("inputs", nargs="+", help="PDF files and/or directories of PDFs")
+    batch_parser.add_argument(
+        "-o",
+        "--output-dir",
+        required=True,
+        help="Directory for extracted CSVs and batch-summary.json",
+    )
+    _add_pipeline_options(batch_parser)
+    batch_parser.add_argument(
+        "--fail-fast",
+        action="store_true",
+        default=False,
+        help="Stop processing remaining PDFs after the first error",
+    )
+    batch_parser.add_argument(
+        "--summary-json",
+        default=None,
+        help="Path for JSON batch summary (default: <output-dir>/batch-summary.json)",
     )
 
     compare_parser = subparsers.add_parser("compare-runs", help="Compare extraction runs")
@@ -635,6 +1221,29 @@ def main() -> None:
         if args.area is not None and (not math.isfinite(args.area) or args.area <= 0):
             parser.error("--area must be a finite positive number")
         verify_command(args.csv, args.area)
+    elif args.command == "export":
+        if args.area is not None and (not math.isfinite(args.area) or args.area <= 0):
+            parser.error("--area must be a finite positive number")
+        export_command(args.csv, format=args.format, output=args.output, stated_area=args.area)
+    elif args.command == "batch":
+        try:
+            validated_policy, normalized_esc_provider, _ = _validate_escalation_args(
+                args.escalate_policy, args.escalate_provider, args.escalate_dpi
+            )
+        except ValueError as exc:
+            parser.error(str(exc))
+        batch_command(
+            args.inputs,
+            args.output_dir,
+            llm_provider=args.llm_provider,
+            no_cache=args.no_cache,
+            audit=args.audit,
+            escalate_policy=validated_policy,
+            escalate_provider=normalized_esc_provider,
+            escalate_dpi=args.escalate_dpi,
+            continue_on_error=not args.fail_fast,
+            summary_json=args.summary_json,
+        )
     elif args.command == "compare-runs":
         compare_runs_command(args.runs_dir, args.pdf)
     else:
