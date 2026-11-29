@@ -637,6 +637,20 @@ def test_sealed_dashboard_token_and_bound_webmap_context_contracts():
     with pytest.raises(ValueError, match="token"):
         is_validated_dashboard(reused_prepared, token)
 
+    # Strict manifest checks in seal_prepared_dashboard (no AttributeError or string coercion).
+    with pytest.raises(ValueError, match="manifest"):
+        seal_prepared_dashboard(fresh.model_copy(update={"manifest": None}), token)  # type: ignore[arg-type]
+    for bool_field in ("cache_reused", "source_review_complete"):
+        bad_manifest = fresh.manifest.model_copy(update={bool_field: "true"})
+        with pytest.raises(ValueError):
+            seal_prepared_dashboard(fresh.model_copy(update={"manifest": bad_manifest}), token)
+
+    # In-place mutation of CheckResult.inputs after sealing invalidates the token.
+    mutated, mutated_token = calculate_dashboard_with_token(bundle)
+    mutated.calculations[0].checks[0].inputs["forged"] = "TAMPERED"
+    with pytest.raises(ValueError, match="checks"):
+        is_validated_dashboard(mutated, mutated_token)
+
     ctx = normalize_web_map_context(reused_prepared, validated=reused_token)
     assert verify_web_map_context(reused_prepared, ctx) is ctx
     with pytest.raises(ValueError, match="context"):

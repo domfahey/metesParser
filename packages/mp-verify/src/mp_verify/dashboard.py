@@ -547,12 +547,17 @@ def validate_prepared_dashboard(prepared: PreparedDashboard) -> PreparedDashboar
 _DASHBOARD_SEAL = object()
 
 
+def _checks_inputs_digest(prepared: PreparedDashboard) -> str:
+    return canonical_sha256([[c.inputs for c in r.checks] for r in prepared.calculations])
+
+
 @dataclass(frozen=True)
 class ValidatedDashboardToken:
     """Opaque seal attesting a PreparedDashboard passed deterministic validation."""
 
     _prepared: PreparedDashboard = field(repr=False, compare=False)
     _seal: object = field(repr=False, compare=False)
+    _inputs_digest: str = field(default="", repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if self._seal is not _DASHBOARD_SEAL:
@@ -564,7 +569,7 @@ def calculate_dashboard_with_token(
 ) -> tuple[PreparedDashboard, ValidatedDashboardToken]:
     """Compute a fresh deterministic dashboard and return a sealed validation token."""
     fresh = calculate_dashboard(bundle)
-    return fresh, ValidatedDashboardToken(fresh, _DASHBOARD_SEAL)
+    return fresh, ValidatedDashboardToken(fresh, _DASHBOARD_SEAL, _checks_inputs_digest(fresh))
 
 
 def seal_prepared_dashboard(
@@ -578,8 +583,18 @@ def seal_prepared_dashboard(
         raise ValueError("ValidatedDashboardToken can only be created by mp_verify.dashboard")
     if not isinstance(prepared, PreparedDashboard):
         raise TypeError("prepared must be a PreparedDashboard")
+    if not isinstance(prepared.manifest, DashboardManifest):
+        raise ValueError("Prepared dashboard manifest is invalid")
+    if not isinstance(prepared.manifest.cache_reused, bool) or not isinstance(
+        prepared.manifest.source_review_complete, bool
+    ):
+        raise ValueError("Prepared dashboard manifest is invalid")
+    manifest = DashboardManifest.model_validate(
+        prepared.manifest.model_dump(mode="python"), strict=True
+    )
+    if manifest != prepared.manifest:
+        raise ValueError("Prepared dashboard manifest is invalid")
     expected = calculated_token._prepared
-    manifest = DashboardManifest.model_validate(prepared.manifest.model_dump())
     if (
         prepared.bundle != expected.bundle
         or prepared.plots != expected.plots
@@ -590,7 +605,10 @@ def seal_prepared_dashboard(
         != expected.manifest.model_dump(exclude={"cache_reused"})
     ):
         raise ValueError("Prepared dashboard results or hashes do not match deterministic inputs")
-    return ValidatedDashboardToken(prepared, _DASHBOARD_SEAL)
+    inputs_digest = _checks_inputs_digest(prepared)
+    if calculated_token._inputs_digest != inputs_digest:
+        raise ValueError("Validated dashboard token no longer matches dashboard checks")
+    return ValidatedDashboardToken(prepared, _DASHBOARD_SEAL, inputs_digest)
 
 
 def is_validated_dashboard(
@@ -605,4 +623,10 @@ def is_validated_dashboard(
         or token._prepared is not prepared
     ):
         raise ValueError("Validated dashboard token does not match the supplied dashboard")
+    try:
+        current_digest = _checks_inputs_digest(prepared)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Validated dashboard token no longer matches dashboard checks") from exc
+    if token._inputs_digest != current_digest:
+        raise ValueError("Validated dashboard token no longer matches dashboard checks")
     return True

@@ -410,6 +410,14 @@ def test_security_sealed_dashboard_token_and_bound_webmap_context_cannot_be_forg
     with pytest.raises(ValueError, match="token"):
         render_dashboard(prepared_a, validated=True)  # type: ignore[arg-type]
 
+    # 3b. In-place mutation of mutable CheckResult.inputs invalidates the sealed token.
+    tamper_prepared, tamper_token = calculate_dashboard_with_token(bundle_a)
+    tamper_prepared.calculations[0].checks[0].inputs["forged"] = "TAMPERED"
+    with pytest.raises(ValueError, match="checks"):
+        render_dashboard(tamper_prepared, validated=tamper_token)
+    with pytest.raises(ValueError, match="checks"):
+        normalize_web_map_context(tamper_prepared, validated=tamper_token)
+
     # 4. Hand-constructed WebMapContext is rejected everywhere.
     ctx_a = normalize_web_map_context(prepared_a, validated=token_a)
     web_map_a = prepare_web_map(prepared_a, scene_id="grid", options=WebMapOptions(), context=ctx_a)

@@ -24,7 +24,7 @@ function parseBearing(value) {
   const angle = parseAngle(match[2], 90), north = match[1][0].toUpperCase() === "N", east = match[3][0].toUpperCase() === "E";
   return (north ? (east ? angle : 360 - angle) : (east ? 180 - angle : 180 + angle)) % 360;
 }
-const QUADRANT_BEARING_RE = /^(North|South|N|S)\s*([0-8]?\d|90)[°º]\s*(?:([0-5]?\d)['′’],?\s*|,\s*)?(?:([0-5]?\d(?:\.\d+)?)["″”]\s*)?(East|West|E|W)$/i;
+const QUADRANT_BEARING_RE = /^(North|South|N|S)\s*([0-8]?\d|90)[°º]\s*(?:([0-5]?\d)['′],?\s*|,\s*)?(?:([0-5]?\d(?:\.\d+)?)["″]\s*)?(East|West|E|W)$/i;
 function parseQuadrantBearing(value) {
   if (typeof value !== "string") throw Error("Quadrant bearing must be a string.");
   const match = value.trim().match(QUADRANT_BEARING_RE);
@@ -103,6 +103,9 @@ function hasCurveEvidence(call) {
     call.curve_dir || call.curve_type || call.non_tangent || call.radial_bearing || call.chord_bearing
     || [call.radius_ft, call.delta_deg, call.arc_length_ft, call.chord_length_ft].some(v => v !== null && v !== undefined)
   );
+}
+function isLockedCurveBearing(call) {
+  return Boolean(call && hasCurveEvidence(call) && (call.non_tangent || call.chord_bearing || call.radial_bearing));
 }
 function resolveCircularArc(call) {
   const unsupportedMsg = "Browser geometry supports complete straight and circular-arc boundaries only. Review exceptions, meanders, indefinite, or incomplete curve calls in the canonical engine.";
@@ -414,6 +417,7 @@ if (typeof document !== "undefined") {
       }
       if (edit.bearing_azimuth_deg_from_north !== null && edit.bearing_azimuth_deg_from_north !== undefined) {
         if (selectedCalculation.method === "relative") unsupported = "A recorded-bearing substitution cannot establish a local angular constraint.";
+        else if (isLockedCurveBearing(item.call)) unsupported = "Non-tangent, chord-oriented, or radial-oriented curve bearing edits require the structured call editor.";
         else item.call.bearing_azimuth_deg_from_north = edit.bearing_azimuth_deg_from_north;
       }
       if (edit.interior_angle_deg !== null && edit.interior_angle_deg !== undefined) {
@@ -428,7 +432,18 @@ if (typeof document !== "undefined") {
     for (const edit of saved.edits.filter(e => e.occurrence_id === selectedCalculation.occurrence_id)) {
       if (edit.structured_input) { unsupported='Structured call edits are retained exactly. Download the draft for fresh shared geometry and a revision view.'; continue; }
       if (edit.action === 'remove') { unsupported = 'A course removal is retained in this draft. Publish the revision to regenerate its geometry.'; continue; }
-      if (edit.raw_fields.interior_angle_deg !== undefined) {
+      const item = working.find(c => c.id === edit.call_id);
+      if (item && item.call && edit.raw_fields) {
+        if (edit.raw_fields.distance_ft !== undefined && hasCurveEvidence(item.call)) {
+          unsupported = "Curve edits require the structured call editor.";
+          continue;
+        }
+        if (edit.raw_fields.bearing_azimuth_deg_from_north !== undefined && isLockedCurveBearing(item.call)) {
+          unsupported = "Curve edits require the structured call editor.";
+          continue;
+        }
+      }
+      if (edit.raw_fields && edit.raw_fields.interior_angle_deg !== undefined) {
         const matches = selectedCalculation.relative ? selectedCalculation.relative.constraints.filter(c => c.to_course === edit.call_id && c.kind === 'interior') : [];
         try { if (matches.length !== 1) throw Error('No unique sourced interior constraint for this draft.'); matches[0].angle_deg = parseAngle(edit.raw_fields.interior_angle_deg); }
         catch (error) { unsupported = error.message; }
@@ -460,7 +475,7 @@ if (typeof document !== "undefined") {
           ? "Use the structured call editor for this draft."
           : isCurve && field === "distance_ft"
             ? "Edit curve dimensions in the structured call editor."
-            : isCurve && field === "bearing_azimuth_deg_from_north" && Boolean(item.call.non_tangent || item.call.chord_bearing)
+            : field === "bearing_azimuth_deg_from_north" && isLockedCurveBearing(item.call)
               ? "Edit non-tangent or chord-oriented curve bearings in the structured call editor."
               : "";
         if (disabledTitle) {
@@ -582,10 +597,18 @@ if (typeof document !== "undefined") {
     const preset = bundle.scenarios.find(s => s.id === scenarioSelect.value);
     if (preset) for (const edit of preset.edits) {
       const item = bundle.calls.find(c => c.id === edit.call_id); if (!item) continue;
+      const lockedDistance = Boolean(item.call && hasCurveEvidence(item.call));
+      const lockedBearing = Boolean(item.call && isLockedCurveBearing(item.call));
+      let wroteField = false;
       for (const field of ['distance_ft','bearing_azimuth_deg_from_north','interior_angle_deg']) {
-        if (edit[field] !== null && edit[field] !== undefined) drafts.setField(draftIdentity(item),field,String(edit[field]));
+        if (field === 'distance_ft' && lockedDistance) continue;
+        if (field === 'bearing_azimuth_deg_from_north' && lockedBearing) continue;
+        if (edit[field] !== null && edit[field] !== undefined) {
+          drafts.setField(draftIdentity(item),field,String(edit[field]));
+          wroteField = true;
+        }
       }
-      drafts.setContext(draftIdentity(item),edit.rationale,edit.evidence_ids);
+      if (wroteField) drafts.setContext(draftIdentity(item),edit.rationale,edit.evidence_ids);
     }
     draftStatus(); applyPreset();
   });

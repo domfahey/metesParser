@@ -1345,6 +1345,132 @@ def test_render_calls_dom_curve_guards_and_preset_guard() -> None:
     }
 
 
+def test_locked_curve_guards_preset_bearing_draft_raw_fields_and_radial_tangent() -> None:
+    radius = 50.0
+    arc_len = radius * math.pi / 2.0
+    calls = [
+        DeedCall(
+            course=1, direction_text="N 0 E", bearing_azimuth_deg_from_north=0.0, distance_ft=100.0
+        ),
+        # Tangent curve with radial_bearing: flat bearing input must be disabled.
+        DeedCall(
+            course=2,
+            direction_text="tangent curve right with radial",
+            bearing_azimuth_deg_from_north=0.0,
+            distance_ft=arc_len,
+            curve_dir="right",
+            radius_ft=radius,
+            delta_deg=90.0,
+            radial_bearing="N 90°00'00\" E",
+        ),
+        # Non-tangent curve with radial_bearing: preset bearing edit must be flagged unsupported.
+        DeedCall(
+            course=3,
+            direction_text="non-tangent curve right",
+            bearing_azimuth_deg_from_north=90.0,
+            distance_ft=arc_len,
+            curve_dir="right",
+            radius_ft=radius,
+            delta_deg=90.0,
+            non_tangent=True,
+            radial_bearing="S 00°00'00\" E",
+        ),
+        DeedCall(
+            course=4,
+            direction_text="S 90 W",
+            bearing_azimuth_deg_from_north=270.0,
+            distance_ft=100.0,
+        ),
+    ]
+    scenarios = [
+        {
+            "id": "scen-radial-bearing",
+            "label": "Edit non-tangent curve bearing",
+            "calculation_id": "calc-arc",
+            "edits": [
+                {
+                    "call_id": "call-3",
+                    "bearing_azimuth_deg_from_north": 120.0,
+                    "rationale": "Attempt bearing edit on non-tangent radial curve",
+                    "evidence_ids": [],
+                }
+            ],
+        }
+    ]
+    payload = _make_dashboard_payload(calls, scenarios=scenarios)
+    dom = _run_dashboard_dom(
+        payload,
+        """
+        const row2Bear = callBody.rows[1].querySelector('[data-field="bearing_azimuth_deg_from_north"]');
+        scenarioSelect.value = 'scen-radial-bearing';
+        scenarioSelect.dispatchEvent('change');
+        const row3BearAfter = callBody.rows[2].querySelector('[data-field="bearing_azimuth_deg_from_north"]');
+        process.stdout.write(JSON.stringify({
+          tangentRadialBearDisabled: row2Bear.disabled,
+          presetStatus: scenarioStatus.textContent,
+          presetPaths: scenarioLayer.children.filter(c => c.tagName === 'path').length,
+          row3BearValue: row3BearAfter.value,
+        }));
+        """,
+    )
+    assert dom["tangentRadialBearDisabled"] is True
+    assert dom["presetStatus"].startswith("Unresolved browser scenario:")
+    assert "structured call editor" in dom["presetStatus"]
+    assert dom["presetPaths"] == 0
+    assert str(dom["row3BearValue"]) != "120"
+
+    # Saved/imported non-structured draft with raw_fields.distance_ft on a curved call
+    # must trigger unsupported status instead of silently plotting stale geometry.
+    saved_dist_payload = _make_dashboard_payload(
+        calls,
+        edits=[
+            {
+                "call_id": "call-2",
+                "occurrence_id": "occ-arc",
+                "raw_fields": {"distance_ft": "99"},
+            }
+        ],
+    )
+    saved_dist_dom = _run_dashboard_dom(
+        saved_dist_payload,
+        """
+        process.stdout.write(JSON.stringify({
+          status: scenarioStatus.textContent,
+          paths: scenarioLayer.children.filter(c => c.tagName === 'path').length,
+        }));
+        """,
+    )
+    assert saved_dist_dom["status"] == (
+        "Unresolved browser scenario: Curve edits require the structured call editor."
+    )
+    assert saved_dist_dom["paths"] == 0
+
+    # Saved/imported non-structured draft with raw_fields.bearing_azimuth_deg_from_north on a locked curve
+    saved_bear_payload = _make_dashboard_payload(
+        calls,
+        edits=[
+            {
+                "call_id": "call-3",
+                "occurrence_id": "occ-arc",
+                "raw_fields": {"bearing_azimuth_deg_from_north": "120"},
+            }
+        ],
+    )
+    saved_bear_dom = _run_dashboard_dom(
+        saved_bear_payload,
+        """
+        process.stdout.write(JSON.stringify({
+          status: scenarioStatus.textContent,
+          paths: scenarioLayer.children.filter(c => c.tagName === 'path').length,
+        }));
+        """,
+    )
+    assert saved_bear_dom["status"] == (
+        "Unresolved browser scenario: Curve edits require the structured call editor."
+    )
+    assert saved_bear_dom["paths"] == 0
+
+
 def test_enhance_record_plot_unit_conversion_rotation_and_unplaced() -> None:
     from mp_export.plot_svg import primitive_svg_path
     from mp_models.plot import PlotPlacement
@@ -1626,6 +1752,10 @@ def test_parse_quadrant_bearing_and_calculate_scenario_parity() -> None:
     # parseQuadrantBearing and curve chord_bearing / radial_bearing reject bare numeric "45"
     assert bearing_to_azimuth("45") is None
     assert _run_js_throws("math.parseQuadrantBearing(input.text)", {"text": "45"})
+    # Curly quotes in quadrant bearings are rejected to match Python bearing_to_azimuth
+    curly_bearing = "N 45°30\u201915\u201d E"
+    assert bearing_to_azimuth(curly_bearing) is None
+    assert _run_js_throws("math.parseQuadrantBearing(input.text)", {"text": curly_bearing})
     for field in ("chord_bearing", "radial_bearing"):
         bad_payload = {
             "calculation": _canonical_calculation(),

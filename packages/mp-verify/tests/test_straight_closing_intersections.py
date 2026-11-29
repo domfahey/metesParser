@@ -183,6 +183,61 @@ def test_open_two_course_collinear_backtrack_flags_and_non_backtrack_passes() ->
     assert check_straight_boundary_intersections(zero_second_calls, zero_second_coords) == []
 
 
+def test_open_multi_course_collinear_backtrack_flags_and_forward_continuation_passes() -> None:
+    # 3-course open straight traverse: Course 1 N 90° E 100, Course 2 N 0° E 100, Course 3 S 0° W 50
+    # Course 3 retraces Course 2 from (100, 100) back to (100, 50).
+    backtrack_calls = [
+        DeedCall(
+            course=1,
+            direction_text="N 90° E",
+            bearing_azimuth_deg_from_north=90.0,
+            distance_ft=100.0,
+        ),
+        DeedCall(
+            course=2,
+            direction_text="N 0° E",
+            bearing_azimuth_deg_from_north=0.0,
+            distance_ft=100.0,
+        ),
+        DeedCall(
+            course=3,
+            direction_text="S 0° W",
+            bearing_azimuth_deg_from_north=180.0,
+            distance_ft=50.0,
+        ),
+    ]
+    backtrack_coords = compute_traverse(backtrack_calls)
+    warnings = check_straight_boundary_intersections(backtrack_calls, backtrack_coords)
+    assert any("Courses 2-3" in w and "straight boundary self-intersection" in w for w in warnings)
+    result = verify_closure(backtrack_calls)
+    intersections_check = next(c for c in result.checks if c.name == "boundary_intersections")
+    assert intersections_check.status == "failed"
+
+    # 3-course collinear forward continuation: N 90° E 100, N 0° E 50, N 0° E 50 -> passes.
+    forward_calls = [
+        DeedCall(
+            course=1,
+            direction_text="N 90° E",
+            bearing_azimuth_deg_from_north=90.0,
+            distance_ft=100.0,
+        ),
+        DeedCall(
+            course=2,
+            direction_text="N 0° E",
+            bearing_azimuth_deg_from_north=0.0,
+            distance_ft=50.0,
+        ),
+        DeedCall(
+            course=3,
+            direction_text="N 0° E",
+            bearing_azimuth_deg_from_north=0.0,
+            distance_ft=50.0,
+        ),
+    ]
+    forward_coords = compute_traverse(forward_calls)
+    assert check_straight_boundary_intersections(forward_calls, forward_coords) == []
+
+
 def test_valid_closed_straight_parcels_with_sub_tolerance_misclosure_pass() -> None:
     # 1. Overshooting crossing within 2 * misclosure + 1e-7 (~0.0028 ft misclosure, crosses at (0, 0.002))
     crossing_ok = _calls_from_vertices(

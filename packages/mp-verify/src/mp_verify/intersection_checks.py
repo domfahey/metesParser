@@ -82,7 +82,7 @@ def _collinear_overlap_endpoints(
     return Point(x=a.x + lo * ux, y=a.y + lo * uy), Point(x=a.x + hi * ux, y=a.y + hi * uy)
 
 
-def _has_open_two_course_backtrack(
+def _has_adjacent_collinear_backtrack(
     a: Point,
     b: Point,
     c: Point,
@@ -91,7 +91,7 @@ def _has_open_two_course_backtrack(
     junction: Point,
     tolerance_ft: float,
 ) -> bool:
-    """Detect collinear backtracking on an open two-course straight traverse."""
+    """Detect collinear backtracking on an adjacent pair of straight courses."""
     is_collinear, ab_len, cd_len = _are_collinear(a, b, c, d, tolerance_ft)
     if not is_collinear or ab_len <= tolerance_ft or cd_len <= tolerance_ft:
         return False
@@ -102,6 +102,9 @@ def _has_open_two_course_backtrack(
     return any(
         math.hypot(pt.x - junction.x, pt.y - junction.y) > tolerance_ft for pt in (p_lo, p_hi)
     )
+
+
+_has_open_two_course_backtrack = _has_adjacent_collinear_backtrack
 
 
 def _has_invalid_closing_intersection(
@@ -195,9 +198,7 @@ def check_straight_boundary_intersections(
             if is_curved_course(second):
                 continue
             is_closing = closed and i == 0 and j == len(calls) - 1
-            is_open_two_course = not closed and len(calls) == 2 and i == 0 and j == 1
-            if j == i + 1 and not is_closing and not is_open_two_course:
-                continue
+            is_adjacent = j == i + 1
             c, d = coordinates[j], coordinates[j + 1]
             if is_closing:
                 intersects = _has_invalid_closing_intersection(
@@ -211,13 +212,13 @@ def check_straight_boundary_intersections(
                     closing_tol=closing_tol,
                     tolerance_ft=tolerance_ft,
                 )
-            elif is_open_two_course:
-                intersects = _has_open_two_course_backtrack(
+            elif is_adjacent:
+                intersects = _has_adjacent_collinear_backtrack(
                     a,
                     b,
                     c,
                     d,
-                    junction=coordinates[1],
+                    junction=coordinates[i + 1],
                     tolerance_ft=tolerance_ft,
                 )
             else:
