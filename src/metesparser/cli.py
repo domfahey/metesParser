@@ -274,6 +274,8 @@ def _extract_and_publish(
     normalized_esc_provider: str | None,
     validated_dpi: int,
     command_logger: structlog.stdlib.BoundLogger,
+    skip_llm_normalize: bool = False,
+    triage_primary_pages: bool = False,
 ) -> _ExtractOutcome:
     """Run ``Pipeline`` on a single PDF and publish verified or unverified CSV output."""
     from mp_models import (
@@ -294,14 +296,19 @@ def _extract_and_publish(
     effective_provider = (
         llm_provider or (os.getenv("METESPARSER_LLM_PROVIDER") or "").strip() or "openai"
     )
-    pipe = Pipeline(
-        provider=effective_provider,
-        cache=not no_cache,
-        audit=audit,
-        escalation_policy=validated_policy,
-        escalation_provider=normalized_esc_provider,
-        escalation_dpi=validated_dpi,
-    )
+    pipeline_kwargs: dict[str, Any] = {
+        "provider": effective_provider,
+        "cache": not no_cache,
+        "audit": audit,
+        "escalation_policy": validated_policy,
+        "escalation_provider": normalized_esc_provider,
+        "escalation_dpi": validated_dpi,
+    }
+    if skip_llm_normalize:
+        pipeline_kwargs["skip_llm_normalize"] = True
+    if triage_primary_pages:
+        pipeline_kwargs["triage_primary_pages"] = True
+    pipe = Pipeline(**pipeline_kwargs)
     detailed = pipe.run_detailed(pdf_file)
 
     esc_report = detailed.escalation_report
@@ -405,6 +412,8 @@ def extract_command(
     escalate_policy: EscalationPolicy = "never",
     escalate_provider: str | None = None,
     escalate_dpi: int | None = None,
+    skip_llm_normalize: bool = False,
+    triage_primary_pages: bool = False,
 ) -> None:
     """Extract legal description from PDF and save to CSV.
 
@@ -417,6 +426,8 @@ def extract_command(
         escalate_policy: Blind high-DPI OCR escalation policy
         escalate_provider: Optional LLM provider override for escalation pass
         escalate_dpi: Optional render DPI for escalated OCR images (1-600)
+        skip_llm_normalize: Opt-in to bypass Stage 3 LLM normalization (rely on deterministic normalizer)
+        triage_primary_pages: Opt-in to locate legal pages before primary OCR (always retains page 1)
     """
     pdf_file = Path(pdf_path)
     if not pdf_file.exists():
@@ -447,6 +458,8 @@ def extract_command(
             normalized_esc_provider=normalized_esc_provider,
             validated_dpi=validated_dpi,
             command_logger=command_logger,
+            skip_llm_normalize=skip_llm_normalize,
+            triage_primary_pages=triage_primary_pages,
         )
 
         # Write run manifest (never fails the main extract flow)
@@ -899,6 +912,8 @@ def batch_command(
     escalate_dpi: int | None = None,
     continue_on_error: bool = True,
     summary_json: str | None = None,
+    skip_llm_normalize: bool = False,
+    triage_primary_pages: bool = False,
 ) -> None:
     """Run extraction and canonical CSV verification across a batch of PDFs.
 
@@ -913,6 +928,8 @@ def batch_command(
         escalate_dpi: Optional render DPI for escalated OCR images (1-600)
         continue_on_error: Continue remaining PDFs if one errors (False for fail-fast)
         summary_json: Optional explicit summary JSON path
+        skip_llm_normalize: Opt-in to bypass Stage 3 LLM normalization
+        triage_primary_pages: Opt-in to locate legal pages before primary OCR (always retains page 1)
     """
     validated_policy, normalized_esc_provider, validated_dpi = _validate_escalation_and_keys(
         escalate_policy, escalate_provider, escalate_dpi
@@ -952,6 +969,8 @@ def batch_command(
                 normalized_esc_provider=normalized_esc_provider,
                 validated_dpi=validated_dpi,
                 command_logger=command_logger,
+                skip_llm_normalize=skip_llm_normalize,
+                triage_primary_pages=triage_primary_pages,
             )
             mc = outcome.manifest_closure
             entries.append(
@@ -1076,6 +1095,18 @@ def _add_pipeline_options(subparser: argparse.ArgumentParser) -> None:
         type=int,
         default=None,
         help="Render DPI for escalated OCR images (1-600; default 300 when escalating)",
+    )
+    subparser.add_argument(
+        "--skip-llm-normalize",
+        action="store_true",
+        default=False,
+        help="Opt-in: bypass Stage 3 LLM normalization and rely on deterministic mp-parse normalizer",
+    )
+    subparser.add_argument(
+        "--triage-primary-pages",
+        action="store_true",
+        default=False,
+        help="Opt-in: locate legal-description pages before primary OCR (always retains page 1 with full-PDF fallback)",
     )
 
 
@@ -1206,6 +1237,10 @@ def main() -> None:
             extra_kwargs["escalate_provider"] = normalized_esc_provider
         if args.escalate_dpi is not None:
             extra_kwargs["escalate_dpi"] = args.escalate_dpi
+        if args.skip_llm_normalize:
+            extra_kwargs["skip_llm_normalize"] = True
+        if args.triage_primary_pages:
+            extra_kwargs["triage_primary_pages"] = True
 
         if extra_kwargs:
             extract_command(
@@ -1232,6 +1267,11 @@ def main() -> None:
             )
         except ValueError as exc:
             parser.error(str(exc))
+        batch_extra: dict[str, Any] = {}
+        if args.skip_llm_normalize:
+            batch_extra["skip_llm_normalize"] = True
+        if args.triage_primary_pages:
+            batch_extra["triage_primary_pages"] = True
         batch_command(
             args.inputs,
             args.output_dir,
@@ -1243,6 +1283,7 @@ def main() -> None:
             escalate_dpi=args.escalate_dpi,
             continue_on_error=not args.fail_fast,
             summary_json=args.summary_json,
+            **batch_extra,
         )
     elif args.command == "compare-runs":
         compare_runs_command(args.runs_dir, args.pdf)

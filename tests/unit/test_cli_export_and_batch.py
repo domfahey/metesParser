@@ -625,3 +625,75 @@ class TestMainDispatchExportAndBatch:
             cli.main()
         assert exc.value.code == 2
         assert "require --escalate-policy" in capsys.readouterr().err
+
+    def test_main_extract_and_batch_forward_skip_norm_and_triage_flags(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        pdf = tmp_path / "deed.pdf"
+        pdf.write_bytes(b"%PDF-1.4\n")
+        out_csv = tmp_path / "out.csv"
+        out_dir = tmp_path / "batch_out"
+
+        seen_processor_kwargs: list[dict[str, object]] = []
+
+        class _FakeProcessor:
+            def __init__(
+                self,
+                provider: str | None = None,
+                cache: bool = True,
+                skip_llm_normalize: bool = False,
+                triage_primary_pages: bool = False,
+                **_kw: object,
+            ) -> None:
+                seen_processor_kwargs.append(
+                    {
+                        "provider": provider,
+                        "cache": cache,
+                        "skip_llm_normalize": skip_llm_normalize,
+                        "triage_primary_pages": triage_primary_pages,
+                    }
+                )
+                self.model_name = "gpt-test"
+
+            def process_deed_pdf(self, pdf_path: str) -> LegalDescription:
+                return LegalDescription(
+                    calls=_closed_square_calls(), source_doc=Path(pdf_path).name
+                )
+
+        monkeypatch.setattr("metesparser.pdf_processor.PDFProcessor", _FakeProcessor)
+
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "metesparser",
+                "extract",
+                str(pdf),
+                "-o",
+                str(out_csv),
+                "--skip-llm-normalize",
+                "--triage-primary-pages",
+            ],
+        )
+        cli.main()
+        assert len(seen_processor_kwargs) == 1
+        assert seen_processor_kwargs[0]["skip_llm_normalize"] is True
+        assert seen_processor_kwargs[0]["triage_primary_pages"] is True
+
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "metesparser",
+                "batch",
+                str(pdf),
+                "-o",
+                str(out_dir),
+                "--skip-llm-normalize",
+                "--triage-primary-pages",
+            ],
+        )
+        cli.main()
+        assert len(seen_processor_kwargs) == 2
+        assert seen_processor_kwargs[1]["skip_llm_normalize"] is True
+        assert seen_processor_kwargs[1]["triage_primary_pages"] is True
