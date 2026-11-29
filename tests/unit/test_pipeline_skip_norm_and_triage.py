@@ -506,3 +506,60 @@ def test_pipeline_triage_preserves_config_when_separate_escalation_wins(
     assert detailed.closure.closure_passed is True
     assert detailed.audit_context is not None
     assert detailed.audit_context.run_metadata.config["triage_primary_pages"] is True
+
+
+def test_pipeline_triage_falls_back_on_multitract_two_course_backtrack_boundary_tract(
+    tmp_path: Path,
+) -> None:
+    pdf4, png = _make_pdf_and_png(tmp_path, n_pages=4)
+    two_course_backtrack = (
+        "BEGINNING at an iron pin; "
+        "THENCE North 00 degrees 00 minutes 00 seconds East 100.00 feet to an iron pin; "
+        "THENCE South 00 degrees 00 minutes 00 seconds West 100.00 feet to the POINT OF BEGINNING."
+    )
+    truncated_multitract = f"TRACT 1:\n{_CLOSED_SQUARE}\n\nTRACT 2:\n{two_course_backtrack}"
+    full_multitract = f"TRACT 1:\n{_CLOSED_SQUARE}\n\nTRACT 2:\n{_CLOSED_SQUARE}"
+
+    class _MultiTractBacktrackTriageClient(_StubClient):
+        def __init__(self) -> None:
+            super().__init__(locate_json='{"pages": [2]}')
+            self._s2_replies = [truncated_multitract, full_multitract]
+            self._s3_replies = [truncated_multitract, full_multitract]
+
+        def generate_text(self, prompt: str, *, response_mime_type: str | None = None) -> str:
+            self.text_calls += 1
+            if "Normalize the legal description text" in prompt:
+                return self._s3_replies.pop(0)
+            return self._s2_replies.pop(0)
+
+    client = _MultiTractBacktrackTriageClient()
+    pipe = Pipeline(
+        provider="openrouter",
+        cache=False,
+        audit=True,
+        client=client,
+        triage_primary_pages=True,
+    )
+
+    with patch(
+        "mp_ocr.extract.preprocess_pdf_pages_for_ocr",
+        side_effect=lambda _p, _d, pages=None, **kw: [png] * len(pages or [1]),
+    ):
+        detailed = pipe.run_detailed(pdf4)
+
+    assert client.pdf_calls == 1
+    assert len(detailed.legal_description.tracts) == 2
+    assert len(detailed.legal_description.tracts[1].calls) == 4
+    assert isinstance(detailed.closure, tuple)
+    assert all(r.is_fully_verified() for r in detailed.closure)
+    assert detailed.audit_context is not None
+    assert detailed.audit_context.extraction_record is not None
+    assert [s.stage for s in detailed.audit_context.extraction_record.llm_stages] == [
+        "locate_legal_pages",
+        "triage_extract_text_from_images",
+        "triage_extract_legal_description",
+        "triage_normalize_text",
+        "extract_text_from_pdf",
+        "extract_legal_description",
+        "normalize_text",
+    ]

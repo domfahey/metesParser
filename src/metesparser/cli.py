@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import sys
 import tempfile
 import uuid
@@ -117,23 +118,47 @@ def _validate_stated_area(stated_area: float | None) -> None:
         sys.exit(1)
 
 
+def _is_macos_system_alias(path: Path) -> bool:
+    """Return True for macOS root-level ``/tmp``, ``/var``, ``/etc`` -> ``/private/<name>``."""
+    return (
+        len(path.parts) == 2
+        and path.parts[0] == os.sep
+        and path.name in {"tmp", "var", "etc"}
+        and path.resolve() == Path("/private") / path.name
+    )
+
+
+def _require_safe_output_path(path: Path, *, is_dir: bool = False) -> Path:
+    """Validate that ``path`` and all non-OS-alias ancestors are free of symlinks and ``..``."""
+    candidate = Path(path)
+    label = "output directory" if is_dir else "output"
+    if ".." in candidate.parts:
+        raise ValueError(f"Refusing parent traversal in {label} path: {candidate}")
+    if candidate.is_symlink():
+        raise ValueError(f"Refusing symlink {label}: {candidate}")
+    anchored = candidate if candidate.is_absolute() else Path.cwd() / candidate
+    current = anchored
+    while current != current.parent:
+        if current.is_symlink() and not _is_macos_system_alias(current):
+            raise ValueError(f"Refusing symlink {label} ancestor: {current}")
+        current = current.parent
+    return candidate
+
+
 def _atomic_write_text(path: Path, text: str) -> None:
-    """Atomically write UTF-8 text to ``path``, refusing symlink targets or parents."""
-    if path.is_symlink():
-        raise ValueError(f"Refusing symlink output: {path}")
-    if path.parent.is_symlink():
-        raise ValueError(f"Refusing symlink output directory: {path.parent}")
-    path.parent.mkdir(parents=True, exist_ok=True)
+    """Atomically write UTF-8 text to ``path``, refusing symlink targets or ancestors."""
+    target = _require_safe_output_path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
     temporary: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", dir=path.parent, delete=False
+            mode="w", encoding="utf-8", dir=target.parent, delete=False
         ) as stream:
             temporary = Path(stream.name)
             stream.write(text)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, path)
+        os.replace(temporary, target)
     except BaseException:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
@@ -155,9 +180,7 @@ def _write_unverified_audit(
     _atomic_write_text(audit_json_path, audit_ctx.model_dump_json(indent=2))
     command_logger.info("Audit trail written", path=str(audit_json_path))
 
-    audit_html_path = output_file.with_name(f"{stem}.audit.html")
-    if audit_html_path.is_symlink():
-        raise ValueError(f"Refusing symlink output: {audit_html_path}")
+    audit_html_path = _require_safe_output_path(output_file.with_name(f"{stem}.audit.html"))
     write_report(audit_ctx, audit_html_path)
     command_logger.info("Audit HTML report written", path=str(audit_html_path))
 
@@ -827,8 +850,10 @@ def export_command(
     else:
         out_file = csv_file.with_name(f"{csv_file.stem}.review-handoff.json")
 
-    if out_file.is_symlink() or out_file.parent.is_symlink():
-        logger.error("Refusing symlink output path", path=str(out_file))
+    try:
+        out_file = _require_safe_output_path(out_file)
+    except ValueError as exc:
+        logger.error("Refusing unsafe output path", path=str(out_file), error=str(exc))
         sys.exit(1)
 
     command_logger = logger.bind(
@@ -916,34 +941,42 @@ def _discover_batch_pdfs(inputs: list[str]) -> list[Path]:
     return discovered
 
 
+_BATCH_DERIVED_SUFFIX_RE = re.compile(r"(?:_verified(?:_tract\d+)?)+$", re.IGNORECASE)
+
+
+def _batch_namespace_keys(stem: str) -> tuple[str, str]:
+    """Return case-insensitive ``(exact_key, family_key)`` for a candidate CSV stem."""
+    stripped = _BATCH_DERIVED_SUFFIX_RE.sub("", stem)
+    family_key = (stripped or "unverified").casefold()
+    exact_key = stem.casefold()
+    return exact_key, family_key
+
+
 def _assign_batch_csv_names(pdf_files: list[Path]) -> list[tuple[Path, str]]:
     """Assign collision-free CSV filenames under ``output_dir`` for a batch of PDFs."""
     stem_counts: dict[str, int] = {}
     for pdf_file in pdf_files:
-        stem_counts[pdf_file.stem] = stem_counts.get(pdf_file.stem, 0) + 1
+        key = pdf_file.stem.casefold()
+        stem_counts[key] = stem_counts.get(key, 0) + 1
 
-    used: set[str] = set()
+    used_keys: set[str] = set()
     assigned: list[tuple[Path, str]] = []
     for pdf_file in pdf_files:
-        if stem_counts[pdf_file.stem] == 1:
+        if stem_counts[pdf_file.stem.casefold()] == 1:
             base = pdf_file.stem
         else:
             parent_label = pdf_file.parent.name or "root"
             base = f"{parent_label}_{pdf_file.stem}"
         candidate_stem = base
-        canonical = candidate_stem.removesuffix("_verified") or candidate_stem
-        candidate = f"{candidate_stem}.csv"
-        verified_candidate = f"{canonical}_verified.csv"
+        exact_key, family_key = _batch_namespace_keys(candidate_stem)
         counter = 2
-        while candidate in used or verified_candidate in used:
+        while exact_key in used_keys or family_key in used_keys:
             candidate_stem = f"{base}_{counter}"
-            canonical = candidate_stem.removesuffix("_verified") or candidate_stem
-            candidate = f"{candidate_stem}.csv"
-            verified_candidate = f"{canonical}_verified.csv"
+            exact_key, family_key = _batch_namespace_keys(candidate_stem)
             counter += 1
-        used.add(candidate)
-        used.add(verified_candidate)
-        assigned.append((pdf_file, candidate))
+        used_keys.add(exact_key)
+        used_keys.add(family_key)
+        assigned.append((pdf_file, f"{candidate_stem}.csv"))
     return assigned
 
 
@@ -985,13 +1018,16 @@ def batch_command(
     pdf_files = _discover_batch_pdfs(inputs)
     assigned_pairs = _assign_batch_csv_names(pdf_files)
 
-    out_dir = Path(output_dir)
-    if out_dir.is_symlink() or out_dir.parent.is_symlink():
-        logger.error("Refusing symlink output directory", path=output_dir)
+    try:
+        out_dir = _require_safe_output_path(Path(output_dir), is_dir=True)
+    except ValueError as exc:
+        logger.error("Refusing unsafe output directory", path=output_dir, error=str(exc))
         sys.exit(1)
     summary_path = Path(summary_json) if summary_json else out_dir / "batch-summary.json"
-    if summary_path.is_symlink() or summary_path.parent.is_symlink():
-        logger.error("Refusing symlink batch summary path", path=str(summary_path))
+    try:
+        summary_path = _require_safe_output_path(summary_path)
+    except ValueError as exc:
+        logger.error("Refusing unsafe batch summary path", path=str(summary_path), error=str(exc))
         sys.exit(1)
     out_dir.mkdir(parents=True, exist_ok=True)
 

@@ -55,6 +55,14 @@ __all__ = [
 ]
 
 
+def _has_too_few_straight_boundary_calls(calls: Sequence[Any]) -> list[Any] | None:
+    """Return non-tie-in calls when fewer than 3 straight calls exist without curves."""
+    boundary_calls = [c for c in calls if not c.is_tie_in]
+    if len(boundary_calls) < 3 and not any(c.curve_dir or c.radius_ft for c in boundary_calls):
+        return boundary_calls
+    return None
+
+
 def _call_with_optional_audit(
     fn: Callable[..., str], arg: str, *, audit: bool, **extra_kwargs: Any
 ) -> str:
@@ -251,14 +259,28 @@ class PDFProcessor(PackagePDFProcessor):
                         "Triaged pages parsed to 0 calls; falling back to full-PDF extraction"
                     )
                 elif not parsed_desc.tracts:
-                    boundary_calls = [c for c in parsed_desc.calls if not c.is_tie_in]
-                    if len(boundary_calls) < 3 and not any(
-                        c.curve_dir or c.radius_ft for c in boundary_calls
-                    ):
+                    if (
+                        few_calls := _has_too_few_straight_boundary_calls(parsed_desc.calls)
+                    ) is not None:
                         fallback_reason = (
-                            f"Triaged pages yielded only {len(boundary_calls)} boundary call(s) "
+                            f"Triaged pages yielded only {len(few_calls)} boundary call(s) "
                             "without curves; falling back to full-PDF extraction"
                         )
+                else:
+                    from mp_models import is_boundary_tract
+
+                    for tract in parsed_desc.tracts:
+                        if not is_boundary_tract(tract.tract_type):
+                            continue
+                        if (
+                            few_calls := _has_too_few_straight_boundary_calls(tract.calls)
+                        ) is not None:
+                            fallback_reason = (
+                                f"Triaged pages yielded boundary tract {tract.label!r} with only "
+                                f"{len(few_calls)} boundary call(s) without curves; "
+                                "falling back to full-PDF extraction"
+                            )
+                            break
                 if fallback_reason is None:
                     from mp_verify import verify_closure
 

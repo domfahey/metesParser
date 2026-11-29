@@ -384,6 +384,56 @@ class TestExportCommand:
         assert exc.value.code == 1
         assert not (real_dir / "out.geojson").exists()
 
+        # Nested symlink ancestor before non-existent leaf directory is also rejected
+        nested_escaped = symlink_dir / "new_subdir" / "escaped.geojson"
+        with pytest.raises(SystemExit) as exc:
+            cli.export_command(str(csv_path), output=str(nested_escaped))
+        assert exc.value.code == 1
+        assert not (real_dir / "new_subdir").exists()
+
+    def test_output_path_safety_allows_macos_tmp_alias_and_rejects_nested_ancestors_and_dotdot(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        import shutil
+        import uuid
+
+        csv_path = _write_calls_csv(tmp_path / "ok.csv", _closed_square_calls())
+
+        # /tmp/<unique_dir> must succeed even on macOS where /tmp -> /private/tmp
+        tmp_subdir = Path("/tmp") / f"mp_r2a_safe_{uuid.uuid4().hex}"
+        try:
+            tmp_out = tmp_subdir / "out.geojson"
+            cli.export_command(str(csv_path), output=str(tmp_out))
+            assert tmp_out.is_file()
+
+            note_out = tmp_subdir / "nested" / "note.txt"
+            cli._atomic_write_text(note_out, "hello")
+            assert note_out.read_text(encoding="utf-8") == "hello"
+        finally:
+            shutil.rmtree(tmp_subdir, ignore_errors=True)
+
+        # Nested symlink ancestor before non-existent leaf directory fails in _atomic_write_text
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        link_to_outside = tmp_path / "link_to_outside"
+        link_to_outside.symlink_to(outside)
+        with pytest.raises(ValueError, match="Refusing symlink output"):
+            cli._atomic_write_text(link_to_outside / "new_subdir" / "escaped.json", "{}")
+        assert not (outside / "new_subdir").exists()
+
+        # Relative nested symlink ancestor is also rejected
+        monkeypatch.chdir(tmp_path)
+        with pytest.raises(ValueError, match="Refusing symlink output"):
+            cli._atomic_write_text(Path("link_to_outside/new_subdir/escaped.json"), "{}")
+        assert not (outside / "new_subdir").exists()
+
+        # Parent traversal ".." is rejected
+        with pytest.raises(ValueError, match="parent traversal"):
+            cli._atomic_write_text(tmp_path / "sub" / ".." / "escaped.json", "{}")
+        with pytest.raises(SystemExit) as exc:
+            cli.export_command(str(csv_path), output=str(tmp_path / "sub" / ".." / "out.geojson"))
+        assert exc.value.code == 1
+
 
 class TestBatchCommand:
     @staticmethod
@@ -657,6 +707,112 @@ class TestBatchCommand:
             cli.batch_command([str(pdf)], str(tmp_path / "out_ok"), summary_json=str(sym_summary))
         assert exc.value.code == 1
         assert real_summary.read_text(encoding="utf-8") == "preserve"
+
+        # Nested symlink ancestor before non-existent leaf directory is rejected for output_dir & summary_json
+        with pytest.raises(SystemExit) as exc:
+            cli.batch_command([str(pdf)], str(sym_dir / "new_subdir"))
+        assert exc.value.code == 1
+        assert not (real_dir / "new_subdir").exists()
+
+        with pytest.raises(SystemExit) as exc:
+            cli.batch_command(
+                [str(pdf)],
+                str(tmp_path / "out_ok2"),
+                summary_json=str(sym_dir / "new_subdir" / "summary.json"),
+            )
+        assert exc.value.code == 1
+        assert not (real_dir / "new_subdir").exists()
+
+    def test_batch_command_succeeds_under_macos_tmp_alias(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        import shutil
+        import uuid
+
+        pdf = tmp_path / "sample.pdf"
+        pdf.write_bytes(b"%PDF-1.4\n")
+
+        class _FakeProcessor:
+            def __init__(self, **_kw: object) -> None:
+                self.model_name = "gpt-test"
+
+            def process_deed_pdf(self, pdf_path: str) -> LegalDescription:
+                return LegalDescription(
+                    calls=_closed_square_calls(), source_doc=Path(pdf_path).name
+                )
+
+        monkeypatch.setattr("metesparser.pdf_processor.PDFProcessor", _FakeProcessor)
+
+        tmp_root = Path("/tmp") / f"mp_r2a_batch_{uuid.uuid4().hex}"
+        try:
+            out_dir = tmp_root / "batch_out"
+            cli.batch_command([str(pdf)], str(out_dir))
+            assert (out_dir / "sample_verified.csv").is_file()
+            assert (out_dir / "batch-summary.json").is_file()
+        finally:
+            shutil.rmtree(tmp_root, ignore_errors=True)
+
+    def test_assign_batch_csv_names_prevents_all_namespace_and_case_collisions(
+        self, tmp_path: Path
+    ) -> None:
+        import re
+
+        dir_a = tmp_path / "a"
+        dir_b = tmp_path / "b"
+        dir_a.mkdir()
+        dir_b.mkdir()
+
+        def _check_pair(p1: Path, p2: Path) -> dict[Path, str]:
+            assigned = cli._assign_batch_csv_names([p1, p2])
+            assert len(assigned) == 2
+            by_path = dict(assigned)
+            names = [name for _, name in assigned]
+            assert len({name.casefold() for name in names}) == 2
+
+            # Verify none of unverified CSV, single verified CSV, multi-tract1 verified CSV,
+            # or unverified audit stem collide case-insensitively across the two PDFs.
+            reserved_per_pdf: list[set[str]] = []
+            for _, csv_name in assigned:
+                stem = Path(csv_name).stem
+                base = re.sub(r"(?:_verified(?:_tract\d+)?)+$", "", stem, flags=re.IGNORECASE)
+                audit_stem = stem
+                while audit_stem.endswith("_verified"):
+                    audit_stem = audit_stem.removesuffix("_verified")
+                audit_stem = audit_stem or "unverified"
+                reserved_per_pdf.append(
+                    {
+                        f"{stem}.csv".casefold(),
+                        f"{stem}_verified.csv".casefold(),
+                        f"{base}_verified.csv".casefold(),
+                        f"{base}_verified_tract1.csv".casefold(),
+                        f"{stem}_verified_tract1.csv".casefold(),
+                        f"{audit_stem}.audit.json".casefold(),
+                    }
+                )
+            assert reserved_per_pdf[0].isdisjoint(reserved_per_pdf[1]), (
+                f"Collision between {assigned}: {reserved_per_pdf}"
+            )
+            return by_path
+
+        # 1. Multi-tract verified CSV collision (both orders)
+        _check_pair(dir_a / "deed.pdf", dir_b / "deed_verified_tract1.pdf")
+        _check_pair(dir_b / "deed_verified_tract1.pdf", dir_a / "deed.pdf")
+
+        # 2. Repeated _verified audit sidecar collision (both orders)
+        _check_pair(dir_a / "deed.pdf", dir_b / "deed_verified_verified.pdf")
+        _check_pair(dir_b / "deed_verified_verified.pdf", dir_a / "deed.pdf")
+
+        # 3. Bare _verified.pdf vs unverified.pdf audit sidecar collision (both orders)
+        _check_pair(dir_a / "_verified.pdf", dir_b / "unverified.pdf")
+        _check_pair(dir_b / "unverified.pdf", dir_a / "_verified.pdf")
+
+        # 4. Case-insensitive filesystem collision across directories
+        case_map = _check_pair(dir_a / "Deed.pdf", dir_b / "deed.pdf")
+        assert {name.casefold() for name in case_map.values()} == {"a_deed.csv", "b_deed.csv"}
+
+        # 5. Same parent directory, differing only by case (e.g., Linux case-sensitive inputs)
+        same_parent_map = _check_pair(Path("/x/sub/Deed.pdf"), Path("/x/sub/deed.pdf"))
+        assert len({name.casefold() for name in same_parent_map.values()}) == 2
 
     def test_atomic_write_text_and_unverified_audit_reject_symlinks_and_clean_up_temp(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
