@@ -262,6 +262,25 @@ p1 = Point(x=0.0, y=0.0)
 p2 = Point(x=100.0, y=100.0)
 ```
 
+### Canonical Utilities (`mp-models`)
+
+`mp_models` (and `mp_models.canonical` / `mp_models.base`) provides shared canonical serialization, hashing, and strict schema validation utilities:
+
+```python
+from mp_models import StrictModel, canonical_json, canonical_sha256
+
+class ExampleInput(StrictModel):
+    label: str
+    distance_ft: float
+
+payload = {"b": 2, "a": 1}
+encoded = canonical_json(payload)     # '{"a":1,"b":2}' (sorted keys, compact, allow_nan=False)
+digest = canonical_sha256(payload)    # Hex SHA-256 of UTF-8 canonical_json(payload)
+```
+
+- `StrictModel` (alias for `_Model`): frozen Pydantic v2 base (`extra="forbid"`, `str_strip_whitespace=True`, `validate_assignment=True`) that rejects booleans on numeric `float` fields.
+- `canonical_json(value, *, ensure_ascii=False)` / `canonical_sha256(value, *, ensure_ascii=False)`: deterministic compact JSON and SHA-256 digests with `NaN`/`Inf` disallowed.
+
 ## Provider-Backed PDF Example
 
 This example covers one `LegalDescription` returned by the provider-backed Python
@@ -338,6 +357,43 @@ if result.is_fully_verified():
     # output_verified.verification.txt,
     # output_verified.audit.json, output_verified.audit.html
 ```
+
+### Pipeline & PipelineResult
+
+High-level orchestrator chaining `mp-ocr` → `mp-parse` → `mp-verify` without writing CSV, audit, or manifest files.
+
+```python
+from pathlib import Path
+from metesparser import Pipeline
+
+pipe = Pipeline(
+    provider="openai",                # "openai" | "gemini" | "openrouter" (default: "openai")
+    cache=True,                       # File-based LLM response caching
+    audit=False,                      # Collect full AuditContext provenance
+    client=None,                      # Optional BaseLLMClient dependency injection
+    escalation_policy="never",        # "never" | "closure_failed" | "unverified"
+    escalation_provider=None,         # Optional provider override for blind escalation pass
+    escalation_client=None,           # Optional BaseLLMClient for escalation pass
+    escalation_dpi=300,               # High-DPI render resolution for escalation (1-600)
+    strip_watermark=True,             # Strip watermark artifacts on escalated page renders
+    crop_margins=True,                # Crop margins on escalated page renders
+    skip_llm_normalize=False,         # Opt-in: bypass Stage 3 LLM normalization (default False pending live 87-deed corpus benchmarks)
+    triage_primary_pages=False,       # Opt-in: locate legal pages before primary OCR (default False pending live 87-deed corpus benchmarks)
+)
+
+# Simple result (single-tract ClosureResult or multi-tract list[ClosureResult],
+# or (result, AuditContext) when audit=True)
+result = pipe.run(Path("deed.pdf"))
+
+# Structured immutable result with all stage metadata and escalation report
+detailed = pipe.run_detailed(Path("deed.pdf"))
+print(detailed.selected_provider, detailed.selected_model)
+print(detailed.is_multi_tract, len(detailed.calls))
+```
+
+- **Escalation (`escalation_policy`, `escalation_provider`, `escalation_dpi`):** when triggered (`"closure_failed"` or `"unverified"`), `Pipeline` runs a blind high-DPI image re-read on located legal pages (with full-PDF fallback if truncated), compares calls against primary readings, and applies fail-closed selection. `Pipeline.last_escalation_report` exposes the thread-local `EscalationReport` from the most recent `run()`.
+- **Opt-in primary-OCR flags (`skip_llm_normalize`, `triage_primary_pages`):** both default to `False` pending live 87-deed corpus benchmarks. `skip_llm_normalize=True` relies on `mp-parse`'s deterministic normalizer instead of Stage 3 LLM normalization; `triage_primary_pages=True` locates legal-description pages before primary OCR while always retaining page 1 with full-PDF fallback.
+- **`PipelineResult`** (frozen dataclass returned by `run_detailed()`): fields `pdf_path`, `legal_description`, `closure` (`ClosureResult | tuple[ClosureResult, ...]`), `audit_context`, `escalation_report`, `provider`, `primary_model`, `prompts_dir`, and `escalation_provider`; convenience properties `selected_provider`, `selected_model`, `is_multi_tract`, `closure_results`, `calls`, `tract_results`, `raw_llm_response`, and `normalized_text`.
 
 ### AuditContext
 

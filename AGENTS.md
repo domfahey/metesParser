@@ -60,7 +60,7 @@ Other directories:
 
 ### When Modifying Code
 1. Modify the package code (e.g., `packages/mp-parse/`)
-2. In `src/metesparser/`, `call_extractor.py`, `closure_checker.py`, `csv_builder.py` and `text_parser.py` are facades over the packages via `package_bridge.py` (no manual sync). Only `models.py` (vs `mp_models`), `bearing_converter.py` (vs `mp_bearing`), `audit_reporter.py` (vs `mp_export`), and `pdf_processor.py`/`llm_clients.py`/`llm_cache.py` (vs `mp_ocr`) hold their own logic; mirror changes there by hand. For shared review features, extend the facade rather than duplicating the implementation
+2. In `src/metesparser/`, `call_extractor.py`, `closure_checker.py`, `csv_builder.py`, `text_parser.py`, `bearing_converter.py`, `audit_reporter.py`, `pdf_processor.py`, `llm_clients.py`, and `llm_cache.py` are facades or subclasses over the packages (with `package_bridge.py` converting models where needed; no manual logic sync). Only `models.py` (vs `mp_models`) holds independent monolith model definitions that must be mirrored by hand. For shared review features, extend the facade rather than duplicating the implementation
 3. Run per-package tests: `uv run pytest packages/mp-parse/tests/ -v --no-cov`
 4. Run cross-package import verification: `uv run pytest tests/unit/test_cross_package_imports.py -v --no-cov`
 
@@ -82,7 +82,7 @@ The Claude plugin is an instruction layer over the shared packages. Its [catalog
 
 **Revisions** — [contract](plugins/metesparser/references/revisions.md)
 - Save exact raw drafts separately from parsed or last-valid geometry; preserve source/document/tract/call identities; publish immutable revisions.
-- Line and arc edits use shared revision preparation and rendering; only the immediate browser preview is straight-course only.
+- Line and arc edits use shared revision preparation and rendering; immediate browser advisory preview supports complete straight courses and circular arcs (strictly advisory — exceptions, meanders, indefinite, and unsupported curves still use shared canonical revision rendering).
 - Source-correction records must not be described as complete native source acquisition or selection.
 
 **Derived geometry**

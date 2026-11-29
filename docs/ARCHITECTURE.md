@@ -166,64 +166,68 @@ graph TD
     class ocr llm
 ```
 
-The dashed node is the LLM boundary. `mp-review`, `mp-parse`, `mp-verify` and `mp-export` make no provider calls. The root package reaches `mp-models` through its dependencies, and its compatibility monolith keeps its own provider clients in `src/metesparser/llm_clients.py`. The plugin and chat Skill runtimes bundle every package except `mp-ocr`.
+The dashed node is the LLM boundary. `mp-review`, `mp-parse`, `mp-verify` and `mp-export` make no provider calls. The root package reaches `mp-models` through its dependencies, and its compatibility monolith re-exports `mp_ocr` provider clients in `src/metesparser/llm_clients.py`. The plugin and chat Skill runtimes bundle every package except `mp-ocr`.
 
 ### Package-to-Monolith Mapping
 
-The original monolith in `src/metesparser/` is preserved for backward compatibility. Each module is either a **facade** (a thin wrapper over the package, converting models through `package_bridge.py`) or a **duplicate** (its own implementation). Only duplicates are mirrored by hand and must stay in sync with the package; facades pick up package changes automatically. New review capabilities use thin facades rather than duplicate engines.
+The original monolith in `src/metesparser/` is preserved for backward compatibility. Each compatibility module is either a **facade** (a thin wrapper, subclass, or re-export over the owning `mp-*` package, converting models through `package_bridge.py` where needed) or a **duplicate** (its own independent definitions). Only `models.py` remains a hand-synced duplicate; all nine functional monolith modules (`call_extractor.py`, `text_parser.py`, `closure_checker.py`, `csv_builder.py`, `bearing_converter.py`, `audit_reporter.py`, `pdf_processor.py`, `llm_clients.py`, and `llm_cache.py`) are now facades or subclasses over their owning packages.
 
 | Package | Monolith Module(s) | Facade / Duplicate |
 |---------|-------------------|--------------------|
-| `mp-models` | `models.py` | Duplicate (own Pydantic models) |
-| `mp-bearing` | `bearing_converter.py` | Duplicate |
-| `mp-ocr` | `pdf_processor.py`, `llm_clients.py`, `llm_cache.py` | Duplicate |
+| `mp-models` | `models.py` | Duplicate (independent Pydantic models; bridged via `package_bridge.py`) |
+| `mp-bearing` | `bearing_converter.py` | Facade (delegates to `mp_bearing.azimuth`, `mp_bearing.curves`, `mp_bearing.deltas`) |
+| `mp-ocr` | `pdf_processor.py`, `llm_clients.py`, `llm_cache.py` | Facade / subclass (`llm_clients.py` & `llm_cache.py` re-export `mp_ocr`; `pdf_processor.py` subclasses `mp_ocr.extract.PDFProcessor` and bridges via `package_bridge.py`) |
 | `mp-parse` | `call_extractor.py`, `text_parser.py` | Facade (over `mp_parse`; `package_bridge.py` converts models) |
-| `mp-verify` | `closure_checker.py` | Facade (over `mp_verify`) |
-| `mp-export` | `csv_builder.py` | Facade (over `mp_export.csv_writer`) |
-| `mp-export` | `audit_reporter.py` | Duplicate (legacy audit HTML) |
+| `mp-verify` | `closure_checker.py` | Facade (over `mp_verify`; `package_bridge.py` converts models) |
+| `mp-export` | `csv_builder.py`, `audit_reporter.py` | Facade (over `mp_export.csv_writer` & `mp_export.audit_html`; `package_bridge.py` converts models) |
 | Shared review/analysis APIs | `plot.py`, `dashboard.py`, `source_handoff.py`, `artifact_inspect.py`, `diagnostics.py`, `comparison.py`, `corridor.py`, `plss.py`, `revisions.py`, `delivery.py`, and `raster_picker.py` | Facade (re-export package implementations/contracts) |
 | `metesparser` | `pipeline.py`, `cli.py`, `run_registry.py`, `review_packet.py` | Orchestrator (not a mirror of a package) |
 
-The map below shows the same split from the monolith side: arrows are the real imports. Facades reach the package through `package_bridge.py` (which converts monolith models to and from `mp_models`) or import the package module directly; duplicates import no package module.
+The map below shows the same split from the monolith side: arrows are the real imports. Facades reach the packages through `package_bridge.py` (which converts monolith models to and from `mp_models`) or import/re-export package modules directly; only `models.py` maintains independent definitions.
 
 ```mermaid
 graph LR
     subgraph facades["Facades in src/metesparser"]
+        bc[bearing_converter.py]
         ce[call_extractor.py]
         tp[text_parser.py]
         cc[closure_checker.py]
-        cb[csv_builder.py]
+        cb["csv_builder.py,<br/>audit_reporter.py"]
+        ocrf["pdf_processor.py,<br/>llm_clients.py, llm_cache.py"]
         rf["plot, dashboard, delivery,<br/>revisions, source_handoff, ..."]
     end
     bridge["package_bridge.py<br/>model conversion"]
     subgraph pkgs["Workspace packages"]
+        bearing[mp_bearing]
         parse[mp_parse]
         verify[mp_verify]
         export[mp_export]
+        ocr[mp_ocr]
         review[mp_review]
         models[mp_models]
     end
-    subgraph dups["Duplicates, hand-synced"]
+    subgraph dups["Duplicate, hand-synced"]
         d1["models.py"]
-        d2["bearing_converter.py"]
-        d3["audit_reporter.py"]
-        d4["pdf_processor.py, llm_clients.py, llm_cache.py"]
     end
 
     ce --> bridge
     cc --> bridge
     cb --> bridge
+    ocrf --> bridge
     bridge --> models
+    bridge --> d1
+    bc --> bearing
     ce --> parse
     tp --> parse
     cc --> verify
     cb --> export
+    ocrf --> ocr
     rf --> review
 ```
 
 ### Pipeline Orchestrator
 
-`Pipeline.run()` extracts and parses a PDF, then returns canonical verification results and an optional audit context:
+`Pipeline.run()` extracts and parses a PDF, then returns canonical verification results and an optional audit context; `Pipeline.run_detailed()` returns a frozen `PipelineResult` with provider/model metadata, `LegalDescription`, closure result(s), optional `AuditContext`, and `EscalationReport`:
 
 ```python
 from pathlib import Path
@@ -233,7 +237,7 @@ pipe = Pipeline(provider="openai", cache=True, audit=True)
 result, audit_ctx = pipe.run(Path("deed.pdf"))
 ```
 
-It currently wraps the monolith `PDFProcessor` for backward compatibility and uses shared verification. Multi-tract input returns a list of results. `Pipeline.run()` does not write CSV or audit files; the CLI/export APIs own file publication and the fresh verified-export gate.
+It wraps `PDFProcessor` (the `mp_ocr` facade) for extraction, supports blind high-DPI escalation (`escalation_policy`, `escalation_provider`, `escalation_dpi`) and opt-in primary-OCR flags (`skip_llm_normalize`, `triage_primary_pages`, both defaulting to `False`), and uses shared `mp_verify` verification. Multi-tract input returns a list of results from `run()` (or a tuple in `PipelineResult.closure`). Neither `run()` nor `run_detailed()` writes CSV or audit files; the CLI/export APIs own file publication and the fresh verified-export gate.
 
 ## Skill Composition
 
@@ -296,7 +300,7 @@ A map-only request composes existing `PreparedPlot` objects, map layers, and exp
 
 Claude's native reading and selection are source-preparation stages outside the Python provider pipeline. The plugin does not substitute `mp-ocr` or an external OCR service for native reading. In the separate Python PDF pipeline below, `mp-ocr` owns OpenAI/Gemini/OpenRouter calls. In both paths, parsing, geometry, checks, and rendering use deterministic package code; geometric success does not establish source completeness.
 
-Browser edits are recoverable working copies. The straight-course scenario calculator is a preview; the structured editor retains exact raw line/arc inputs, but shared-engine geometry is refreshed only after publishing and rendering a revision. A browser preview, saved raw draft, or last-valid parent plot is not the current geometry for an unresolved revision.
+Browser edits are recoverable working copies. The scenario calculator provides an immediate advisory preview for complete straight courses and circular arcs; exceptions, meanders, indefinite, and unsupported curves still require shared canonical rendering, and shared-engine geometry for any revision is refreshed only after publishing and rendering a revision. A browser preview, saved raw draft, or last-valid parent plot is not the current geometry for an unresolved revision.
 
 ### One engine, three ways to run it
 
@@ -506,6 +510,8 @@ GeoJSON is built in `mp_review.delivery` and the other delivery formats in `mp_e
 - `AuditContext` - Mutable accumulator for audit trail (NOT frozen)
 - `CallAudit`, `Transformation`, `Decision` - Per-call audit details
 - `RawTextMessage`, `LegalDescriptionMessage`, `ClosureResultMessage` - JSONL envelope types
+- `StrictModel` (base model in `mp_models.base` rejecting extra fields, freezing instances, and rejecting booleans on numeric float fields)
+- `canonical_json()`, `canonical_sha256()` (`mp_models.canonical`) — deterministic compact JSON serialization and SHA-256 digests with `NaN`/`Inf` disallowed
 - `ConversionFactors`, `DistanceUnit` - Unit conversion constants
 - Source acquisition/selection, artifact inspection, diagnosis and comparison contracts
 - Dashboard, plot, scene/placement, raster, web-map, revision, corridor, PLSS reference, and delivery contracts
@@ -609,6 +615,7 @@ course,direction_text,bearing_quadrant,bearing_azimuth_deg_from_north,distance_f
 - `plot.py`: `plot_file()` loads structured input and writes standalone plot artifacts without canonical verification.
 - `dashboard.py`: `prepare_dashboard()` and `dashboard_file()` validate bundles, coordinate calculation/cache stages, and write dashboard snapshots.
 - `overlays.py`, `raster_registration.py`, `parcel_provider.py`: vector import, supplied raster registration, and explicitly requested parcel retrieval/preparation.
+- `path_safety.py`: shared directory/file containment, symlink refusal, and atomic byte writes (`require_safe_dir`, `require_safe_file`, `read_safe_bytes`, `atomic_write_bytes`, `require_safe_output_dir`).
 
 Shared input contracts live in `mp_models`. `mp_verify` owns numerical analysis and pure geometry/provenance validation; `mp_export` owns serialization and HTML/SVG rendering. `mp-review` coordinates file, CLI and optional provider adapters rather than duplicating their engines. It makes no LLM calls; explicitly requested parcel retrieval and connected map viewing have separate network boundaries. Native transcription and selection remain Claude skill responsibilities.
 
@@ -792,10 +799,10 @@ return ClosureResult(..., warnings=warnings)
 **Rationale**:
 - **Unix philosophy** - Each package does one thing well
 - **Independent installation** - Install/test only the required workspace packages using uv
-- **Clear boundaries** - Within the composable Python packages, only `mp-ocr` calls LLM providers. The compatibility monolith retains provider clients, and Claude skills use native AI reading/selection separately. Downstream parsing, geometry and verification remain deterministic.
+- **Clear boundaries** - Within the composable Python packages, only `mp-ocr` calls LLM providers. The compatibility monolith re-exports `mp-ocr` clients, and Claude skills use native AI reading/selection separately. Downstream parsing, geometry and verification remain deterministic.
 - **Testable in isolation** - Per-package test suites
 
-**Trade-off**: Dual maintenance (packages + monolith for backward compat), but cross-package import tests prevent drift.
+**Trade-off**: Monolith `models.py` must stay synchronized with `mp-models` via `package_bridge.py`, while the nine functional monolith modules are facades/subclasses over the packages and cross-package import tests prevent drift.
 
 ### Why Rule-Based Parsing?
 

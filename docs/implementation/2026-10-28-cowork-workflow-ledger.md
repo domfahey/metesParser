@@ -56,8 +56,8 @@ Both profiles include 13 skills and locked bundled runtime wheels. Tests ran out
 
 | Profile | ZIP SHA-256 | Engine fingerprint |
 | --- | --- | --- |
-| [Default](../../dist/metesparser-plugin.zip) | `6699f20dd88829d32f73c862ef3754ad2bece4d73be220a749763dc26a21bd2a` | `38c4881a6a17c11cc214f72b70abcbf8155f41716e3d26474e1047d245541618` |
-| [Without geo](../../dist/metesparser-plugin-no-geo.zip) | `183728e84033f4cce37873c6b375a105f9e72c953bba3a895a0b29b5b8758966` | `0d4db9245744db65e78494bbd9c7263ee21141db9a53c29f89210c5f0e82013e` |
+| Default (`dist/metesparser-plugin.zip`) | `6699f20dd88829d32f73c862ef3754ad2bece4d73be220a749763dc26a21bd2a` | `38c4881a6a17c11cc214f72b70abcbf8155f41716e3d26474e1047d245541618` |
+| Without geo (`dist/metesparser-plugin-no-geo.zip`) | `183728e84033f4cce37873c6b375a105f9e72c953bba3a895a0b29b5b8758966` | `0d4db9245744db65e78494bbd9c7263ee21141db9a53c29f89210c5f0e82013e` |
 
 - Default: 13 base commands passed, no profile skips. Report: `/private/tmp/metesparser-distribution-default-acceptance-20261028-final4-corrected/acceptance-report.json`; corridor report: `/private/tmp/metesparser-revision-corridor-smoke-20261028-final3/report.json`.
 - Without geo: 12 base commands passed; projected PLSS correctly returns `unsupported` with `Install mp-review[geo] to validate supplied projected scenes.` Neither `pyproj` nor `rasterio` is installed. Report: `/private/tmp/metesparser-no-geo-acceptance-20261028-final4/acceptance-report.json`; corridor artifacts: `/private/tmp/metesparser-no-geo-acceptance-20261028-final4/workspace/corridor-deliveries/revision-corridor-delivery`.
