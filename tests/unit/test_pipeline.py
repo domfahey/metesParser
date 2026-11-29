@@ -347,3 +347,157 @@ class TestPipelineRunDetailed:
         assert legacy_closures == list(detailed.closure)
         assert legacy_ctx.run_metadata.llm_provider == "gemini"
         assert sorted(p.name for p in tmp_path.iterdir()) == ["two_tracts.pdf"]
+
+    def test_run_detailed_blocks_role_review_mark_on_flat_calls_with_heading_tracts(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        from mp_models import DESCRIPTION_ROLES_NOTE, DeedCall, LegalDescription, Tract
+
+        sq = [
+            DeedCall(
+                course=1,
+                direction_text="N 00°00'00\" E",
+                bearing_quadrant="N 00°00'00\" E",
+                bearing_azimuth_deg_from_north=0.0,
+                distance_ft=100.0,
+            ),
+            DeedCall(
+                course=2,
+                direction_text="N 90°00'00\" E",
+                bearing_quadrant="N 90°00'00\" E",
+                bearing_azimuth_deg_from_north=90.0,
+                distance_ft=100.0,
+            ),
+            DeedCall(
+                course=3,
+                direction_text="S 00°00'00\" E",
+                bearing_quadrant="S 00°00'00\" E",
+                bearing_azimuth_deg_from_north=180.0,
+                distance_ft=100.0,
+            ),
+            DeedCall(
+                course=4,
+                direction_text="S 90°00'00\" W",
+                bearing_quadrant="S 90°00'00\" W",
+                bearing_azimuth_deg_from_north=270.0,
+                distance_ft=100.0,
+            ),
+        ]
+        marked_flat = [sq[0].model_copy(update={"notes": DESCRIPTION_ROLES_NOTE}), *sq[1:]]
+        ld = LegalDescription(
+            calls=marked_flat,
+            tracts=[
+                Tract(label="Tract 1", tract_type="main", calls=sq, role_basis="heading"),
+                Tract(label="Tract 2", tract_type="main", calls=sq, role_basis="heading"),
+            ],
+            source_doc="role_mark.pdf",
+        )
+
+        class _FakeProc:
+            prompts_dir = tmp_path
+            model_name = "fake-model"
+
+            def __init__(self, **_kw: Any) -> None:
+                pass
+
+            def process_deed_pdf(self, _pdf: str, *, audit: bool = False) -> Any:
+                return ld
+
+        monkeypatch.setattr("metesparser.pdf_processor.PDFProcessor", _FakeProc)
+        pdf_path = tmp_path / "role_mark.pdf"
+        pdf_path.write_bytes(b"%PDF-1.4\n%%EOF\n")
+
+        detailed = Pipeline(provider="openai", cache=False, audit=False).run_detailed(pdf_path)
+        assert isinstance(detailed.closure, tuple)
+        assert all(not res.is_fully_verified() for res in detailed.closure)
+        assert all(
+            any(c.name == "description_roles_inferred" for c in res.checks)
+            for res in detailed.closure
+        )
+
+    def test_run_detailed_custom_client_does_not_fabricate_openai_provider(
+        self, tmp_path: Path
+    ) -> None:
+        call_log: list[tuple[str, str]] = []
+        custom_cls = _make_fake_provider_cls(
+            legal_description=_SQUARE_100_DEED,
+            model_name="custom-local-v1",
+            call_log=call_log,
+        )
+
+        pdf_path = tmp_path / "custom.pdf"
+        pdf_path.write_bytes(b"%PDF-1.4\n%%EOF\n")
+        detailed = Pipeline(client=custom_cls(), cache=False, audit=False).run_detailed(pdf_path)
+        assert detailed.provider is None
+        assert detailed.selected_provider is None
+        assert detailed.primary_model == "custom-local-v1"
+        assert detailed.selected_model == "custom-local-v1"
+
+    def test_run_detailed_honors_monkeypatched_closure_checker_multi_tract_and_audit(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        from metesparser.closure_checker import ClosureChecker
+
+        call_log: list[tuple[str, str]] = []
+        fake_gemini = _make_fake_provider_cls(
+            legal_description=_TWO_TRACT_DEED,
+            model_name="fake-gemini-model",
+            call_log=call_log,
+        )
+        monkeypatch.setattr("metesparser.pdf_processor.GeminiClient", fake_gemini)
+
+        orig_verify = ClosureChecker.verify_closure
+        seen: list[tuple[int, int, bool]] = []
+
+        def _patched_verify(calls: Any, stated_area_sq_ft: float = 0.0, **kwargs: Any) -> Any:
+            seen.append(
+                (len(calls), len(kwargs.get("tracts", [])), kwargs.get("audit_context") is not None)
+            )
+            return orig_verify(calls, stated_area_sq_ft=stated_area_sq_ft, **kwargs)
+
+        monkeypatch.setattr(ClosureChecker, "verify_closure", staticmethod(_patched_verify))
+        pdf_path = tmp_path / "two_tracts.pdf"
+        pdf_path.write_bytes(b"%PDF-1.4\n%%EOF\n")
+
+        detailed = Pipeline(provider="gemini", cache=False, audit=True).run_detailed(pdf_path)
+        assert seen == [(8, 2, True)]
+        assert isinstance(detailed.closure, tuple) and len(detailed.closure) == 2
+        assert detailed.audit_context is not None
+        assert len(detailed.audit_context.tract_verification_audits) == 2
+
+    def test_selected_provider_and_model_do_not_fallback_to_primary_when_escalated_unknown(
+        self, tmp_path: Path
+    ) -> None:
+        from mp_models import LegalDescription
+        from mp_ocr import EscalationReport
+
+        report = EscalationReport(
+            triggered=True,
+            policy="unverified",
+            primary_model="gpt-5.2",
+            escalation_model=None,
+            agrees=False,
+            selected="escalated",
+            selection_reason="escalated_passed",
+        )
+        res = PipelineResult(
+            pdf_path=tmp_path / "x.pdf",
+            legal_description=LegalDescription(calls=[]),
+            closure=ClosureResult(
+                closure_passed=False,
+                misclosure_ft=1.0,
+                misclosure_x_ft=1.0,
+                misclosure_y_ft=0.0,
+                perimeter_ft=10.0,
+                area_sq_ft=0.0,
+                area_acres=0.0,
+                angle_check_passed=True,
+                curve_consistency_passed=True,
+            ),
+            escalation_report=report,
+            provider="openai",
+            primary_model="gpt-5.2",
+            escalation_provider=None,
+        )
+        assert res.selected_provider is None
+        assert res.selected_model is None

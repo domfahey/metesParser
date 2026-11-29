@@ -198,6 +198,9 @@ def _build_geometry(
                 # No circle of this radius has such a chord; never position by it.
                 reason = "curve chord length exceeds twice the radius"
             elif (
+                # Only reject conflicting cardinal wording here (not raw call.is_indefinite):
+                # legacy stored chord-only plots carry is_indefinite=True with frozen hashes
+                # (see test_plot_hash_compat.py).
                 call.bearing_azimuth_deg_from_north is None
                 and call.direction_text
                 and cardinal_conflicts_bearing(call.direction_text, chord)

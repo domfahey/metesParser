@@ -70,13 +70,16 @@ def _write_unverified_audit(
 ) -> None:
     """Write unverified audit sidecars at ``<stem>.audit.json`` and ``<stem>.audit.html``."""
     output_file = Path(output_csv)
-    base = output_file.with_stem(output_file.stem.removesuffix("_verified") or "unverified")
-    audit_json_path = base.with_suffix(".audit.json")
+    raw_stem = output_file.stem if output_file.suffix.lower() == ".csv" else output_file.name
+    while raw_stem.endswith("_verified"):
+        raw_stem = raw_stem.removesuffix("_verified")
+    stem = raw_stem or "unverified"
+    audit_json_path = output_file.with_name(f"{stem}.audit.json")
     audit_json_path.parent.mkdir(parents=True, exist_ok=True)
     audit_json_path.write_text(audit_ctx.model_dump_json(indent=2), encoding="utf-8")
     command_logger.info("Audit trail written", path=str(audit_json_path))
 
-    audit_html_path = base.with_suffix(".audit.html")
+    audit_html_path = output_file.with_name(f"{stem}.audit.html")
     write_report(audit_ctx, audit_html_path)
     command_logger.info("Audit HTML report written", path=str(audit_html_path))
 
@@ -399,8 +402,8 @@ def extract_command(
                     run_id=run_id,
                     timestamp_utc=datetime.now(UTC),
                     source_pdf=pdf_file.name,
-                    llm_provider=detailed.provider or effective_provider,
-                    llm_model=detailed.primary_model or "unknown",
+                    llm_provider=detailed.selected_provider or effective_provider,
+                    llm_model=detailed.selected_model or "unknown",
                     cache_enabled=not no_cache,
                     prompt_versions=prompt_versions,
                     results=RunResults.from_closure(manifest_closure, len(calls_for_verify)),

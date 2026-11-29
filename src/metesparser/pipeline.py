@@ -20,6 +20,8 @@ from mp_models import (
     LLMStageRecord,
     Tract,
     VerificationAudit,
+    mark_roles_review,
+    roles_need_review,
 )
 from mp_ocr import (
     EscalationPolicy,
@@ -205,6 +207,26 @@ def _to_package_result(res: ClosureResult | MonolithClosureResult) -> ClosureRes
     return res if isinstance(res, ClosureResult) else package_result(res)
 
 
+def _enforce_role_review(legal_desc: LegalDescription) -> LegalDescription:
+    """Fail closed on guessed description roles before closure verification.
+
+    Stamps ``DESCRIPTION_ROLES_NOTE`` onto every flat call and every tract's calls
+    whenever ``roles_need_review(legal_desc.tracts, legal_desc.calls)`` triggers so
+    ``verify_closure`` sees the mark on every tract call too.
+    """
+    if not roles_need_review(legal_desc.tracts, legal_desc.calls):
+        return legal_desc
+    return legal_desc.model_copy(
+        update={
+            "calls": mark_roles_review(legal_desc.calls),
+            "tracts": [
+                t.model_copy(update={"calls": mark_roles_review(t.calls)})
+                for t in legal_desc.tracts
+            ],
+        }
+    )
+
+
 def _verify_legal_desc(
     legal_desc: LegalDescription,
     audit_ctx: AuditContext | None,
@@ -374,6 +396,19 @@ class PipelineResult:
     provider: str | None = None
     primary_model: str | None = None
     prompts_dir: Path | None = None
+    escalation_provider: str | None = None
+
+    @property
+    def selected_provider(self) -> str | None:
+        if self.escalation_report is not None and self.escalation_report.selected == "escalated":
+            return self.escalation_provider
+        return self.provider
+
+    @property
+    def selected_model(self) -> str | None:
+        if self.escalation_report is not None and self.escalation_report.selected == "escalated":
+            return self.escalation_report.escalation_model
+        return self.primary_model
 
     @property
     def is_multi_tract(self) -> bool:
@@ -525,6 +560,7 @@ class Pipeline:
             raw_prompts_dir = getattr(processor, "prompts_dir", None)
             prompts_dir = raw_prompts_dir if isinstance(raw_prompts_dir, Path) else None
             legal_desc, audit_ctx = self._convert_processor_output(primary_output)
+            legal_desc = _enforce_role_review(legal_desc)
             primary_results = _verify_legal_desc(legal_desc, audit_ctx)
             primary_calls = legal_desc.all_calls if legal_desc.tracts else legal_desc.calls
 
@@ -534,9 +570,7 @@ class Pipeline:
                 else None
             )
             primary_provider = _infer_processor_provider(processor, provider_fallback)
-            resolved_provider = (
-                primary_provider if primary_provider is not None else str(self.provider)
-            )
+            resolved_provider = primary_provider
             primary_model = _safe_model_name(processor)
 
             def _build_result(
@@ -544,6 +578,8 @@ class Pipeline:
                 final_results: ClosureResult | list[ClosureResult],
                 final_ctx: AuditContext | None,
                 report: EscalationReport,
+                *,
+                escalation_provider: str | None = None,
             ) -> PipelineResult:
                 self.last_escalation_report = report
                 closure_out: ClosureResult | tuple[ClosureResult, ...] = (
@@ -558,6 +594,7 @@ class Pipeline:
                     provider=resolved_provider,
                     primary_model=primary_model,
                     prompts_dir=prompts_dir,
+                    escalation_provider=escalation_provider,
                 )
 
             should_esc, trigger_reasons = should_escalate_closure(
@@ -616,7 +653,8 @@ class Pipeline:
                 )
                 final_ctx: AuditContext | None = None
                 if self.audit:
-                    assert audit_ctx is not None
+                    if audit_ctx is None:
+                        raise RuntimeError("Pipeline(audit=True) did not produce an AuditContext")
                     if audit_ctx.extraction_record is not None and esc_stages:
                         merged = list(
                             audit_ctx.extraction_record.llm_stages
@@ -683,6 +721,7 @@ class Pipeline:
                         except ValueError as exc:
                             return None, None, pass_pages, exc
                         desc, ctx_out = self._convert_processor_output(esc_output)
+                        desc = _enforce_role_review(desc)
                         return desc, ctx_out, pass_pages, None
 
                     esc_legal_desc, esc_audit_ctx, legal_pages, parse_err = _run_escalation_pass(
@@ -784,7 +823,8 @@ class Pipeline:
 
             if self.audit:
                 other_ctx = audit_ctx if selected == "escalated" else esc_audit_ctx
-                assert final_ctx is not None
+                if final_ctx is None:
+                    raise RuntimeError("Pipeline(audit=True) did not produce an AuditContext")
                 if (
                     final_ctx.extraction_record is not None
                     and other_ctx is not None
@@ -800,7 +840,19 @@ class Pipeline:
                     final_ctx.extraction_record = ExtractionRecord.model_validate(
                         {**final_ctx.extraction_record.model_dump(), "llm_stages": combined_stages}
                     )
-            return _build_result(final_legal_desc, final_results, final_ctx, report)
+            esc_provider_fallback = (
+                self.escalation_provider
+                if self.escalation_provider is not None
+                else (resolved_provider if self.escalation_client is None else None)
+            )
+            resolved_esc_provider = _infer_processor_provider(esc_processor, esc_provider_fallback)
+            return _build_result(
+                final_legal_desc,
+                final_results,
+                final_ctx,
+                report,
+                escalation_provider=resolved_esc_provider,
+            )
         finally:
             for proc in owned_processors:
                 _close_processor_client(proc)
@@ -831,6 +883,7 @@ class Pipeline:
             list(detailed.closure) if isinstance(detailed.closure, tuple) else detailed.closure
         )
         if self.audit:
-            assert detailed.audit_context is not None
+            if detailed.audit_context is None:
+                raise RuntimeError("Pipeline(audit=True) did not produce an AuditContext")
             return _return_with_audit(results, detailed.audit_context)
         return results

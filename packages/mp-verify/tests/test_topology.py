@@ -464,3 +464,65 @@ class TestClosingJunctionSubTolerance:
             exact_quad, compute_traverse(exact_quad), closure_tolerance_ft=0.0
         )
         assert any("Courses 1-4" in w for w in warnings)
+
+    def test_double_crossing_bowtie_within_closing_tolerance_is_flagged(self):
+        # Closing arc (R=0.1, center=(0.09998, 0.004)) crosses Course 1 (x=0, y in [0, 100])
+        # twice at y=0.002 and y=0.006 (0.004 ft apart >> 2*_TOL), while ending at
+        # misclosure=0.008 ft (< 0.01 ft) so both crossings lie inside closing_tol (~0.016 ft).
+        radius = 0.1
+        cx, cy = 0.09998, 0.004
+        theta_start = math.pi - 0.12
+        theta_end = math.pi + 0.12
+        sx = cx + radius * math.cos(theta_start)
+        sy = cy + radius * math.sin(theta_start)
+        dx3, dy3 = sx - 100.0, sy - 100.0
+        az3 = math.degrees(math.atan2(dx3, dy3)) % 360.0
+        # CCW ("left") tangent at theta_start has polar angle theta_start + pi/2;
+        # azimuth clockwise from North = (90 - polar_deg) % 360.
+        tangent4 = (90.0 - math.degrees(theta_start + math.pi / 2.0)) % 360.0
+        delta4 = math.degrees(theta_end - theta_start)
+        calls = [
+            _line_call(1, 0.0, 100.0),
+            _line_call(2, 90.0, 100.0),
+            _line_call(3, az3, math.hypot(dx3, dy3)),
+            _arc_call(4, tangent_deg=tangent4, radius=radius, delta_deg=delta4, curve_dir="left"),
+        ]
+        coords = compute_traverse(calls)
+        misclosure = math.hypot(coords[-1].x, coords[-1].y)
+        assert 0.007 < misclosure < 0.009
+        warnings = check_curved_boundary_intersections(calls, coords)
+        assert any(
+            "Courses 1-4" in w and "curved boundary self-intersection" in w for w in warnings
+        )
+
+    def test_acute_30_deg_closing_corner_at_0_008_ft_misclosure_passes(self):
+        # Course 1 is a straight eastbound line along y=0 from (0, 0) to (100, 0).
+        # Course 3 is a circular arc (R=1000) meeting Course 1 at ~31 deg near POB with
+        # misclosure=0.008 ft (< 0.01 ft): the closing crossing lies ~0.0155 ft from points[-1],
+        # exceeding closure_tolerance_ft (0.01) but within 2 * misclosure + _TOL (0.0160001).
+        radius = 1000.0
+        # Arc sweeps CCW from theta_start to theta_end ending at (0, -0.008) with
+        # ending tangent at azimuth 239 deg (31 deg angle to Course 1's eastbound +x axis).
+        end_x, end_y = 0.0, -0.008
+        end_tangent_polar = math.radians(90.0 - 239.0)  # -149 deg
+        theta_end = end_tangent_polar - math.pi / 2.0  # center is to the left of tangent
+        cx = end_x - radius * math.cos(theta_end)
+        cy = end_y - radius * math.sin(theta_end)
+        delta_rad = math.radians(10.0)
+        theta_start = theta_end - delta_rad
+        sx = cx + radius * math.cos(theta_start)
+        sy = cy + radius * math.sin(theta_start)
+        dx2, dy2 = sx - 100.0, sy - 0.0
+        az2 = math.degrees(math.atan2(dx2, dy2)) % 360.0
+        tangent3 = (90.0 - math.degrees(theta_start + math.pi / 2.0)) % 360.0
+        calls = [
+            _line_call(1, 90.0, 100.0),
+            _line_call(2, az2, math.hypot(dx2, dy2)),
+            _arc_call(3, tangent_deg=tangent3, radius=radius, delta_deg=10.0, curve_dir="left"),
+        ]
+        coords = compute_traverse(calls)
+        misclosure = math.hypot(coords[-1].x, coords[-1].y)
+        assert misclosure == pytest.approx(0.008, abs=1e-6)
+        assert check_curved_boundary_intersections(calls, coords) == []
+        res = verify_closure(calls)
+        assert res.is_fully_verified() is True

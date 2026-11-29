@@ -89,8 +89,13 @@ def _on(a: XY, b: XY, p: XY) -> bool:
 
 
 def _intersects(a: XY, b: XY, c: XY, d: XY) -> bool:
-    x, y, z, w = _cross(a, b, c), _cross(a, b, d), _cross(c, d, a), _cross(c, d, b)
-    if x * y < 0 and z * w < 0:
+    x = _cross(a, b, c)
+    y = _cross(a, b, d)
+    if (x > 0 and y > 0) or (x < 0 and y < 0):
+        return False
+    z = _cross(c, d, a)
+    w = _cross(c, d, b)
+    if ((x < 0 < y) or (y < 0 < x)) and ((z < 0 < w) or (w < 0 < z)):
         return True
     return (
         (x == 0 and _point_in_box(a, b, c))

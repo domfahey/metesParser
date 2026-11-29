@@ -44,7 +44,7 @@ DOCTOR_REQUIRE_CONNECTIVITY ?= 0
 .DEFAULT_GOAL := help
 
 # Targets that are not real files.
-.PHONY: all help install install-minimal install-dev install-offline check-tools lockfile-check quality ci distclean test-fast lint lint-fix format format-check check test test-packages test-packages-cov test-plugin test-cov clean run-extract run-verify dev-setup pre-commit doctor type review-corpus plugin-build chat-skill-build
+.PHONY: all help install install-minimal install-dev install-frozen install-offline check-tools lockfile-check quality ci distclean test-fast lint lint-fix format format-check check test test-packages test-packages-cov test-plugin test-cov clean run-extract run-verify dev-setup pre-commit doctor type review-corpus plugin-build chat-skill-build
 .NOTPARALLEL:
 
 all: help
@@ -120,6 +120,10 @@ install-minimal: install ## Install runtime dependencies only.
 install-dev: UV_SYNC_ARGS=$(UV_SYNC_ARGS_DEV)
 install-dev: install ## Install dependencies with extras and dev tooling.
 	@echo "Development install complete."
+
+install-frozen: UV_SYNC_ARGS=$(UV_SYNC_ARGS_DEV) --frozen
+install-frozen: install ## Install dependencies strictly from uv.lock without modifying it.
+	@echo "Frozen install complete."
 
 install-offline: OFFLINE=1
 install-offline: install ## Install in offline mode (no dependency sync).
@@ -313,7 +317,7 @@ test-cov: ## Run tests with HTML and terminal coverage reports.
 	COVERAGE_FILE=htmlcov/root.coverage $(UV_RUN) pytest
 	@echo "✓ Coverage report generated in htmlcov/"
 
-ci: check-tools install lockfile-check quality type test-cov test-packages-cov test-plugin review-corpus ## CI-oriented end-to-end validation lane.
+ci: check-tools lockfile-check install-frozen quality type test-cov test-packages-cov test-plugin review-corpus ## CI-oriented end-to-end validation lane.
 	@echo "✓ CI checks complete"
 
 clean: ## Remove generated artifacts and caches.

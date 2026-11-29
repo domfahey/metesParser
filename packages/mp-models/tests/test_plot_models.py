@@ -3,7 +3,6 @@
 import json
 import math
 import random
-import time
 from pathlib import Path
 
 import pytest
@@ -422,8 +421,16 @@ def test_ring_candidate_pairs_rejects_invalid_eps(bad_eps):
         list(_ring_candidate_pairs(sq, eps=bad_eps))
 
 
-def test_validate_polygon_large_ring_scaling_bound():
-    from mp_models.plot import validate_polygon
+def test_intersects_handles_tiny_coordinates_without_underflow():
+    from mp_models.plot import _intersects
+
+    eps = 1e-160
+    assert _intersects((0.0, 0.0), (eps, eps), (0.0, eps), (eps, 0.0)) is True
+    assert _intersects((0.0, 0.0), (eps, 0.0), (0.0, eps), (eps, eps)) is False
+
+
+def test_validate_polygon_large_ring_scaling_bound(monkeypatch):
+    from mp_models import plot as plot_mod
 
     n = 4000
     pts = [
@@ -431,14 +438,24 @@ def test_validate_polygon_large_ring_scaling_bound():
         for k in range(n)
     ]
     valid_ring = (*pts, pts[0])
-    t0 = time.perf_counter()
-    validate_polygon((valid_ring,))
-    assert time.perf_counter() - t0 < 1.0
 
+    calls = 0
+    orig_intersects = plot_mod._intersects
+
+    def _spy(a, b, c, d):
+        nonlocal calls
+        calls += 1
+        return orig_intersects(a, b, c, d)
+
+    monkeypatch.setattr(plot_mod, "_intersects", _spy)
+    plot_mod.validate_polygon((valid_ring,))
+    # Brute force is n*(n-3)/2 (~8,000,000); sweep-line checks O(n) overlapping AABBs.
+    assert calls < 10 * n
+
+    calls = 0
     crossing_pts = list(pts)
     crossing_pts[1], crossing_pts[n // 2] = crossing_pts[n // 2], crossing_pts[1]
     crossing_ring = (*crossing_pts, crossing_pts[0])
-    t0 = time.perf_counter()
     with pytest.raises(ValueError, match="self-intersecting ring"):
-        validate_polygon((crossing_ring,))
-    assert time.perf_counter() - t0 < 1.0
+        plot_mod.validate_polygon((crossing_ring,))
+    assert calls < 10 * n

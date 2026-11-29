@@ -6,6 +6,7 @@ import base64
 import io
 import math
 import threading
+import warnings
 from html import escape
 from typing import Any
 
@@ -233,6 +234,42 @@ def render_delivery_svg(snapshot: DeliverySnapshot) -> str:
     return "\n".join(out)
 
 
+_SUPPORTED_DELIVERY_RASTER_FORMATS: tuple[str, ...] = ("PNG", "JPEG", "WEBP")
+_RASTER_LOCK = threading.Lock()
+
+
+def _decode_delivery_raster(data_base64: str) -> tuple[bytes, str, Any | None]:
+    """Validate embedded raster bytes via Pillow's strict format allowlist and bomb guard.
+
+    Returns ``(raw_bytes, format_name, pil_image)``. For JPEG, ``pil_image`` is ``None``
+    so ReportLab can retain its byte-identical ``/DCTDecode`` passthrough on the already
+    validated stream; for PNG and WEBP, ``pil_image`` is a decoded copy ready for
+    ``ImageReader`` without reopening the stream.
+    """
+    from PIL import Image, UnidentifiedImageError
+
+    raw = base64.b64decode(data_base64, validate=True)
+    with _RASTER_LOCK, warnings.catch_warnings():
+        warnings.simplefilter("error", Image.DecompressionBombWarning)
+        try:
+            with Image.open(io.BytesIO(raw), formats=_SUPPORTED_DELIVERY_RASTER_FORMATS) as img:
+                fmt = img.format
+                if fmt not in _SUPPORTED_DELIVERY_RASTER_FORMATS:
+                    raise ValueError(f"Unsupported delivery raster format: {fmt!r}")
+                img.load()
+                if fmt == "JPEG":
+                    return raw, fmt, None
+                return raw, fmt, img.copy()
+        except (
+            UnidentifiedImageError,
+            Image.DecompressionBombError,
+            Image.DecompressionBombWarning,
+            OSError,
+            SyntaxError,
+        ) as exc:
+            raise ValueError(f"Unsupported or invalid delivery raster image: {exc}") from exc
+
+
 def render_delivery_pdf(snapshot: DeliverySnapshot) -> bytes:
     from reportlab.lib.utils import ImageReader, simpleSplit  # type: ignore[import-untyped]
     from reportlab.pdfgen.canvas import Canvas  # type: ignore[import-untyped]
@@ -280,14 +317,20 @@ def render_delivery_pdf(snapshot: DeliverySnapshot) -> bytes:
             c = _presentation(snapshot, _raster_point(snapshot, r, (-0.5, -0.5)))
             canvas.saveState()
             canvas.transform(b[0] - a[0], b[1] - a[1], c[0] - a[0], c[1] - a[1], a[0], a[1])
-            canvas.drawImage(
-                ImageReader(io.BytesIO(base64.b64decode(r.data_base64))),
-                0,
-                0,
-                width=1,
-                height=1,
-                mask="auto",
-            )
+            raw_raster, raster_fmt, raster_image = _decode_delivery_raster(r.data_base64)
+            try:
+                source: Any = io.BytesIO(raw_raster) if raster_fmt == "JPEG" else raster_image
+                canvas.drawImage(
+                    ImageReader(source),
+                    0,
+                    0,
+                    width=1,
+                    height=1,
+                    mask="auto",
+                )
+            finally:
+                if raster_image is not None:
+                    raster_image.close()
             canvas.restoreState()
         if item.vector:
             canvas.setStrokeColorRGB(0.42, 0.45, 0.49)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.metadata
+import math
 import os
 import re
 import secrets
@@ -1138,11 +1139,12 @@ class DeliveryReplay(NamedTuple):
     """A read-only replay of a published package and how fully it was re-verified.
 
     ``geojson_coordinates`` is ``"reproduced"`` when GeoJSON was re-rendered with
-    the recorded coordinate operation and matched byte-for-byte, ``"not_verified"``
-    when this host cannot instantiate or faithfully execute that operation (a
-    domain/PROJ error, or a mismatch while a grid it names is not installed;
-    only identity, operation presence and layer binding were checked; see
-    ``findings``), and
+    the recorded coordinate operation and matched canonically (with exact
+    non-coordinate metadata/structure and coordinates within 1e-12 deg to absorb
+    cross-host libm/PROJ ULP rounding), ``"not_verified"`` when this host cannot
+    instantiate or faithfully execute that operation (a domain/PROJ error, or a
+    mismatch while a grid it names is not installed; only identity, operation
+    presence and layer binding were checked; see ``findings``), and
     ``"not_applicable"`` when the package has no GeoJSON.
     """
 
@@ -1298,7 +1300,9 @@ def _replay_delivery(
         # The operation built but cannot run here (domain error, grid failure):
         # a host capability limit, not evidence that the artifact changed.
         return DeliveryReplay(fresh, "not_verified", (_COORDINATES_HOST_LIMITED,))
-    if rendered != recorded_geojson:
+    if rendered != recorded_geojson and not _geojson_matches_within_tolerance(
+        parse_json(rendered), recorded_geojson
+    ):
         # A grid the recorded operation names but this host lacks can make PROJ
         # pass points through unchanged (optional ``@grid``), so a mismatch is
         # tampering only when the operation is fully usable here.
@@ -1306,6 +1310,98 @@ def _replay_delivery(
             return DeliveryReplay(fresh, "not_verified", (_COORDINATES_HOST_LIMITED,))
         raise ValueError("Delivery artifact differs from fresh replay")
     return DeliveryReplay(fresh, "reproduced", ())
+
+
+# Cross-platform libm/PROJ transcendental rounding (e.g., macOS arm64 vs Linux x86_64)
+# can shift full-precision IEEE-754 degree outputs by ~1 ULP (~1e-14 deg). Compare
+# coordinates within 1e-12 deg (~0.1 nm at the equator) while keeping manifest SHA-256
+# for byte-level tamper detection and requiring exact equality on all non-coordinate data.
+_GEOJSON_COORD_TOL_DEG = 1e-12
+
+
+def _coords_close(rendered: Any, recorded: Any, *, tol: float = _GEOJSON_COORD_TOL_DEG) -> bool:
+    if isinstance(rendered, list) and isinstance(recorded, list):
+        return len(rendered) == len(recorded) and all(
+            _coords_close(a, b, tol=tol) for a, b in zip(rendered, recorded, strict=True)
+        )
+    if (
+        isinstance(rendered, int | float)
+        and not isinstance(rendered, bool)
+        and isinstance(recorded, int | float)
+        and not isinstance(recorded, bool)
+    ):
+        rf, df = float(rendered), float(recorded)
+        return math.isfinite(rf) and math.isfinite(df) and abs(rf - df) <= tol
+    return False
+
+
+def _rings_closed(geom_type: Any, coords: Any) -> bool:
+    """Ensure Polygon and MultiPolygon rings preserve exact RFC 7946 closure (ring[0] == ring[-1])."""
+    if geom_type == "Polygon":
+        return isinstance(coords, list) and all(
+            isinstance(ring, list) and len(ring) >= 4 and ring[0] == ring[-1] for ring in coords
+        )
+    if geom_type == "MultiPolygon":
+        return isinstance(coords, list) and all(
+            isinstance(poly, list)
+            and all(
+                isinstance(ring, list) and len(ring) >= 4 and ring[0] == ring[-1] for ring in poly
+            )
+            for poly in coords
+        )
+    return True
+
+
+def _geojson_matches_within_tolerance(
+    rendered_doc: dict[str, Any], recorded_geojson: bytes
+) -> bool:
+    """Return True when recorded GeoJSON is canonically formatted and differs only by <=1e-12 deg."""
+    try:
+        recorded_doc = parse_json(recorded_geojson)
+    except (ValueError, InvalidInputJson):
+        return False
+    if not isinstance(recorded_doc, dict):
+        return False
+    if _json(recorded_doc).encode("utf-8") != recorded_geojson:
+        return False
+    if set(rendered_doc.keys()) != set(recorded_doc.keys()):
+        return False
+    for key in rendered_doc:
+        if key != "features" and _json(rendered_doc[key]) != _json(recorded_doc[key]):
+            return False
+    r_features = rendered_doc.get("features")
+    d_features = recorded_doc.get("features")
+    if not isinstance(r_features, list) or not isinstance(d_features, list):
+        return False
+    if len(r_features) != len(d_features):
+        return False
+    for rf, df in zip(r_features, d_features, strict=True):
+        if not isinstance(rf, dict) or not isinstance(df, dict):
+            return False
+        if set(rf.keys()) != set(df.keys()):
+            return False
+        for key in rf:
+            if key != "geometry" and _json(rf[key]) != _json(df[key]):
+                return False
+        rg = rf.get("geometry")
+        dg = df.get("geometry")
+        if rg is None or dg is None:
+            if rg != dg:
+                return False
+            continue
+        if not isinstance(rg, dict) or not isinstance(dg, dict):
+            return False
+        if set(rg.keys()) != set(dg.keys()):
+            return False
+        for key in rg:
+            if key != "coordinates" and _json(rg[key]) != _json(dg[key]):
+                return False
+        if "coordinates" in rg and (
+            not _coords_close(rg["coordinates"], dg["coordinates"])
+            or not _rings_closed(dg.get("type"), dg["coordinates"])
+        ):
+            return False
+    return True
 
 
 def _grids_installed(pyproj: Any, pipeline: str) -> bool:
@@ -1334,7 +1430,10 @@ def _recorded_area(
     wkt = recorded.get("source_crs_wkt")
     if (
         not isinstance(wkt, str)
-        or not (accuracy is None or (isinstance(accuracy, float | int) and accuracy is not True))
+        or not (
+            accuracy is None
+            or (isinstance(accuracy, float | int) and not isinstance(accuracy, bool))
+        )
         or not isinstance(versions, list)
         or not all(
             isinstance(v, list) and len(v) == 2 and all(isinstance(x, str) for x in v)

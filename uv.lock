@@ -968,6 +968,7 @@ dependencies = [
 [package.optional-dependencies]
 delivery = [
     { name = "ezdxf" },
+    { name = "pillow" },
     { name = "reportlab" },
 ]
 dev = [
@@ -980,6 +981,7 @@ requires-dist = [
     { name = "ezdxf", marker = "extra == 'delivery'", specifier = ">=1.4,<2" },
     { name = "mp-models", editable = "packages/mp-models" },
     { name = "mp-verify", editable = "packages/mp-verify" },
+    { name = "pillow", marker = "extra == 'delivery'", specifier = ">=13.0.0,<14" },
     { name = "pydantic", specifier = ">=2.10.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.3.0" },
     { name = "reportlab", marker = "extra == 'delivery'", specifier = ">=4.4,<5" },

@@ -1195,6 +1195,7 @@ class TestRepoConfigAndMakefile:
         assert "clean" not in ci_prereqs
         for gate in (
             "lockfile-check",
+            "install-frozen",
             "quality",
             "type",
             "test-cov",
@@ -1203,6 +1204,7 @@ class TestRepoConfigAndMakefile:
             "review-corpus",
         ):
             assert gate in ci_prereqs, gate
+        assert ci_prereqs.index("lockfile-check") < ci_prereqs.index("install-frozen")
 
     def test_github_ci_workflow_gates_workspace(self) -> None:
         workflow_path = self.REPO_ROOT / ".github" / "workflows" / "ci.yml"
@@ -1210,6 +1212,8 @@ class TestRepoConfigAndMakefile:
         triggers = data.get("on") if "on" in data else data[True]
         assert "main" in triggers["push"]["branches"]
         assert "pull_request" in triggers
+        assert data["concurrency"]["cancel-in-progress"] != True  # noqa: E712
+        assert "pull_request" in str(data["concurrency"]["cancel-in-progress"])
 
         steps = data["jobs"]["ci"]["steps"]
         uses_list = [step.get("uses", "") for step in steps]

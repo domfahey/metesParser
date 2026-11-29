@@ -1143,6 +1143,45 @@ class TestExtractAuditAndEscalationFlags:
         assert cfg["escalation_agrees"] is False
         assert cfg["escalation_disagreement_count"] == 1
         assert "<!DOCTYPE html>" in raw_html
+        from metesparser.run_registry import load_run_manifests
+
+        manifests = load_run_manifests(tmp_path / "runs")
+        assert len(manifests) == 1
+        assert manifests[0].llm_provider == "gemini"
+        assert manifests[0].llm_model == "gemini-esc"
+
+    @pytest.mark.parametrize(
+        ("output_name", "expected_prefix"),
+        [
+            ("out_verified.csv", "out"),
+            ("out_verified_verified.csv", "out"),
+            ("_verified.csv", "unverified"),
+            ("deed.v2", "deed.v2"),
+        ],
+    )
+    def test_write_unverified_audit_normalizes_stems_and_dots(
+        self, tmp_path, output_name: str, expected_prefix: str
+    ):
+        from datetime import UTC, datetime
+
+        import structlog
+        from mp_models import AuditContext as PkgAuditContext
+        from mp_models import RunMetadata
+
+        ctx = PkgAuditContext(
+            run_metadata=RunMetadata(
+                timestamp_utc=datetime.now(UTC),
+                source_pdf="x.pdf",
+                llm_provider="openai",
+                llm_model="gpt-test",
+                prompt_hash="abc123",
+                cache_enabled=False,
+                parser_version="2.0.0",
+            )
+        )
+        cli._write_unverified_audit(ctx, str(tmp_path / output_name), structlog.get_logger())
+        assert (tmp_path / f"{expected_prefix}.audit.json").exists()
+        assert (tmp_path / f"{expected_prefix}.audit.html").exists()
 
     def test_extract_command_respects_metesparser_llm_provider_env_when_flag_omitted(
         self, monkeypatch, tmp_path

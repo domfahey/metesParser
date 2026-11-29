@@ -209,11 +209,11 @@ def check_curved_boundary_intersections(
                 )
     misclosure = _distance(points[0], points[-1])
     closed = misclosure < closure_tolerance_ft
-    # Bound the closing-junction neighborhood by both closure_tolerance_ft and 2x the
-    # measured misclosure (plus construction roundoff _TOL): covers corners down to
-    # 30 deg (1/sin(30 deg) = 2), collapses to _TOL on exact closure even under a
-    # relaxed closure_tolerance_ft, and never exceeds closure_tolerance_ft + _TOL.
-    closing_tol = min(closure_tolerance_ft, 2.0 * misclosure) + _TOL if closed else 0.0
+    # Bound the closing-junction neighborhood by 2x the measured misclosure (plus
+    # construction roundoff _TOL): covers corners down to 30 deg (1/sin(30 deg) = 2)
+    # across the full valid closure range (< 2 * closure_tolerance_ft + _TOL) and
+    # collapses to _TOL on exact closure even under a relaxed closure_tolerance_ft.
+    closing_tol = 2.0 * misclosure + _TOL if closed else 0.0
     for i, first in enumerate(calls):
         for j in range(i + 1, len(calls)):
             second = calls[j]
@@ -230,16 +230,28 @@ def check_curved_boundary_intersections(
                 intersections = _line_arc(points[i], points[i + 1], arcs[j])
             is_adjacent = j == i + 1
             is_closing = closed and i == 0 and j == len(calls) - 1
-            if overlap or any(
-                not (
-                    (is_adjacent and _distance(p, points[j]) <= _TOL)
-                    or (
-                        is_closing
-                        and _is_closing_junction_contact(p, points[0], points[-1], closing_tol)
-                    )
-                )
-                for p in intersections
-            ):
+            closing_contacts: list[XY] = []
+            has_invalid = overlap
+            for p in intersections:
+                if is_adjacent and _distance(p, points[j]) <= _TOL:
+                    continue
+                if is_closing and _is_closing_junction_contact(
+                    p, points[0], points[-1], closing_tol
+                ):
+                    closing_contacts.append(p)
+                    continue
+                has_invalid = True
+                break
+            # Multiple distinct closing intersections (> 2 * _TOL apart) indicate a real
+            # double-crossing loop/bow-tie near POB rather than a single junction contact.
+            if not has_invalid and len(closing_contacts) > 1:
+                if any(
+                    _distance(closing_contacts[a], closing_contacts[b]) > 2.0 * _TOL
+                    for a in range(len(closing_contacts))
+                    for b in range(a + 1, len(closing_contacts))
+                ):
+                    has_invalid = True
+            if has_invalid:
                 warnings.append(
                     f"Courses {first.course}-{second.course}: curved boundary self-intersection "
                     "(crossing, overlap, or nonadjacent touch)"

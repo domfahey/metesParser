@@ -3,7 +3,6 @@
 import copy
 import math
 import random
-import time
 
 import pytest
 from mp_models.corridor import CorridorRequest, CorridorResult
@@ -423,16 +422,27 @@ def test_topology_matches_bruteforce_clearance_oracle():
             assert _topology_status(ring, uncertainty) == _topology_oracle(ring, uncertainty)
 
 
-def test_dense_curved_corridor_performance_and_area():
+def test_dense_curved_corridor_performance_and_area(monkeypatch):
+    from mp_verify import corridor as corridor_mod
+
+    checks = 0
+    orig_dist = corridor_mod._point_segment_distance
+
+    def _spy(point, start, end):
+        nonlocal checks
+        checks += 1
+        return orig_dist(point, start, end)
+
+    monkeypatch.setattr(corridor_mod, "_point_segment_distance", _spy)
     data = request([arc()], error=2e-5).model_dump()
     data["error_budget"]["max_segments"] = 8192
     req = CorridorRequest.model_validate(data)
-    t0 = time.perf_counter()
     result = analyze_corridor(req)
-    elapsed = time.perf_counter() - t0
     assert result.availability == "supported", result.limitations
-    assert len(result.boundary_edges) >= 2000
+    n_edges = len(result.boundary_edges)
+    assert n_edges >= 2000
     expected = math.pi / 4 * (120**2 - 90**2)
     area_tol = (math.pi / 2 * (120 + 90)) * result.error.total_bound
     assert result.boundary.geometry.area_sq_ft == pytest.approx(expected, abs=area_tol)
-    assert elapsed < 2.0
+    # Brute force evaluates 4 distance calls per O(M^2) pair (>8M calls); sweep-line stays linear.
+    assert checks < 40 * n_edges
