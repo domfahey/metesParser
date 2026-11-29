@@ -32,15 +32,14 @@ from mp_verify.webmap import bounds_of
 
 from .corridor import replay_corridor
 from .json_input import parse_json
+from .path_safety import read_safe_bytes, require_safe_dir
 from .plss import replay_plss
 from .webmap import _Budget, _primitive_point, _sample, _vector_feature
 from .webmap_projection import WebMapProjection
 
 
 def _read(path: Path) -> bytes:
-    if path.is_symlink() or not path.is_file():
-        raise ValueError("Derived source requires regular, intact artifact files")
-    return path.read_bytes()
+    return read_safe_bytes(path, label="Derived source artifact", root=path.parent)
 
 
 def _sha(data: bytes) -> str:
@@ -102,7 +101,9 @@ def prepare_delivery_source(
                     or corridor_raw_request is not None
                 ):
                     raise ValueError("Standalone corridor binding requires its artifact directory")
-                directory = Path(binding.artifact_dir)
+                directory = require_safe_dir(
+                    Path(binding.artifact_dir), label="Derived source artifact directory"
+                )
                 manifest_bytes = _read(directory / name)
                 if _sha(manifest_bytes) != binding.manifest_sha256:
                     raise ValueError("Derived source manifest hash differs from explicit binding")
@@ -252,7 +253,9 @@ def prepare_delivery_source(
         else:
             if binding.artifact_dir is None:
                 raise ValueError("PLSS reference binding requires its artifact directory")
-            directory = Path(binding.artifact_dir)
+            directory = require_safe_dir(
+                Path(binding.artifact_dir), label="Derived source artifact directory"
+            )
             manifest_bytes = _read(directory / "plss-manifest.json")
             if _sha(manifest_bytes) != binding.manifest_sha256:
                 raise ValueError("Derived source manifest hash differs from explicit binding")

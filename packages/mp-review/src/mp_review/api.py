@@ -32,6 +32,7 @@ from mp_models import (
 from mp_verify import verify_closure
 
 from .json_input import parse_json
+from .path_safety import atomic_write_bytes, read_safe_bytes, require_safe_output_dir
 from .text import MULTIPLE_PARCELS, prepare_text
 
 ENGINE_VERSION = "2.0.0"
@@ -84,12 +85,11 @@ def _run(
     elif output_dir is not None:
         candidate = Path(output_dir)
         try:
-            candidate.mkdir(parents=True, exist_ok=False)
+            directory = require_safe_output_dir(candidate, exist_ok=False)
         except FileExistsError:
             return _error(result, "output_exists", "Output directory must not already exist.")
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             return _error(result, "output_error", str(exc))
-        directory = candidate
     calls: list[DeedCall] = []
     verification = None
     legal = None
@@ -371,7 +371,9 @@ def _run(
 
             def write(name: str, value: str | bytes) -> None:
                 target = directory / name
-                target.write_bytes(value.encode("utf-8") if isinstance(value, str) else value)
+                atomic_write_bytes(
+                    target, value.encode("utf-8") if isinstance(value, str) else value
+                )
                 result["artifacts"][name] = str(target)
 
             write("source.txt", source)
@@ -408,13 +410,19 @@ def _run(
                     if sidecar_path.is_file():
                         result["artifacts"][sidecar] = str(sidecar_path)
             body = html.escape(json.dumps(result, indent=2, allow_nan=False))
+            csp = (
+                "default-src 'none'; style-src 'unsafe-inline'; "
+                "base-uri 'none'; form-action 'none'; object-src 'none'; script-src 'none'"
+            )
             write(
                 "review.html",
-                '<!doctype html><html lang="en"><meta charset="utf-8"><title>Deed review</title><h1>Deed review</h1><h2>Source</h2><pre>'
+                '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+                f'<meta http-equiv="Content-Security-Policy" content="{csp}">'
+                "<title>Deed review</title></head><body><h1>Deed review</h1><h2>Source</h2><pre>"
                 + html.escape(text)
                 + "</pre><h2>Results and limitations</h2><pre>"
                 + body
-                + "</pre></html>",
+                + "</pre></body></html>",
             )
             manifest = {
                 "schema_version": "1.0",
@@ -425,7 +433,9 @@ def _run(
                 "parameters": {"stated_area_sq_ft": stated_area_sq_ft},
                 "recorded_status": result["status"],
                 "artifacts": {
-                    artifact: hashlib.sha256(Path(location).read_bytes()).hexdigest()
+                    artifact: hashlib.sha256(
+                        read_safe_bytes(Path(location), label=artifact, root=directory)
+                    ).hexdigest()
                     for artifact, location in result["artifacts"].items()
                 },
             }
