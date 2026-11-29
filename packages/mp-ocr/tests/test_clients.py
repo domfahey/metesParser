@@ -1895,3 +1895,78 @@ def test_clients_and_cache_reject_invalid_pdf_paths(
     monkeypatch.setattr(clients_mod, "_MAX_PDF_BYTES", 8)
     with pytest.raises(ValueError, match="exceeds maximum size"):
         cached.generate_text_with_pdf("read", str(normal_pdf))
+
+
+def test_read_pdf_passes_o_binary_and_normalizes_non_regular_oserrors(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import errno
+    import os
+    import socket
+
+    from mp_ocr.clients import _read_pdf
+
+    # Unix domain socket -> ValueError (not raw OSError)
+    if hasattr(socket, "AF_UNIX"):
+        sock_path = tmp_path / "s.sock"
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            monkeypatch.chdir(tmp_path)
+            sock.bind("s.sock")
+            with pytest.raises(ValueError, match="PDF path is not a regular file"):
+                _read_pdf(str(sock_path))
+        finally:
+            sock.close()
+            monkeypatch.undo()
+
+    # Simulated Windows PermissionError on a directory -> ValueError
+    pdf_dir = tmp_path / "dir.pdf"
+    pdf_dir.mkdir()
+    monkeypatch.setattr(
+        os,
+        "open",
+        lambda *_a, **_kw: (_ for _ in ()).throw(PermissionError(errno.EACCES, "denied")),
+    )
+    with pytest.raises(ValueError, match="PDF path is not a regular file"):
+        _read_pdf(str(pdf_dir))
+    monkeypatch.undo()
+
+    # PermissionError on a non-directory regular file still propagates PermissionError
+    real_pdf = tmp_path / "real.pdf"
+    real_pdf.write_bytes(b"%PDF-1.4\x1a")
+    monkeypatch.setattr(
+        os,
+        "open",
+        lambda *_a, **_kw: (_ for _ in ()).throw(PermissionError(errno.EACCES, "denied")),
+    )
+    with pytest.raises(PermissionError, match="denied"):
+        _read_pdf(str(real_pdf))
+    monkeypatch.undo()
+
+    # Unexpected OSError (e.g., EIO) still propagates OSError
+    monkeypatch.setattr(
+        os,
+        "open",
+        lambda *_a, **_kw: (_ for _ in ()).throw(OSError(errno.EIO, "io failure")),
+    )
+    with pytest.raises(OSError, match="io failure"):
+        _read_pdf(str(real_pdf))
+    monkeypatch.undo()
+
+    # O_BINARY flag is included when present on os
+    had_o_binary = hasattr(os, "O_BINARY")
+    binary_flag = getattr(os, "O_BINARY", 0x8000)
+    monkeypatch.setattr(os, "O_BINARY", binary_flag, raising=False)
+    seen_flags: list[int] = []
+    orig_open = os.open
+
+    def spy_open(path, flags, *args, **kwargs):
+        seen_flags.append(flags)
+        actual_flags = flags if had_o_binary else (flags & ~binary_flag)
+        return orig_open(path, actual_flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", spy_open)
+    name, data = _read_pdf(str(real_pdf))
+    assert (name, data) == ("real.pdf", b"%PDF-1.4\x1a")
+    assert len(seen_flags) == 1
+    assert seen_flags[0] & binary_flag == binary_flag

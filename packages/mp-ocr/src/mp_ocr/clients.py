@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import errno
 import json
 import math
 import os
@@ -38,6 +39,16 @@ def _has_invalid_header_chars(value: str) -> bool:
 
 
 _MAX_PDF_BYTES = 50 * 1024 * 1024
+_NON_REGULAR_OPEN_ERRNOS = frozenset(
+    code
+    for code in (
+        errno.EISDIR,
+        errno.ENXIO,
+        getattr(errno, "EOPNOTSUPP", None),
+        getattr(errno, "ENOTSUP", None),
+    )
+    if code is not None
+)
 
 
 def _read_bounded_regular_file(
@@ -49,13 +60,19 @@ def _read_bounded_regular_file(
 ) -> tuple[str, str | None, bytes]:
     """Open *file_path* once, validate via ``fstat``, and read at most *max_bytes* bytes."""
     path = Path(file_path)
-    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
     try:
         fd = os.open(os.fspath(path), flags)
     except FileNotFoundError:
         raise FileNotFoundError(f"{label} not found at {file_path}") from None
-    except IsADirectoryError:
-        raise ValueError(f"{label} path is not a regular file: {file_path}") from None
+    except OSError as exc:
+        if (
+            isinstance(exc, IsADirectoryError)
+            or exc.errno in _NON_REGULAR_OPEN_ERRNOS
+            or (isinstance(exc, PermissionError) and path.is_dir())
+        ):
+            raise ValueError(f"{label} path is not a regular file: {file_path}") from None
+        raise
 
     try:
         st = os.fstat(fd)

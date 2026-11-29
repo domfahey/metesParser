@@ -203,6 +203,89 @@ def test_require_safe_file_and_read_safe_bytes_enforce_root_containment_and_nofo
         read_safe_bytes(target, root=root)
 
 
+def test_require_safe_file_and_read_safe_bytes_support_cwd_relative_paths_under_root(
+    tmp_path, monkeypatch
+):
+    from mp_review.path_safety import read_safe_bytes, require_safe_file
+
+    root = (tmp_path / "root").resolve()
+    a_dir = root / "a"
+    b_dir = a_dir / "b"
+    b_dir.mkdir(parents=True)
+    data = b_dir / "data.txt"
+    data.write_bytes(b"hello")
+
+    leaf_sym = b_dir / "sym.txt"
+    leaf_sym.symlink_to(data)
+
+    sym_dir = a_dir / "sym_dir"
+    sym_dir.symlink_to(b_dir, target_is_directory=True)
+
+    loop = a_dir / "loop"
+    loop.symlink_to(root, target_is_directory=True)
+
+    monkeypatch.chdir(a_dir)
+
+    assert require_safe_file(Path("b/data.txt"), root=root) == Path("b/data.txt")
+    assert read_safe_bytes(Path("b/data.txt"), root=root) == b"hello"
+
+    with pytest.raises(ValueError, match="symlink"):
+        require_safe_file(Path("b/sym.txt"), root=root)
+    with pytest.raises(ValueError, match="symlink"):
+        read_safe_bytes(Path("b/sym.txt"), root=root)
+    with pytest.raises(ValueError, match="symlink"):
+        require_safe_file(Path("sym_dir/data.txt"), root=root)
+    with pytest.raises(ValueError, match="symlink"):
+        require_safe_file(Path("loop/a/b/data.txt"), root=root)
+
+
+def test_read_safe_bytes_passes_o_binary_and_normalizes_non_regular_oserrors(tmp_path, monkeypatch):
+    from mp_review.path_safety import read_safe_bytes
+
+    root = tmp_path / "root"
+    root.mkdir()
+    target = root / "data.bin"
+    target.write_bytes(b"abc\x1adef")
+
+    had_o_binary = hasattr(os, "O_BINARY")
+    binary_flag = getattr(os, "O_BINARY", 0x8000)
+    monkeypatch.setattr(os, "O_BINARY", binary_flag, raising=False)
+    seen_flags: list[int] = []
+    orig_open = os.open
+
+    def spy_open(path, flags, *args, **kwargs):
+        seen_flags.append(flags)
+        actual_flags = flags if had_o_binary else (flags & ~binary_flag)
+        return orig_open(path, actual_flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", spy_open)
+    assert read_safe_bytes(target, root=root) == b"abc\x1adef"
+    assert len(seen_flags) == 1
+    assert seen_flags[0] & binary_flag == binary_flag
+    monkeypatch.undo()
+
+    for err_no in (
+        errno.ENXIO,
+        errno.EISDIR,
+        *([errno.EOPNOTSUPP] if hasattr(errno, "EOPNOTSUPP") else []),
+    ):
+        monkeypatch.setattr(
+            os,
+            "open",
+            lambda *_a, _e=err_no, **_kw: (_ for _ in ()).throw(OSError(_e, "non-regular")),
+        )
+        with pytest.raises(ValueError, match="File must be a regular file: data.bin"):
+            read_safe_bytes(target, root=root)
+
+    monkeypatch.setattr(
+        os,
+        "open",
+        lambda *_a, **_kw: (_ for _ in ()).throw(OSError(errno.EIO, "io failure")),
+    )
+    with pytest.raises(OSError, match="io failure"):
+        read_safe_bytes(target, root=root)
+
+
 def test_atomic_write_bytes_and_require_safe_output_dir(tmp_path, monkeypatch):
     from mp_review.path_safety import atomic_write_bytes, require_safe_output_dir
 

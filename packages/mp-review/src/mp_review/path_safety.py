@@ -8,6 +8,17 @@ import stat
 import tempfile
 from pathlib import Path
 
+_NON_REGULAR_OPEN_ERRNOS = frozenset(
+    code
+    for code in (
+        errno.EISDIR,
+        errno.ENXIO,
+        getattr(errno, "EOPNOTSUPP", None),
+        getattr(errno, "ENOTSUP", None),
+    )
+    if code is not None
+)
+
 
 def _is_macos_system_alias(path: Path) -> bool:
     return (
@@ -37,13 +48,17 @@ def require_safe_dir(path: Path, label: str = "Directory") -> Path:
 
 
 def _check_relative_components(path: Path, root: Path, resolved_root: Path, label: str) -> None:
-    current = path
+    if ".." in path.parts:
+        raise ValueError(f"{label} must not traverse parent components below {root}: {path}")
+    cwd = Path.cwd()
+    current = path if path.is_absolute() else cwd / path
+    anchor_root = root if root.is_absolute() else cwd / root
     while True:
-        if current == root:
+        if current == anchor_root:
             return
         if current.name == "..":
             raise ValueError(f"{label} must not traverse parent components below {root}: {path}")
-        if current.is_symlink():
+        if current.is_symlink() and not _is_macos_system_alias(current):
             raise ValueError(
                 f"{label} must be a regular, intact file (symlink component refused): {current}"
             )
@@ -83,7 +98,12 @@ def require_safe_file(path: Path, label: str = "File", *, root: Path | None = No
 def read_safe_bytes(path: Path, label: str = "File", *, root: Path | None = None) -> bytes:
     """Validate ``path`` via ``require_safe_file`` and read bytes without following leaf symlinks."""
     safe_path = require_safe_file(path, label=label, root=root)
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
     try:
         fd = os.open(safe_path, flags)
     except OSError as exc:
@@ -91,6 +111,12 @@ def read_safe_bytes(path: Path, label: str = "File", *, root: Path | None = None
             raise ValueError(
                 f"{label} must be a regular, intact file (symlink refused): {safe_path}"
             ) from exc
+        if (
+            isinstance(exc, IsADirectoryError)
+            or exc.errno in _NON_REGULAR_OPEN_ERRNOS
+            or (isinstance(exc, PermissionError) and safe_path.is_dir())
+        ):
+            raise ValueError(f"{label} must be a regular file: {safe_path.name}") from None
         raise
     try:
         stream = os.fdopen(fd, "rb")
