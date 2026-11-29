@@ -35,7 +35,7 @@ from .models import (
     TractType,
     stated_areas_match,
 )
-from .package_bridge import monolith_audit_context
+from .package_bridge import monolith_audit_context, package_legal_description
 
 logger = structlog.get_logger(__name__)
 
@@ -55,18 +55,22 @@ __all__ = [
 ]
 
 
-def _call_with_optional_audit(fn: Callable[..., str], arg: str, *, audit: bool) -> str:
-    """Invoke a stage method, passing ``audit=True`` only when the callable accepts it."""
+def _call_with_optional_audit(
+    fn: Callable[..., str], arg: str, *, audit: bool, **extra_kwargs: Any
+) -> str:
+    """Invoke a stage method, passing ``audit`` and supported extra kwargs when accepted."""
+    kwargs: dict[str, Any] = dict(extra_kwargs)
     if audit:
-        try:
-            params = inspect.signature(fn).parameters
-        except (TypeError, ValueError):  # pragma: no cover - defensive for C callables
-            return fn(arg, audit=True)
-        if "audit" in params or any(
-            p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()
-        ):
-            return fn(arg, audit=True)
-    return fn(arg)
+        kwargs["audit"] = True
+    if not kwargs:
+        return fn(arg)
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):  # pragma: no cover - defensive for C callables
+        return fn(arg, **kwargs)
+    accepts_var_kw = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+    supported = {k: v for k, v in kwargs.items() if accepts_var_kw or k in params}
+    return fn(arg, **supported)
 
 
 class PDFProcessor(PackagePDFProcessor):
@@ -162,7 +166,10 @@ class PDFProcessor(PackagePDFProcessor):
                 else:
                     processing_logger.info("Normalizing text")
                     norm_legal = _call_with_optional_audit(
-                        self.normalize_legal_description, raw_legal, audit=audit
+                        self.normalize_legal_description,
+                        raw_legal,
+                        audit=audit,
+                        skip_llm_normalize=effective_skip_norm,
                     )
                 stages = self.pop_audit_stage_records() if audit else None
             finally:
@@ -238,11 +245,50 @@ class PDFProcessor(PackagePDFProcessor):
 
         if result is not None:
             parsed_desc = result[0] if isinstance(result, tuple) else result
-            if parsed_desc.num_calls() == 0 and is_strict_subset:
-                fallback_reason = (
-                    "Triaged pages parsed to 0 calls; falling back to full-PDF extraction"
-                )
-            else:
+            if is_strict_subset:
+                if parsed_desc.num_calls() == 0:
+                    fallback_reason = (
+                        "Triaged pages parsed to 0 calls; falling back to full-PDF extraction"
+                    )
+                elif not parsed_desc.tracts:
+                    boundary_calls = [c for c in parsed_desc.calls if not c.is_tie_in]
+                    if len(boundary_calls) < 3 and not any(
+                        c.curve_dir or c.radius_ft for c in boundary_calls
+                    ):
+                        fallback_reason = (
+                            f"Triaged pages yielded only {len(boundary_calls)} boundary call(s) "
+                            "without curves; falling back to full-PDF extraction"
+                        )
+                if fallback_reason is None:
+                    from mp_verify import verify_closure
+
+                    pkg_desc = package_legal_description(parsed_desc)
+                    if pkg_desc.tracts:
+                        stated_area = getattr(pkg_desc, "stated_area_sq_ft", None)
+                        if stated_area is not None:
+                            verify_res = verify_closure(
+                                pkg_desc.all_calls,
+                                tracts=pkg_desc.tracts,
+                                stated_area_sq_ft=stated_area,
+                            )
+                        else:
+                            verify_res = verify_closure(
+                                pkg_desc.all_calls,
+                                tracts=pkg_desc.tracts,
+                            )
+                        closure_passed = all(r.closure_passed for r in verify_res)
+                    else:
+                        single_res = verify_closure(
+                            pkg_desc.calls,
+                            stated_area_sq_ft=pkg_desc.stated_area_sq_ft or 0.0,
+                        )
+                        closure_passed = single_res.closure_passed
+                    if not closure_passed:
+                        fallback_reason = (
+                            "Triaged pages failed closure verification; "
+                            "falling back to full-PDF extraction"
+                        )
+            if fallback_reason is None:
                 return _sync_override_metadata(result)
 
         assert fallback_reason is not None

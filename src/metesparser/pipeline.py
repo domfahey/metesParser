@@ -320,6 +320,7 @@ def _sync_audit_with_escalation(
     audit_ctx: AuditContext | None,
     *,
     failure_detail: str | None = None,
+    triage_primary_pages: bool = False,
 ) -> ClosureResult | list[ClosureResult]:
     """Attach OCR disagreement/failure checks & warnings and keep VerificationAudit & RunMetadata in sync."""
     extra_warnings = list(report.review_warnings)
@@ -370,6 +371,8 @@ def _sync_audit_with_escalation(
 
     if audit_ctx is not None and report.policy != "never":
         cfg = dict(audit_ctx.run_metadata.config)
+        if triage_primary_pages:
+            cfg["triage_primary_pages"] = True
         cfg["escalation_policy"] = report.policy
         cfg["escalation_triggered"] = report.triggered
         cfg["escalation_agrees"] = report.agrees
@@ -635,7 +638,11 @@ class Pipeline:
                     primary_model=primary_model,
                 )
                 final_primary = _sync_audit_with_escalation(
-                    primary_results, legal_desc, report, audit_ctx if self.audit else None
+                    primary_results,
+                    legal_desc,
+                    report,
+                    audit_ctx if self.audit else None,
+                    triage_primary_pages=self.triage_primary_pages,
                 )
                 return _build_result(
                     legal_desc,
@@ -676,6 +683,7 @@ class Pipeline:
                     fail_report,
                     audit_ctx if self.audit else None,
                     failure_detail=err_summary,
+                    triage_primary_pages=self.triage_primary_pages,
                 )
                 final_ctx: AuditContext | None = None
                 if self.audit:
@@ -853,7 +861,11 @@ class Pipeline:
                 (esc_audit_ctx if selected == "escalated" else audit_ctx) if self.audit else None
             )
             final_results = _sync_audit_with_escalation(
-                final_results, final_legal_desc, report, final_ctx
+                final_results,
+                final_legal_desc,
+                report,
+                final_ctx,
+                triage_primary_pages=self.triage_primary_pages,
             )
 
             if self.audit:

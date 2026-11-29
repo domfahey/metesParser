@@ -370,3 +370,139 @@ def test_pdf_processor_per_call_overrides_and_non_subset_error_propagation(
     with pytest.raises(ValueError, match="Malformed course"):
         bad_proc.process_deed_pdf(str(pdf1))
     assert bad_client.pdf_calls == 1
+
+
+def test_pdf_processor_skip_llm_normalize_false_override_executes_stage3_and_records_provenance(
+    tmp_path: Path,
+) -> None:
+    from metesparser.pdf_processor import PDFProcessor as MonolithPDFProcessor
+
+    pdf1, _ = _make_pdf_and_png(tmp_path, n_pages=1)
+    norm_square = (
+        "BEGINNING at an iron pin found at the southwest corner; "
+        "THENCE N 00°00'00\" E 100.00 feet to an iron pin; "
+        "THENCE S 90°00'00\" E 100.00 feet to an iron pin; "
+        "THENCE S 00°00'00\" W 100.00 feet to an iron pin; "
+        "THENCE N 90°00'00\" W 100.00 feet to the POINT OF BEGINNING. "
+        "CONTAINING 10,000 square feet."
+    )
+    client = _StubClient(legal_text=_CLOSED_SQUARE, norm_text=norm_square)
+    proc = MonolithPDFProcessor(client=client, cache=False, skip_llm_normalize=True)
+
+    result = proc.process_deed_pdf(str(pdf1), audit=True, skip_llm_normalize=False)
+    assert isinstance(result, tuple)
+    legal_desc, ctx = result
+    assert legal_desc.num_calls() == 4
+    assert client.text_calls == 2
+    assert ctx.extraction_record is not None
+    assert ctx.extraction_record.normalized_text == norm_square
+    assert [s.stage for s in ctx.extraction_record.llm_stages] == [
+        "extract_text_from_pdf",
+        "extract_legal_description",
+        "normalize_text",
+    ]
+    assert ctx.run_metadata.config["skip_llm_normalize"] is False
+    assert ctx.run_metadata.prompt_hash == proc._compute_prompt_hash("normalize_text")
+
+
+def test_pipeline_triage_falls_back_on_partial_truncated_subset_and_recovers_all_calls(
+    tmp_path: Path,
+) -> None:
+    pdf4, png = _make_pdf_and_png(tmp_path, n_pages=4)
+    two_call_snippet = (
+        "BEGINNING at an iron pin found at the southwest corner; "
+        "THENCE North 00 degrees 00 minutes 00 seconds East 100.00 feet to an iron pin; "
+        "THENCE South 90 degrees 00 minutes 00 seconds East 100.00 feet to an iron pin."
+    )
+    three_call_unclosed = (
+        "BEGINNING at an iron pin found at the southwest corner; "
+        "THENCE North 00 degrees 00 minutes 00 seconds East 100.00 feet to an iron pin; "
+        "THENCE South 90 degrees 00 minutes 00 seconds East 100.00 feet to an iron pin; "
+        "THENCE South 00 degrees 00 minutes 00 seconds West 100.00 feet to an iron pin."
+    )
+
+    for partial_text in (two_call_snippet, three_call_unclosed):
+
+        class _PartialTriageClient(_StubClient):
+            def __init__(self, snippet: str) -> None:
+                super().__init__(locate_json='{"pages": [2]}')
+                self._s2_replies = [snippet, _CLOSED_SQUARE]
+                self._s3_replies = [snippet, _CLOSED_SQUARE]
+
+            def generate_text(self, prompt: str, *, response_mime_type: str | None = None) -> str:
+                self.text_calls += 1
+                if "Normalize the legal description text" in prompt:
+                    return self._s3_replies.pop(0)
+                return self._s2_replies.pop(0)
+
+        client = _PartialTriageClient(partial_text)
+        pipe = Pipeline(
+            provider="openrouter",
+            cache=False,
+            audit=True,
+            client=client,
+            triage_primary_pages=True,
+        )
+        with patch(
+            "mp_ocr.extract.preprocess_pdf_pages_for_ocr",
+            side_effect=lambda _p, _d, pages=None, **kw: [png] * len(pages or [1]),
+        ):
+            detailed = pipe.run_detailed(pdf4)
+
+        assert client.pdf_calls == 1
+        assert detailed.legal_description.num_calls() == 4
+        assert isinstance(detailed.closure, ClosureResult)
+        assert detailed.closure.closure_passed is True
+        assert detailed.audit_context is not None
+        assert detailed.audit_context.run_metadata.config["triage_primary_pages"] is True
+        assert detailed.audit_context.extraction_record is not None
+        assert [s.stage for s in detailed.audit_context.extraction_record.llm_stages] == [
+            "locate_legal_pages",
+            "triage_extract_text_from_images",
+            "triage_extract_legal_description",
+            "triage_normalize_text",
+            "extract_text_from_pdf",
+            "extract_legal_description",
+            "normalize_text",
+        ]
+
+
+def test_pipeline_triage_preserves_config_when_separate_escalation_wins(
+    tmp_path: Path,
+) -> None:
+    pdf4, png = _make_pdf_and_png(tmp_path, n_pages=4)
+    primary = _StubClient(
+        model="primary-stub",
+        legal_text=_BROKEN_SQUARE,
+        norm_text=_BROKEN_SQUARE,
+        locate_json='{"pages": [2]}',
+    )
+    escalated = _StubClient(
+        model="esc-stub",
+        legal_text=_CLOSED_SQUARE,
+        norm_text=_CLOSED_SQUARE,
+        locate_json='{"pages": [2]}',
+    )
+    pipe = Pipeline(
+        provider="openrouter",
+        cache=False,
+        audit=True,
+        client=primary,
+        escalation_policy="closure_failed",
+        escalation_provider="gemini",
+        escalation_client=escalated,
+        triage_primary_pages=True,
+    )
+
+    with patch(
+        "mp_ocr.extract.preprocess_pdf_pages_for_ocr",
+        side_effect=lambda _p, _d, pages=None, **kw: [png] * len(pages or [1]),
+    ):
+        detailed = pipe.run_detailed(pdf4)
+
+    assert detailed.escalation_report is not None
+    assert detailed.escalation_report.selected == "escalated"
+    assert isinstance(detailed.closure, ClosureResult)
+    assert detailed.closure.closure_passed is True
+    assert detailed.audit_context is not None
+    assert detailed.audit_context.run_metadata.config["triage_primary_pages"] is True

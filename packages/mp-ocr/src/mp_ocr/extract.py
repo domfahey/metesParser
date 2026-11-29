@@ -11,11 +11,12 @@ construction.
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import os
 import re
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
@@ -44,6 +45,17 @@ from .preprocessing import (
 logger = structlog.get_logger(__name__)
 
 _ORIGINAL_PREPROCESS_PDF_PAGES: Any = preprocess_pdf_pages_for_ocr
+
+
+def _call_with_supported_kwargs(fn: Callable[..., str], arg: str, **kwargs: Any) -> str:
+    """Invoke *fn* with *arg*, forwarding only keyword arguments accepted by its signature."""
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):  # pragma: no cover - defensive for C callables
+        return fn(arg, **kwargs)
+    accepts_var_kw = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+    supported = {k: v for k, v in kwargs.items() if accepts_var_kw or k in params}
+    return fn(arg, **supported)
 
 
 def _resolve_preprocess_pdf_pages() -> Any:
@@ -796,7 +808,13 @@ class PDFProcessor:
         self._record_llm_stage("extract_legal_description", combined_prompt, response)
         return response
 
-    def normalize_legal_description(self, legal_desc_text: str, *, audit: bool = False) -> str:
+    def normalize_legal_description(
+        self,
+        legal_desc_text: str,
+        *,
+        audit: bool = False,
+        skip_llm_normalize: bool | None = None,
+    ) -> str:
         """Normalize and clean up legal description text."""
         if not audit:
             self._audit_stage_records = None
@@ -808,7 +826,10 @@ class PDFProcessor:
             # audited chain intact while resetting on repeated standalone calls.
             self._audit_stage_records = []
 
-        if self.skip_llm_normalize:
+        effective_skip = (
+            self.skip_llm_normalize if skip_llm_normalize is None else bool(skip_llm_normalize)
+        )
+        if effective_skip:
             return legal_desc_text
 
         try:
@@ -1210,13 +1231,25 @@ class PDFProcessor:
             if effective_skip_norm:
                 norm_text = legal_text
             else:
-                norm_text = self.normalize_legal_description(legal_text, audit=audit)
+                norm_text = _call_with_supported_kwargs(
+                    self.normalize_legal_description,
+                    legal_text,
+                    audit=audit,
+                    skip_llm_normalize=effective_skip_norm,
+                )
             if audit and prior_stages:
                 current = list(self._audit_stage_records or [])
                 self._audit_stage_records = [*prior_stages, *current]
             return legal_text, norm_text, all_pages
 
         if total_pages < triage_min_pages:
+            return _run_full_pdf()
+
+        if not self.supports_images:
+            logger.warning(
+                "Primary page triage skipped because client does not support image inputs; using full-PDF extraction",
+                total_pages=total_pages,
+            )
             return _run_full_pdf()
 
         located_pages = self.locate_legal_description_pages(pdf_path, audit=audit)

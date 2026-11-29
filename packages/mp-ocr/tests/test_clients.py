@@ -1707,6 +1707,9 @@ def test_cached_client_write_failure_is_non_fatal_and_cleans_temp_file(
 def test_read_pdf_enforces_regular_file_non_empty_and_max_size(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    import io
+    import os
+
     import mp_ocr.clients as clients_mod
     from mp_ocr.clients import _read_pdf
 
@@ -1722,42 +1725,150 @@ def test_read_pdf_enforces_regular_file_non_empty_and_max_size(
     with pytest.raises(ValueError, match="PDF path is not a regular file"):
         _read_pdf(str(pdf_dir))
 
+    # FIFO (non-regular file) -> ValueError without blocking
+    fifo_pdf = tmp_path / "pipe.pdf"
+    os.mkfifo(fifo_pdf)
+    with pytest.raises(ValueError, match="PDF path is not a regular file"):
+        _read_pdf(str(fifo_pdf))
+
     # Empty 0-byte PDF -> ValueError
     empty_pdf = tmp_path / "empty.pdf"
     empty_pdf.write_bytes(b"")
     with pytest.raises(ValueError, match="PDF file is empty: empty.pdf"):
         _read_pdf(str(empty_pdf))
 
-    # Oversized PDF -> ValueError before reading bytes into memory
+    # Oversized PDF -> ValueError at fstat before os.fdopen reads bytes into memory
     big_pdf = tmp_path / "big.pdf"
     big_pdf.write_bytes(b"%PDF-1.4\n" + b"x" * 32)
     monkeypatch.setattr(clients_mod, "_MAX_PDF_BYTES", 16)
-    read_called = False
-    orig_read_bytes = Path.read_bytes
+    fdopen_called = False
+    orig_fdopen = os.fdopen
 
-    def _guard_read_bytes(self: Path) -> bytes:
-        nonlocal read_called
-        if self == big_pdf:
-            read_called = True
-        return orig_read_bytes(self)
+    def _guard_fdopen(fd: int, *args: object, **kwargs: object) -> object:
+        nonlocal fdopen_called
+        fdopen_called = True
+        return orig_fdopen(fd, *args, **kwargs)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(Path, "read_bytes", _guard_read_bytes)
+    monkeypatch.setattr(clients_mod.os, "fdopen", _guard_fdopen)
     with pytest.raises(
         ValueError, match=r"PDF file big\.pdf \(\d+ bytes\) exceeds maximum size of 16 bytes"
     ):
         _read_pdf(str(big_pdf))
-    assert read_called is False
+    assert fdopen_called is False
 
-    # Boundary: size == _MAX_PDF_BYTES is accepted; TOCTOU empty read is rejected
+    # Boundary: size == _MAX_PDF_BYTES is accepted; TOCTOU empty or oversized read is rejected
     monkeypatch.setattr(clients_mod, "_MAX_PDF_BYTES", big_pdf.stat().st_size)
-    monkeypatch.setattr(Path, "read_bytes", orig_read_bytes)
+    monkeypatch.setattr(clients_mod.os, "fdopen", orig_fdopen)
     name, data = _read_pdf(str(big_pdf))
     assert name == "big.pdf"
     assert len(data) == big_pdf.stat().st_size
 
-    monkeypatch.setattr(Path, "read_bytes", lambda _self: b"")
+    def _fake_empty_fdopen(fd: int, *_args: object, **_kwargs: object) -> io.BytesIO:
+        os.close(fd)
+        return io.BytesIO(b"")
+
+    monkeypatch.setattr(clients_mod.os, "fdopen", _fake_empty_fdopen)
     with pytest.raises(ValueError, match="PDF file is empty: big.pdf"):
         _read_pdf(str(big_pdf))
+
+    # TOCTOU growth past _MAX_PDF_BYTES after fstat is bounded by read(limit + 1)
+    seen_read_sizes: list[int] = []
+
+    class _GrowingStream(io.BytesIO):
+        def read(self, size: int | None = -1) -> bytes:  # type: ignore[override]
+            seen_read_sizes.append(-1 if size is None else size)
+            return super().read(size)
+
+    def _fake_growing_fdopen(fd: int, *_args: object, **_kwargs: object) -> _GrowingStream:
+        os.close(fd)
+        return _GrowingStream(b"x" * (big_pdf.stat().st_size + 10))
+
+    monkeypatch.setattr(clients_mod.os, "fdopen", _fake_growing_fdopen)
+    with pytest.raises(
+        ValueError,
+        match=rf"PDF file big\.pdf \(\d+ bytes\) exceeds maximum size of {big_pdf.stat().st_size} bytes",
+    ):
+        _read_pdf(str(big_pdf))
+    assert seen_read_sizes == [big_pdf.stat().st_size + 1]
+
+
+def test_read_image_enforces_regular_file_non_empty_and_max_size(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import io
+    import os
+
+    import mp_ocr.clients as clients_mod
+    from mp_ocr.clients import _read_image
+
+    assert getattr(clients_mod, "_MAX_IMAGE_BYTES", None) == 20 * 1024 * 1024
+
+    with pytest.raises(FileNotFoundError, match="Image not found"):
+        _read_image(str(tmp_path / "missing.png"))
+
+    img_dir = tmp_path / "dir.png"
+    img_dir.mkdir()
+    with pytest.raises(ValueError, match="Image path is not a regular file"):
+        _read_image(str(img_dir))
+
+    fifo_img = tmp_path / "pipe.png"
+    os.mkfifo(fifo_img)
+    with pytest.raises(ValueError, match="Image path is not a regular file"):
+        _read_image(str(fifo_img))
+
+    bad_ext = tmp_path / "scan.bmp"
+    bad_ext.write_bytes(b"BM1234")
+    with pytest.raises(ValueError, match="Unsupported image format '.bmp'"):
+        _read_image(str(bad_ext))
+
+    empty_img = tmp_path / "empty.png"
+    empty_img.write_bytes(b"")
+    with pytest.raises(ValueError, match="Image file is empty: empty.png"):
+        _read_image(str(empty_img))
+
+    big_img = tmp_path / "big.png"
+    big_img.write_bytes(b"\x89PNG\r\n\x1a\n" + b"x" * 32)
+    monkeypatch.setattr(clients_mod, "_MAX_IMAGE_BYTES", 16)
+    fdopen_called = False
+    orig_fdopen = os.fdopen
+
+    def _guard_fdopen(fd: int, *args: object, **kwargs: object) -> object:
+        nonlocal fdopen_called
+        fdopen_called = True
+        return orig_fdopen(fd, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(clients_mod.os, "fdopen", _guard_fdopen)
+    with pytest.raises(
+        ValueError, match=r"Image file big\.png \(\d+ bytes\) exceeds maximum size of 16 bytes"
+    ):
+        _read_image(str(big_img))
+    assert fdopen_called is False
+
+    # Boundary and bounded read(limit + 1) TOCTOU guard
+    monkeypatch.setattr(clients_mod, "_MAX_IMAGE_BYTES", big_img.stat().st_size)
+    monkeypatch.setattr(clients_mod.os, "fdopen", orig_fdopen)
+    name, mime, data = _read_image(str(big_img))
+    assert (name, mime) == ("big.png", "image/png")
+    assert len(data) == big_img.stat().st_size
+
+    seen_read_sizes: list[int] = []
+
+    class _GrowingStream(io.BytesIO):
+        def read(self, size: int | None = -1) -> bytes:  # type: ignore[override]
+            seen_read_sizes.append(-1 if size is None else size)
+            return super().read(size)
+
+    def _fake_growing_fdopen(fd: int, *_args: object, **_kwargs: object) -> _GrowingStream:
+        os.close(fd)
+        return _GrowingStream(b"x" * (big_img.stat().st_size + 5))
+
+    monkeypatch.setattr(clients_mod.os, "fdopen", _fake_growing_fdopen)
+    with pytest.raises(
+        ValueError,
+        match=rf"Image file big\.png \(\d+ bytes\) exceeds maximum size of {big_img.stat().st_size} bytes",
+    ):
+        _read_image(str(big_img))
+    assert seen_read_sizes == [big_img.stat().st_size + 1]
 
 
 def test_clients_and_cache_reject_invalid_pdf_paths(

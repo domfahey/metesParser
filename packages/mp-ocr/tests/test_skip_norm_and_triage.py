@@ -367,3 +367,86 @@ def test_triage_primary_pages_raises_on_empty_pdf(tmp_path: Path) -> None:
     proc = PDFProcessor(client=_RecordingStubClient(), cache=False, triage_primary_pages=True)
     with pytest.raises(ValueError, match="PDF has no pages"):
         proc.extract_primary_legal_text_with_triage(str(empty_pdf))
+
+
+def test_normalize_legal_description_skip_override_false_runs_stage3(tmp_path: Path) -> None:
+    pdf = _write_blank_pdf(tmp_path / "deed.pdf", 2)
+    client = _RecordingStubClient()
+    proc = PDFProcessor(
+        client=client, cache=False, skip_llm_normalize=True, triage_primary_pages=True
+    )
+
+    # Direct normalize_legal_description(..., skip_llm_normalize=False) runs Stage 3
+    s2 = proc.extract_legal_description(str(pdf), audit=True)
+    s3 = proc.normalize_legal_description(s2, audit=True, skip_llm_normalize=False)
+    assert s3 == _NORM_SQUARE
+    assert len(client.text_calls) == 2
+    assert [s.stage for s in proc.pop_audit_stage_records()] == [
+        "extract_text_from_pdf",
+        "extract_legal_description",
+        "normalize_text",
+    ]
+
+    # Triage full-PDF fallback also forwards skip_llm_normalize=False
+    client2 = _RecordingStubClient()
+    proc2 = PDFProcessor(
+        client=client2, cache=False, skip_llm_normalize=True, triage_primary_pages=True
+    )
+    legal, norm, pages = proc2.extract_primary_legal_text_with_triage(
+        str(pdf), audit=True, skip_llm_normalize=False
+    )
+    assert pages == [1, 2]
+    assert legal == _LEGAL_SQUARE
+    assert norm == _NORM_SQUARE
+    assert len(client2.text_calls) == 2
+    assert [s.stage for s in proc2.pop_audit_stage_records()] == [
+        "extract_text_from_pdf",
+        "extract_legal_description",
+        "normalize_text",
+    ]
+
+
+def test_triage_primary_pages_falls_back_when_client_lacks_supports_images(
+    tmp_path: Path,
+) -> None:
+    pdf = _write_blank_pdf(tmp_path / "four.pdf", 4)
+
+    class _PdfOnlyClient:
+        model = "pdf-only-model"
+
+        def __init__(self) -> None:
+            self.pdf_calls: list[str] = []
+            self.text_calls: list[str] = []
+
+        def generate_text_with_pdf(
+            self, prompt: str, pdf_path: str, *, response_mime_type: str | None = None
+        ) -> str:
+            self.pdf_calls.append(pdf_path)
+            return "RAW PDF TEXT"
+
+        def generate_text(self, prompt: str, *, response_mime_type: str | None = None) -> str:
+            self.text_calls.append(prompt)
+            if "Normalize the legal description text" in prompt:
+                return _NORM_SQUARE
+            return _LEGAL_SQUARE
+
+    client = _PdfOnlyClient()
+    proc = PDFProcessor(client=client, cache=False, triage_primary_pages=True)
+    assert proc.supports_images is False
+
+    with structlog.testing.capture_logs() as logs:
+        legal, norm, pages = proc.extract_primary_legal_text_with_triage(str(pdf), audit=True)
+
+    assert pages == [1, 2, 3, 4]
+    assert legal == _LEGAL_SQUARE
+    assert norm == _NORM_SQUARE
+    assert len(client.pdf_calls) == 1
+    assert any(
+        e.get("log_level") == "warning" and "does not support image inputs" in str(e.get("event"))
+        for e in logs
+    )
+    assert [s.stage for s in proc.pop_audit_stage_records()] == [
+        "extract_text_from_pdf",
+        "extract_legal_description",
+        "normalize_text",
+    ]
