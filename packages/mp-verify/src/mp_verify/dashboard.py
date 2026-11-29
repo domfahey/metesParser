@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import math
 from typing import Any
 
+from mp_models import canonical_json, canonical_sha256
 from mp_models.comparison import ComparisonDescription, ComparisonRequest
 from mp_models.dashboard import (
     DashboardBundle,
@@ -41,17 +40,11 @@ CALCULATOR_VERSION = "dashboard-1.2.0"
 DIAGNOSTICS_VERSION = "closure-diagnostics-2"
 
 
-def _json(value: Any) -> str:
-    return json.dumps(
-        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
-    )
+_json = canonical_json
+_hash = canonical_sha256
 
 
-def _hash(value: Any) -> str:
-    return hashlib.sha256(_json(value).encode("utf-8")).hexdigest()
-
-
-def _source_data(bundle: DashboardBundle) -> dict[str, Any]:
+def source_data(bundle: DashboardBundle) -> dict[str, Any]:
     data = bundle.model_dump(mode="json")
     return {
         key: data[key]
@@ -65,6 +58,9 @@ def _source_data(bundle: DashboardBundle) -> dict[str, Any]:
             "evidence",
         )
     }
+
+
+_source_data = source_data
 
 
 def _source_complete(bundle: DashboardBundle) -> bool:
@@ -445,9 +441,9 @@ def calculate_dashboard(bundle: DashboardBundle) -> PreparedDashboard:
     bundle = DashboardBundle.model_validate(bundle.model_dump(mode="json"))
     for scene in bundle.scenes:
         validate_scene(scene)
-    source = _source_data(bundle)
-    source_hash = _hash(source)
-    input_hash = _hash(
+    source = source_data(bundle)
+    source_hash = canonical_sha256(source)
+    input_hash = canonical_sha256(
         {
             "source_review_hash": source_hash,
             "calculations": [c.model_dump(mode="json") for c in bundle.calculations],
@@ -464,10 +460,12 @@ def calculate_dashboard(bundle: DashboardBundle) -> PreparedDashboard:
         "placements": [p.model_dump(mode="json") for p in plots.placements],
         "comparisons": [c.model_dump(mode="json") for c in plots.comparisons],
     }
-    plot_input_hash = _hash({"calculation_input": input_hash, "builder": plots.builder_version})
-    plot_output_hash = _hash(plot_data)
-    map_input_hash = _hash(maps)
-    placement_input_hash = _hash(
+    plot_input_hash = canonical_sha256(
+        {"calculation_input": input_hash, "builder": plots.builder_version}
+    )
+    plot_output_hash = canonical_sha256(plot_data)
+    map_input_hash = canonical_sha256(maps)
+    placement_input_hash = canonical_sha256(
         {
             "geometry": plot_output_hash,
             "maps": map_input_hash,
@@ -476,8 +474,8 @@ def calculate_dashboard(bundle: DashboardBundle) -> PreparedDashboard:
             "builder": plots.builder_version,
         }
     )
-    placement_output_hash = _hash(placement_data)
-    presentation_hash = _hash(
+    placement_output_hash = canonical_sha256(placement_data)
+    presentation_hash = canonical_sha256(
         {
             "title": bundle.title,
             "presentation": bundle.presentation.model_dump(mode="json"),
@@ -490,7 +488,7 @@ def calculate_dashboard(bundle: DashboardBundle) -> PreparedDashboard:
         }
     )
     manifest = DashboardManifest(
-        description_comparisons_input_hash=_hash(
+        description_comparisons_input_hash=canonical_sha256(
             {
                 "calculation_input_hash": input_hash,
                 "specs": [s.model_dump(mode="json") for s in bundle.description_comparison_specs],
@@ -499,17 +497,17 @@ def calculate_dashboard(bundle: DashboardBundle) -> PreparedDashboard:
                 "algorithm": COMPARISON_VERSION,
             }
         ),
-        description_comparisons_output_hash=_hash(
+        description_comparisons_output_hash=canonical_sha256(
             [c.model_dump(mode="json") for c in description_comparisons]
         ),
-        diagnostics_input_hash=_hash(
+        diagnostics_input_hash=canonical_sha256(
             {"calculation_input_hash": input_hash, "algorithm": DIAGNOSTICS_VERSION}
         ),
-        diagnostics_output_hash=_hash([d.model_dump(mode="json") for d in diagnostics]),
+        diagnostics_output_hash=canonical_sha256([d.model_dump(mode="json") for d in diagnostics]),
         calculator_version=CALCULATOR_VERSION,
         source_review_hash=source_hash,
         calculation_input_hash=input_hash,
-        calculation_output_hash=_hash([r.model_dump(mode="json") for r in calculations]),
+        calculation_output_hash=canonical_sha256([r.model_dump(mode="json") for r in calculations]),
         presentation_hash=presentation_hash,
         source_review_complete=_source_complete(bundle),
         cache_reused=False,

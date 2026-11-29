@@ -7,6 +7,7 @@ import html
 import json
 from pathlib import Path
 
+from mp_models import canonical_json
 from mp_models.dashboard import PreparedDashboard
 from mp_models.plot_request import PlotCall
 from mp_models.webmap import MapboxViewOptions, WebMapArtifact
@@ -128,9 +129,7 @@ def online_renderer_fingerprint() -> str:
 
 
 def _json(value: object) -> str:
-    text = json.dumps(
-        value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
-    )
+    text = canonical_json(value)
     for character, replacement in (
         ("&", "\\u0026"),
         ("<", "\\u003c"),

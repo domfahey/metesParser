@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from mp_models import canonical_sha256
 from mp_models.comparison import (
     CircularArcComparison,
     ComparedPair,
@@ -32,11 +32,7 @@ COMPARISON_VERSION = "comparison-1.1.0"
 
 
 def comparison_input_hash(request: ComparisonRequest) -> str:
-    return hashlib.sha256(
-        json.dumps(
-            request.model_dump(mode="json"), sort_keys=True, separators=(",", ":"), allow_nan=False
-        ).encode()
-    ).hexdigest()
+    return canonical_sha256(request.model_dump(mode="json"), ensure_ascii=True)
 
 
 def _finite(*values: float) -> None:

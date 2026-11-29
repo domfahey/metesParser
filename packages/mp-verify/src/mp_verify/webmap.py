@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from mp_models import canonical_sha256
 from mp_models.dashboard import DashboardCall, PreparedDashboard
 from mp_models.plot import (
     LinearUnit,
@@ -46,14 +45,6 @@ def bounds_of(points: Sequence[tuple[float, float]]) -> Extent | None:
         max(p[0] for p in finite),
         max(p[1] for p in finite),
     )
-
-
-def _digest(value: object) -> str:
-    return hashlib.sha256(
-        json.dumps(
-            value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
-        ).encode()
-    ).hexdigest()
 
 
 WebMapInput = PreparedDashboard | StandaloneWebMapInput
@@ -125,22 +116,25 @@ def normalize_web_map_context(prepared: WebMapInput) -> WebMapContext:
         calls=tuple(call for plot in plots for call in plot.request.calls),
         foot_definitions=tuple(units.items()),
         input_hashes=(
-            ("standalone_input_hash", _digest(data)),
-            ("plot_input_hash", _digest([plot.request.model_dump(mode="json") for plot in plots])),
+            ("standalone_input_hash", canonical_sha256(data)),
+            (
+                "plot_input_hash",
+                canonical_sha256([plot.request.model_dump(mode="json") for plot in plots]),
+            ),
             (
                 "plot_output_hash",
-                _digest([plot.geometry.model_dump(mode="json") for plot in plots]),
+                canonical_sha256([plot.geometry.model_dump(mode="json") for plot in plots]),
             ),
             (
                 "map_input_hash",
-                _digest(
+                canonical_sha256(
                     {
                         key: data[key]
                         for key in ("scenes", "map_sources", "vector_layers", "raster_layers")
                     }
                 ),
             ),
-            ("placement_input_hash", _digest(data["placements"])),
+            ("placement_input_hash", canonical_sha256(data["placements"])),
         ),
     )
 
@@ -330,7 +324,7 @@ def _validate_bindings(context: WebMapContext, artifact: WebMapArtifact) -> None
             or placement.calculation_id != geometry.calculation_id
             or props.geometry_hash != geometry.geometry_hash
             or placement.geometry_hash != geometry.geometry_hash
-            or props.placement_hash != _digest(placement.model_dump(mode="json"))
+            or props.placement_hash != canonical_sha256(placement.model_dump(mode="json"))
             or props.placement_status != placement.status
             or placement.status == "unplaced"
             or props.completeness != geometry.completeness
@@ -369,7 +363,9 @@ def _validate_bindings(context: WebMapContext, artifact: WebMapArtifact) -> None
     _validate_completeness(context, artifact, scene.id)
     rasters = {item.id: item for item in context.raster_layers}
     projection_hash = (
-        _digest(artifact.projection.model_dump(mode="json")) if artifact.projection else None
+        canonical_sha256(artifact.projection.model_dump(mode="json"))
+        if artifact.projection
+        else None
     )
     for raster in artifact.rasters:
         source = rasters.get(raster.id)
@@ -379,7 +375,8 @@ def _validate_bindings(context: WebMapContext, artifact: WebMapArtifact) -> None
             or raster.source_id != source.source_id
             or source.source_id not in sources
             or raster.source_sha256 != source.sha256
-            or raster.registration_sha256 != _digest(source.registration.model_dump(mode="json"))
+            or raster.registration_sha256
+            != canonical_sha256(source.registration.model_dump(mode="json"))
             or raster.projection_sha256 != projection_hash
             or raster.registration_status != source.registration.status
             or raster.fit_rms != source.registration.fit_rms
@@ -399,7 +396,7 @@ def validate_web_map_artifact(prepared: WebMapInput, artifact: WebMapArtifact) -
     artifact = WebMapArtifact.model_validate(artifact.model_dump())
     if dict(artifact.input_hashes) != dict(context.input_hashes):
         raise ValueError("stale online display input hashes")
-    if artifact.options_sha256 != _digest(artifact.options.model_dump(mode="json")):
+    if artifact.options_sha256 != canonical_sha256(artifact.options.model_dump(mode="json")):
         raise ValueError("stale online display options hash")
     _validate_bindings(context, artifact)
     return artifact

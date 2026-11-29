@@ -13,6 +13,7 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
+from mp_models import canonical_json, canonical_sha256
 from mp_models.dashboard import DashboardBundle
 from mp_models.delivery import (
     DeliveryItem,
@@ -25,7 +26,6 @@ from mp_models.delivery import (
 )
 from mp_models.plot import XY, LinearUnit, PlotPlacement, PlotScene
 from mp_models.plot_request import PlotCall, PlotRequest, PreparedPlot
-from mp_verify.dashboard import _hash, _json
 from mp_verify.plot import prepare_plot, transform_point, unit_factor, validate_plot_placement
 from mp_verify.scene import validate_scene
 
@@ -286,7 +286,10 @@ def _prepare(
                     if selection.placement_id not in placements:
                         raise ValueError("Explicit fresh placement identity is required")
                     placement = placements[selection.placement_id]
-                    if _hash(placement.model_dump(mode="json")) != selection.placement_sha256:
+                    if (
+                        canonical_sha256(placement.model_dump(mode="json"))
+                        != selection.placement_sha256
+                    ):
                         raise ValueError("Placement hash mismatch")
                     if (
                         placement.calculation_id != selection.id
@@ -296,10 +299,10 @@ def _prepare(
                         raise ValueError("Placement calculation/scene/status mismatch")
                     assert scene is not None
                     if placement.geometry_hash != plot.geometry.geometry_hash:
-                        from mp_verify.plot import _geometry
+                        from mp_verify.plot import build_dashboard_geometry
 
                         spec = calculations[selection.id]
-                        original = _geometry(bundle, spec, None)
+                        original = build_dashboard_geometry(bundle, spec, None)
                         native_original = _recorded_plots(bundle)[selection.id]
                         if (
                             spec.method != "canonical"
@@ -500,8 +503,8 @@ def _prepare(
     snapshot = DeliverySnapshot(
         exporter_version=exporter_version,  # type: ignore[arg-type]
         request=request,
-        request_sha256=_hash(request.model_dump(mode="json")),
-        revision_sha256=_hash(revision.revision.model_dump(mode="json")),
+        request_sha256=canonical_sha256(request.model_dump(mode="json")),
+        revision_sha256=canonical_sha256(revision.revision.model_dump(mode="json")),
         items=tuple(items),
         metrics=tuple(metrics),
         omissions=tuple(omissions),
@@ -900,15 +903,15 @@ def _components(
     from mp_export.delivery import render_delivery_dxf, render_delivery_pdf, render_delivery_svg
 
     artifacts = {
-        "pending.json": _json(
+        "pending.json": canonical_json(
             {
                 "request": snapshot.request.model_dump(mode="json"),
-                "snapshot_sha256": _hash(snapshot.model_dump(mode="json")),
+                "snapshot_sha256": canonical_sha256(snapshot.model_dump(mode="json")),
             }
         ).encode("utf-8"),
-        "snapshot.json": _json(snapshot.model_dump(mode="json")).encode("utf-8"),
-        "request.json": _json(snapshot.request.model_dump(mode="json")).encode("utf-8"),
-        "revision-calls.json": _json(
+        "snapshot.json": canonical_json(snapshot.model_dump(mode="json")).encode("utf-8"),
+        "request.json": canonical_json(snapshot.request.model_dump(mode="json")).encode("utf-8"),
+        "revision-calls.json": canonical_json(
             {
                 "schema_version": "1.0",
                 "purpose": "selected_revision_evidence",
@@ -918,10 +921,10 @@ def _components(
                 "calls": list(snapshot.selected_revision_calls),
             }
         ).encode("utf-8"),
-        "metrics.json": _json([m.model_dump(mode="json") for m in snapshot.metrics]).encode(
-            "utf-8"
-        ),
-        "calls.json": _json(
+        "metrics.json": canonical_json(
+            [m.model_dump(mode="json") for m in snapshot.metrics]
+        ).encode("utf-8"),
+        "calls.json": canonical_json(
             [
                 {
                     "calculation_id": i.selection.id,
@@ -940,9 +943,13 @@ def _components(
         elif fmt == "dxf":
             artifacts["drawing.dxf"] = render_delivery_dxf(snapshot)
         elif render_geojson and not _geojson_omitted(snapshot):
-            artifacts["drawing.geojson"] = _json(_geojson(bundle, snapshot, area)).encode("utf-8")
+            artifacts["drawing.geojson"] = canonical_json(_geojson(bundle, snapshot, area)).encode(
+                "utf-8"
+            )
     if snapshot.request.include_full_source:
-        artifacts["full-source.json"] = _json(bundle.model_dump(mode="json")).encode("utf-8")
+        artifacts["full-source.json"] = canonical_json(bundle.model_dump(mode="json")).encode(
+            "utf-8"
+        )
     return artifacts
 
 
@@ -983,7 +990,7 @@ def publish_delivery(
             "save_state": "published",
             "exporter_version": snapshot.exporter_version,
             "request_sha256": snapshot.request_sha256,
-            "snapshot_sha256": _hash(snapshot.model_dump(mode="json")),
+            "snapshot_sha256": canonical_sha256(snapshot.model_dump(mode="json")),
             "revision_sha256": snapshot.revision_sha256,
             "artifacts": {n: hashlib.sha256(c).hexdigest() for n, c in artifacts.items()},
             "omissions": [o.model_dump(mode="json") for o in snapshot.omissions],
@@ -993,7 +1000,9 @@ def publish_delivery(
             for name, content in artifacts.items():
                 _write_once(staging / name, content)
             # Manifest last, so even the private staging copy never names a missing file.
-            _write_once(staging / "delivery-manifest.json", _json(manifest).encode("utf-8"))
+            _write_once(
+                staging / "delivery-manifest.json", canonical_json(manifest).encode("utf-8")
+            )
             if os.path.lexists(directory):
                 raise ValueError(_already_published(snapshot.request.id))
             try:
@@ -1266,7 +1275,7 @@ def _replay_delivery(
         recorded_omissions=[DeliveryOmission.model_validate(o) for o in recorded["omissions"]],
         recorded_software_versions=recorded.get("software_versions"),
     )
-    if _hash(fresh.model_dump(mode="json")) != manifest.get("snapshot_sha256"):
+    if canonical_sha256(fresh.model_dump(mode="json")) != manifest.get("snapshot_sha256"):
         raise ValueError("Delivery snapshot identity mismatch")
     if (
         manifest["request_sha256"] != fresh.request_sha256
@@ -1295,7 +1304,7 @@ def _replay_delivery(
 
     pyproj, _ = _projection_dependencies()
     try:
-        rendered = _json(_geojson(bundle, fresh, area)).encode("utf-8")
+        rendered = canonical_json(_geojson(bundle, fresh, area)).encode("utf-8")
     except (WebMapUnavailable, pyproj.exceptions.ProjError):
         # The operation built but cannot run here (domain error, grid failure):
         # a host capability limit, not evidence that the artifact changed.
@@ -1362,12 +1371,14 @@ def _geojson_matches_within_tolerance(
         return False
     if not isinstance(recorded_doc, dict):
         return False
-    if _json(recorded_doc).encode("utf-8") != recorded_geojson:
+    if canonical_json(recorded_doc).encode("utf-8") != recorded_geojson:
         return False
     if set(rendered_doc.keys()) != set(recorded_doc.keys()):
         return False
     for key in rendered_doc:
-        if key != "features" and _json(rendered_doc[key]) != _json(recorded_doc[key]):
+        if key != "features" and canonical_json(rendered_doc[key]) != canonical_json(
+            recorded_doc[key]
+        ):
             return False
     r_features = rendered_doc.get("features")
     d_features = recorded_doc.get("features")
@@ -1381,7 +1392,7 @@ def _geojson_matches_within_tolerance(
         if set(rf.keys()) != set(df.keys()):
             return False
         for key in rf:
-            if key != "geometry" and _json(rf[key]) != _json(df[key]):
+            if key != "geometry" and canonical_json(rf[key]) != canonical_json(df[key]):
                 return False
         rg = rf.get("geometry")
         dg = df.get("geometry")
@@ -1394,7 +1405,7 @@ def _geojson_matches_within_tolerance(
         if set(rg.keys()) != set(dg.keys()):
             return False
         for key in rg:
-            if key != "coordinates" and _json(rg[key]) != _json(dg[key]):
+            if key != "coordinates" and canonical_json(rg[key]) != canonical_json(dg[key]):
                 return False
         if "coordinates" in rg and (
             not _coords_close(rg["coordinates"], dg["coordinates"])

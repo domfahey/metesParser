@@ -11,10 +11,10 @@ from pathlib import Path
 from typing import Any
 
 from mp_export.raster_guard import require_upright_raster
+from mp_models import canonical_sha256
 from mp_models.plot import XY, PlotScene
 from mp_models.raster import RasterLayer
 from mp_models.webmap import WebMapOptions, WebMapProjectionRecord, WebMapRaster
-from mp_verify.dashboard import _hash
 
 from .raster_registration import SUPPORTED_RASTER_FORMATS, transform_pixel, validate_raster_layer
 from .webmap_projection import WebMapProjection, WebMapUnavailable, build_web_map_projection
@@ -259,8 +259,8 @@ def prepare_web_map_raster(
         id=layer.id,
         source_id=layer.source_id,
         source_sha256=layer.sha256,
-        registration_sha256=_hash(layer.registration.model_dump(mode="json")),
-        projection_sha256=_hash(projection_record.model_dump(mode="json")),
+        registration_sha256=canonical_sha256(layer.registration.model_dump(mode="json")),
+        projection_sha256=canonical_sha256(projection_record.model_dump(mode="json")),
         path=f"web-map-assets/{safe_name}.png",
         sha256=hashlib.sha256(encoded).hexdigest(),
         width=width,

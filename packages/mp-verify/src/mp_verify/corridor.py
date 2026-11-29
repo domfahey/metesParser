@@ -20,7 +20,7 @@ from mp_models.corridor import (
     CorridorWidthInterval,
 )
 from mp_models.deed_call import DeedCall
-from mp_models.plot import XY, PlotPrimitive, _ring_candidate_pairs, validate_polygon
+from mp_models.plot import XY, PlotPrimitive, ring_candidate_pairs, validate_polygon
 from mp_models.plot_request import PlotCall, PlotRequest
 
 from .diagnostics import _curve_evidence, _supported_circular_arc
@@ -415,7 +415,7 @@ def _topology(ring: tuple[XY, ...], uncertainty: float) -> None:
         return
     clearance = 2 * uncertainty
     # validate_polygon((ring,)) above already ruled out any non-adjacent segment intersections.
-    for a, b, c, d in _ring_candidate_pairs(ring, eps=clearance):
+    for a, b, c, d in ring_candidate_pairs(ring, eps=clearance):
         distance = min(
             _point_segment_distance(a, c, d),
             _point_segment_distance(b, c, d),

@@ -2,10 +2,10 @@
 
 import base64
 import hashlib
-import json
 import math
 from typing import Any
 
+from mp_models import canonical_json, canonical_sha256
 from mp_models.plot import MapSource, VectorLayer
 from mp_models.plss import PLSSDerivationRequest, PLSSDerivationResult
 
@@ -21,11 +21,7 @@ LIMITATIONS = (
 
 
 def canonical_bytes(value: object) -> bytes:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
-
-
-def _hash(value: object) -> str:
-    return hashlib.sha256(canonical_bytes(value)).hexdigest()
+    return canonical_json(value, ensure_ascii=True).encode("utf-8")
 
 
 def derive_plss(request: PLSSDerivationRequest) -> PLSSDerivationResult:
@@ -44,8 +40,8 @@ def derive_plss(request: PLSSDerivationRequest) -> PLSSDerivationResult:
         )
     )
     common: dict[str, Any] = {
-        "input_hash": _hash(request.model_dump(mode="json")),
-        "dataset_hash": _hash(dataset.model_dump(mode="json")),
+        "input_hash": canonical_sha256(request.model_dump(mode="json"), ensure_ascii=True),
+        "dataset_hash": canonical_sha256(dataset.model_dump(mode="json"), ensure_ascii=True),
         "source_hash": dataset.source.sha256,
         "dataset_id": request.selected_dataset_id,
         "reference_id": request.selected_reference_id,

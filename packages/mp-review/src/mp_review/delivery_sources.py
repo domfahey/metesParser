@@ -11,6 +11,7 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
+from mp_models import canonical_sha256
 from mp_models.corridor import CorridorRequest, CorridorResult
 from mp_models.dashboard import DashboardBundle
 from mp_models.delivery import (
@@ -25,7 +26,6 @@ from mp_models.plot import XY, PlotPlacement, PlotPrimitive, PlotScene
 from mp_models.plss import PLSSDerivationRequest
 from mp_models.webmap import WebMapFeature, WebMapOptions, WebMapPolygon, WebMapProperties
 from mp_verify.corridor import validate_corridor_result
-from mp_verify.dashboard import _hash
 from mp_verify.plot import transform_point, unit_factor, validate_plot_placement
 from mp_verify.scene import validate_scene
 from mp_verify.webmap import bounds_of
@@ -143,7 +143,10 @@ def prepare_delivery_source(
                 original_placement = placements.get(selection.placement_id or "")
                 if original_placement is None or original_placement.status == "unplaced":
                     raise ValueError("Corridor requires an explicit placed centerline transform")
-                if _hash(original_placement.model_dump(mode="json")) != selection.placement_sha256:
+                if (
+                    canonical_sha256(original_placement.model_dump(mode="json"))
+                    != selection.placement_sha256
+                ):
                     raise ValueError("Corridor supplied placement hash differs")
                 if (
                     original_placement.calculation_id != result.centerline.request.calculation_id
@@ -259,8 +262,9 @@ def prepare_delivery_source(
             layer = plss.vector_layers[0]
             if selection.id != layer.id:
                 raise ValueError("Selected PLSS layer identity differs from producer reference")
-            if binding.input_sha256 != plss.input_hash or binding.geometry_sha256 != _hash(
-                layer.model_dump(mode="json")
+            if (
+                binding.input_sha256 != plss.input_hash
+                or binding.geometry_sha256 != canonical_sha256(layer.model_dump(mode="json"))
             ):
                 raise ValueError("PLSS input/geometry hash differs from explicit binding")
             if request.coordinate_mode != "placed" or selection.placement_id is not None:

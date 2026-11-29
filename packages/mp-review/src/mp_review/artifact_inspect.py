@@ -640,12 +640,13 @@ class _Inspector:
 
     def dashboard(self, directory: Path) -> None:
         from mp_export.dashboard_html import renderer_fingerprint
+        from mp_models import canonical_sha256
         from mp_models.dashboard import (
             DashboardBundle,
             DashboardDescriptionComparisonSpec,
             DashboardManifest,
         )
-        from mp_verify.dashboard import _hash, _source_data, calculate_dashboard, map_stage
+        from mp_verify.dashboard import calculate_dashboard, map_stage, source_data
 
         path = directory / "stage-manifest.json"
         calculation = self.node("dashboard_calculations", "verify", path)
@@ -698,7 +699,7 @@ class _Inspector:
                 )
             if saved.source_review_hash != fresh.manifest.source_review_hash or self.load(
                 directory / "source-review.json"
-            ) != _source_data(core):
+            ) != source_data(core):
                 self.issue(
                     calculation,
                     "source_review_mismatch",
@@ -722,7 +723,7 @@ class _Inspector:
                 )
             if (
                 outputs != [c.model_dump(mode="json") for c in fresh.calculations]
-                or _hash(outputs) != saved.calculation_output_hash
+                or canonical_sha256(outputs) != saved.calculation_output_hash
             ):
                 self.issue(
                     calculation,
@@ -733,7 +734,7 @@ class _Inspector:
                 saved_diagnostics = self.load(directory / "diagnostics.json")
                 if (
                     saved_diagnostics != [d.model_dump(mode="json") for d in fresh.diagnostics]
-                    or _hash(saved_diagnostics) != saved.diagnostics_output_hash
+                    or canonical_sha256(saved_diagnostics) != saved.diagnostics_output_hash
                 ):
                     self.issue(
                         calculation,
@@ -782,7 +783,7 @@ class _Inspector:
             expected = map_stage(bundle)
             if self.load(
                 directory / "map-layers.json"
-            ) != expected or saved.map_input_hash != _hash(expected):
+            ) != expected or saved.map_input_hash != canonical_sha256(expected):
                 self.issue(
                     maps,
                     "map_input_mismatch",
@@ -821,7 +822,10 @@ class _Inspector:
         # Description comparisons are a distinct advisory stage. Vector-only
         # comparisons depend on source calculations, not optional map evidence.
         raw_specs = state["raw"].get("description_comparison_specs", [])
-        if raw_specs or saved.description_comparisons_output_hash not in {None, _hash([])}:
+        if raw_specs or saved.description_comparisons_output_hash not in {
+            None,
+            canonical_sha256([]),
+        }:
             comparison_node = self.node(
                 "comparison", "compare-descriptions", directory / "description-comparisons.json"
             )
@@ -902,7 +906,7 @@ class _Inspector:
                     )
                     return
                 saved_comparisons = self.load(directory / "description-comparisons.json")
-                if _hash(saved_comparisons) != saved.description_comparisons_output_hash:
+                if canonical_sha256(saved_comparisons) != saved.description_comparisons_output_hash:
                     self.issue(
                         comparison_node,
                         "comparison_output_hash_mismatch",
@@ -993,8 +997,8 @@ class _Inspector:
         from mp_export.online_map_html import (
             online_renderer_fingerprint,
         )
+        from mp_models import canonical_sha256
         from mp_models.webmap import StandaloneWebMapInput, WebMapArtifact, WebMapRequest
-        from mp_verify.dashboard import _hash
         from mp_verify.webmap import normalize_web_map_context, validate_web_map_artifact
 
         path = directory / "web-map-manifest.json"
@@ -1045,8 +1049,8 @@ class _Inspector:
                     node, "map_input_mismatch", "Online map input dependencies changed.", "stale"
                 )
             if (
-                manifest.get("request_sha256") != _hash(request_data)
-                or manifest.get("artifact_sha256") != _hash(artifact_data)
+                manifest.get("request_sha256") != canonical_sha256(request_data)
+                or manifest.get("artifact_sha256") != canonical_sha256(artifact_data)
                 or request.scene_id != artifact.scene_id
                 or request.display != artifact.options
             ):

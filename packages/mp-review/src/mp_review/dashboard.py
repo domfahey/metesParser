@@ -9,6 +9,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from mp_models import canonical_json, canonical_sha256
 from mp_models.dashboard import (
     DashboardBundle,
     DashboardDescriptionComparison,
@@ -18,11 +19,7 @@ from mp_models.dashboard import (
     PreparedDashboard,
 )
 from mp_models.webmap import WebMapRequest
-from mp_verify.dashboard import (
-    _hash,
-    _json,
-    _source_data,
-)
+from mp_verify.dashboard import source_data
 from mp_verify.dashboard import (
     validate_prepared_dashboard as validate_prepared_dashboard,
 )
@@ -79,7 +76,7 @@ def prepare_dashboard(
         scenes = {scene.id: scene for scene in bundle.scenes}
         for layer in bundle.raster_layers:
             validate_raster_layer(layer, scenes[layer.scene_id], allow_legacy_orientation=True)
-    source = _source_data(bundle)
+    source = source_data(bundle)
     directory = Path(cache_dir) if cache_dir is not None else None
     reused = False
     if directory is not None:
@@ -98,7 +95,7 @@ def prepare_dashboard(
                 == fresh.manifest.description_comparisons_input_hash
                 and manifest.description_comparisons_output_hash
                 == fresh.manifest.description_comparisons_output_hash
-                == _hash(saved_comparisons)
+                == canonical_sha256(saved_comparisons)
                 and tuple(
                     DashboardDescriptionComparison.model_validate(item)
                     for item in saved_comparisons
@@ -107,14 +104,14 @@ def prepare_dashboard(
                 and manifest.diagnostics_input_hash == fresh.manifest.diagnostics_input_hash
                 and manifest.diagnostics_output_hash
                 == fresh.manifest.diagnostics_output_hash
-                == _hash(saved_diagnostics)
+                == canonical_sha256(saved_diagnostics)
                 and tuple(DashboardDiagnosis.model_validate(item) for item in saved_diagnostics)
                 == fresh.diagnostics
                 and manifest.calculation_input_hash == fresh.manifest.calculation_input_hash
                 and manifest.source_review_hash
                 == fresh.manifest.source_review_hash
-                == _hash(saved_source)
-                and manifest.calculation_output_hash == _hash(saved)
+                == canonical_sha256(saved_source)
+                and manifest.calculation_output_hash == canonical_sha256(saved)
                 and tuple(DashboardResult.model_validate(item) for item in saved)
                 == fresh.calculations
             )
@@ -146,7 +143,7 @@ def prepare_dashboard(
             "stage-manifest.json": manifest.model_dump(mode="json"),
         }
         for name, data in stages.items():
-            _atomic(directory / name, _json(data))
+            _atomic(directory / name, canonical_json(data))
     return prepared
 
 
@@ -208,20 +205,24 @@ def dashboard_file(
         }
         artifacts: dict[str, str | bytes] = {
             "source.json": source,
-            "diagnostics.json": _json([d.model_dump(mode="json") for d in prepared.diagnostics]),
-            "description-comparisons.json": _json(
+            "diagnostics.json": canonical_json(
+                [d.model_dump(mode="json") for d in prepared.diagnostics]
+            ),
+            "description-comparisons.json": canonical_json(
                 [c.model_dump(mode="json") for c in prepared.description_comparisons]
             ),
             "dashboard.html": output,
-            "source-review.json": _json(_source_data(bundle)),
-            "calculations.json": _json([r.model_dump(mode="json") for r in prepared.calculations]),
-            "stage-manifest.json": _json(prepared.manifest.model_dump(mode="json")),
-            "render-manifest.json": _json(render_manifest),
-            "plot-geometry.json": _json(
+            "source-review.json": canonical_json(source_data(bundle)),
+            "calculations.json": canonical_json(
+                [r.model_dump(mode="json") for r in prepared.calculations]
+            ),
+            "stage-manifest.json": canonical_json(prepared.manifest.model_dump(mode="json")),
+            "render-manifest.json": canonical_json(render_manifest),
+            "plot-geometry.json": canonical_json(
                 [g.model_dump(mode="json") for g in prepared.plots.geometries]
             ),
-            "map-layers.json": _json(map_stage(bundle)),
-            "placements.json": _json(
+            "map-layers.json": canonical_json(map_stage(bundle)),
+            "placements.json": canonical_json(
                 {
                     "placements": [p.model_dump(mode="json") for p in prepared.plots.placements],
                     "comparisons": [c.model_dump(mode="json") for c in prepared.plots.comparisons],
@@ -245,8 +246,8 @@ def dashboard_file(
             display_data = web_map.artifact.model_dump(mode="json")
             artifacts.update(
                 {
-                    "web-map-request.json": _json(request_data),
-                    "web-map.json": _json(display_data),
+                    "web-map-request.json": canonical_json(request_data),
+                    "web-map.json": canonical_json(display_data),
                     "online-map.html": online_html,
                     **dict(web_map.assets),
                 }
@@ -259,8 +260,8 @@ def dashboard_file(
             online_manifest = {
                 "schema_version": "1.0",
                 "input_hashes": dict(web_map.artifact.input_hashes),
-                "request_sha256": _hash(request_data),
-                "artifact_sha256": _hash(display_data),
+                "request_sha256": canonical_sha256(request_data),
+                "artifact_sha256": canonical_sha256(display_data),
                 "renderer_sha256": online_renderer_fingerprint(),
                 "files": {
                     name: hashlib.sha256(data).hexdigest() for name, data in display_files.items()
@@ -275,7 +276,7 @@ def dashboard_file(
             result["artifacts"][name] = str(directory / name)
         # Publish the preview allowlist only after every declared display byte is present.
         if online_manifest is not None:
-            _atomic(directory / "web-map-manifest.json", _json(online_manifest))
+            _atomic(directory / "web-map-manifest.json", canonical_json(online_manifest))
             result["artifacts"]["web-map-manifest.json"] = str(directory / "web-map-manifest.json")
         # Use validated IDs, never a supplied filename, for retained source bytes.
         originals = {

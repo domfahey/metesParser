@@ -6,8 +6,8 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
+from mp_models import canonical_json, canonical_sha256
 from mp_models.webmap import StandaloneWebMapInput, WebMapRequest
-from mp_verify.dashboard import _hash, _json
 
 from .dashboard import _atomic
 from .json_input import parse_json
@@ -71,8 +71,8 @@ def render_map_file(
             "source_kind": "standalone",
             "source_sha256": source_hash,
             "input_hashes": dict(web_map.artifact.input_hashes),
-            "request_sha256": _hash(request_data),
-            "artifact_sha256": _hash(artifact_data),
+            "request_sha256": canonical_sha256(request_data),
+            "artifact_sha256": canonical_sha256(artifact_data),
             "renderer_sha256": online_renderer_fingerprint(),
             "files": {
                 name: hashlib.sha256(data).hexdigest() for name, data in display_files.items()
@@ -80,11 +80,11 @@ def render_map_file(
         }
         artifacts: dict[str, str | bytes] = {
             "source-map.json": source,
-            "web-map-request.json": _json(request_data),
-            "web-map.json": _json(artifact_data),
+            "web-map-request.json": canonical_json(request_data),
+            "web-map.json": canonical_json(artifact_data),
             **display_files,
             # Publish the allowlist last, after every display byte is in place.
-            "web-map-manifest.json": _json(manifest),
+            "web-map-manifest.json": canonical_json(manifest),
         }
         directory.mkdir(parents=True, exist_ok=False)
         for name, content in artifacts.items():

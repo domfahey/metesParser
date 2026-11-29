@@ -22,6 +22,7 @@ from mp_bearing.azimuth import (
     quadrant_to_azimuth,
 )
 from mp_bearing.curves import calculate_curve_properties
+from mp_models import canonical_json, canonical_sha256
 from mp_models.comparison import ComparisonDescription, ComparisonRequest
 from mp_models.corridor import CorridorRequest
 from mp_models.dashboard import DashboardBundle, DashboardEdit
@@ -43,7 +44,6 @@ from mp_models.revisions import (
 )
 from mp_verify.checks import tangent_chord_issue
 from mp_verify.comparison import compare_descriptions
-from mp_verify.dashboard import _hash, _json
 from mp_verify.plot import (
     prepare_plot,
     unit_factor,
@@ -1021,7 +1021,7 @@ def _artifacts(bundle: DashboardBundle, prepared: PreparedRevision) -> dict[str,
         "pending.json": {
             "revision_id": prepared.revision.id,
             "generation": prepared.revision.generation,
-            "revision_hash": _hash(revision_payload),
+            "revision_hash": canonical_sha256(revision_payload),
             "revision": revision_payload,
         },
         "revision.json": revision_payload,
@@ -1141,11 +1141,11 @@ def publish_revision(
         directory.mkdir(exist_ok=True)
         _write_once(
             directory / "pending.json",
-            _json(
+            canonical_json(
                 {
                     "revision_id": revision.id,
                     "generation": revision.generation,
-                    "revision_hash": _hash(_revision_payload(revision)),
+                    "revision_hash": canonical_sha256(_revision_payload(revision)),
                     "revision": _revision_payload(revision),
                 }
             ).encode("utf-8"),
@@ -1153,7 +1153,7 @@ def publish_revision(
         artifacts = _artifacts(bundle, prepared)
         hashes = {}
         for name, data in artifacts.items():
-            content = _json(data).encode("utf-8")
+            content = canonical_json(data).encode("utf-8")
             _write_once(directory / name, content)
             hashes[name] = hashlib.sha256(content).hexdigest()
         manifest = {
@@ -1162,10 +1162,10 @@ def publish_revision(
             "revision_id": revision.id,
             "generation": revision.generation,
             "baseline": revision.baseline.model_dump(mode="json"),
-            "revision_hash": _hash(_revision_payload(revision)),
+            "revision_hash": canonical_sha256(_revision_payload(revision)),
             "artifacts": hashes,
         }
-        _write_once(directory / "manifest.json", _json(manifest).encode("utf-8"))
+        _write_once(directory / "manifest.json", canonical_json(manifest).encode("utf-8"))
         result.update(
             status="needs_review",
             save_state="published",
@@ -1211,7 +1211,7 @@ def load_revision(
         revision.id != manifest["revision_id"]
         or revision.generation != manifest["generation"]
         or revision.baseline.model_dump(mode="json") != manifest["baseline"]
-        or _hash(_revision_payload(revision)) != manifest["revision_hash"]
+        or canonical_sha256(_revision_payload(revision)) != manifest["revision_hash"]
     ):
         raise ValueError("Revision manifest identity/hash mismatch")
     if revision.id in _visited or len(_visited) > 100:
@@ -1226,6 +1226,6 @@ def load_revision(
     if set(expected) != set(manifest["artifacts"]):
         raise ValueError("Revision manifest artifact inventory mismatch")
     for name, data in expected.items():
-        if _json(data).encode("utf-8") != (path / name).read_bytes():
+        if canonical_json(data).encode("utf-8") != (path / name).read_bytes():
             raise ValueError("Revision artifact differs from fresh deterministic replay")
     return fresh

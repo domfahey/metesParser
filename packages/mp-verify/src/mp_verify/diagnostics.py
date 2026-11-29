@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from typing import Any, Literal
 
+from mp_models import canonical_sha256
 from mp_models.deed_call import DeedCall
 from mp_models.diagnostics import (
     CallSensitivity,
@@ -14,7 +15,6 @@ from mp_models.diagnostics import (
     DiagnosticResidual,
     DiagnosticVector,
     QuantizationBound,
-    _diagnostic_hash,
 )
 from mp_models.plot import PlotPrimitive
 
@@ -138,7 +138,7 @@ def diagnose_closure(request: ClosureDiagnosticRequest) -> ClosureDiagnostics:
     request = ClosureDiagnosticRequest.model_validate(request)
     common: dict[str, Any] = {
         "request": request,
-        "request_sha256": _diagnostic_hash(request.model_dump(mode="json")),
+        "request_sha256": canonical_sha256(request.model_dump(mode="json")),
         "input_sha256": request.input_sha256,
         "excluded_call_ids": tuple(c.call_id for c in request.calls if c.call.is_tie_in),
     }
