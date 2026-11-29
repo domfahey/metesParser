@@ -443,3 +443,73 @@ def test_api_and_relative_static_html_include_strict_csp_meta_in_head(tmp_path):
     assert (
         f'<meta http-equiv="Content-Security-Policy" content="{EXPECTED_CSP}">' in rel_head.group(1)
     )
+
+
+def test_path_safety_rejects_loop_symlinks_alias_to_root_traversal_and_existing_symlink_ancestors(
+    tmp_path,
+):
+    from mp_review.path_safety import (
+        read_safe_bytes,
+        require_safe_dir,
+        require_safe_file,
+        require_safe_output_dir,
+    )
+
+    root = tmp_path / "root"
+    sub = root / "sub"
+    sub.mkdir(parents=True)
+    target = sub / "data.json"
+    target.write_bytes(b'{"ok":true}')
+
+    # 1. Self-loop symlink inside root (root/loop -> root) must be rejected.
+    loop = root / "loop"
+    loop.symlink_to(root, target_is_directory=True)
+    with pytest.raises(ValueError, match="symlink"):
+        require_safe_file(loop / "sub" / "data.json", root=root)
+
+    # 2. Outside symlink alias pointing to root (outside_alias -> root) must be rejected.
+    outside_alias = tmp_path / "outside_alias"
+    outside_alias.symlink_to(root, target_is_directory=True)
+    with pytest.raises(ValueError, match="symlink"):
+        require_safe_file(outside_alias / "sub" / "data.json", root=root)
+
+    # 3. Parent traversal '..' via symlink (sym_dir/sub/..) bypasses lstat unless '..' rejected.
+    sym_dir = tmp_path / "sym_dir"
+    sym_dir.symlink_to(root, target_is_directory=True)
+    with pytest.raises(ValueError):
+        require_safe_dir(sym_dir / "sub" / "..")
+    with pytest.raises(ValueError):
+        require_safe_output_dir(sym_dir / "sub" / ".." / "new-out")
+
+    # 4. Existing symlink ancestor (./link_to_dir/new_dir) must be rejected by require_safe_output_dir.
+    real_parent = tmp_path / "real_parent"
+    real_parent.mkdir()
+    link_parent = tmp_path / "link_parent"
+    link_parent.symlink_to(real_parent, target_is_directory=True)
+    with pytest.raises(ValueError, match="symlink"):
+        require_safe_output_dir(link_parent / "new_out")
+    assert not (real_parent / "new_out").exists()
+
+    # 5. macOS /tmp or /var pytest tmp_path (and /var/... alias) still works in require_safe_output_dir.
+    valid_out = require_safe_output_dir(tmp_path / "valid_out")
+    assert valid_out.is_dir()
+    if tmp_path.is_relative_to(Path("/private/var")) and Path("/var").is_symlink():
+        var_alias_out = Path("/var") / tmp_path.relative_to(Path("/private/var")) / "var_alias_out"
+        assert require_safe_output_dir(var_alias_out).is_dir()
+
+    # 6. FIFO is rejected cleanly without hanging (via O_NONBLOCK + S_ISREG).
+    fifo = root / "pipe"
+    os.mkfifo(fifo)
+    with pytest.raises(ValueError, match="regular, intact file"):
+        read_safe_bytes(fifo, root=root)
+
+    # 7. revision_view rejects symlink bundle and symlink output ancestor.
+    from mp_review.revision_view import render_revision_file
+
+    bundle_file = tmp_path / "bundle.json"
+    bundle_file.write_text("{}", encoding="utf-8")
+    sym_bundle = tmp_path / "sym-bundle.json"
+    sym_bundle.symlink_to(bundle_file)
+    res_sym_bundle = render_revision_file(sym_bundle, tmp_path / "missing-rev", tmp_path / "v-out")
+    assert res_sym_bundle["status"] == "error"
+    assert not (tmp_path / "v-out").exists()

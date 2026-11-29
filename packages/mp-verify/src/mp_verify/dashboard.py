@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass, field
 from typing import Any
 
 from mp_models import canonical_json, canonical_sha256
@@ -541,3 +542,67 @@ def validate_prepared_dashboard(prepared: PreparedDashboard) -> PreparedDashboar
     ):
         raise ValueError("Prepared dashboard results or hashes do not match deterministic inputs")
     return prepared
+
+
+_DASHBOARD_SEAL = object()
+
+
+@dataclass(frozen=True)
+class ValidatedDashboardToken:
+    """Opaque seal attesting a PreparedDashboard passed deterministic validation."""
+
+    _prepared: PreparedDashboard = field(repr=False, compare=False)
+    _seal: object = field(repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        if self._seal is not _DASHBOARD_SEAL:
+            raise ValueError("ValidatedDashboardToken can only be created by mp_verify.dashboard")
+
+
+def calculate_dashboard_with_token(
+    bundle: DashboardBundle,
+) -> tuple[PreparedDashboard, ValidatedDashboardToken]:
+    """Compute a fresh deterministic dashboard and return a sealed validation token."""
+    fresh = calculate_dashboard(bundle)
+    return fresh, ValidatedDashboardToken(fresh, _DASHBOARD_SEAL)
+
+
+def seal_prepared_dashboard(
+    prepared: PreparedDashboard, calculated_token: ValidatedDashboardToken
+) -> ValidatedDashboardToken:
+    """Verify ``prepared`` against a fresh calculation token and seal it."""
+    if (
+        not isinstance(calculated_token, ValidatedDashboardToken)
+        or calculated_token._seal is not _DASHBOARD_SEAL
+    ):
+        raise ValueError("ValidatedDashboardToken can only be created by mp_verify.dashboard")
+    if not isinstance(prepared, PreparedDashboard):
+        raise TypeError("prepared must be a PreparedDashboard")
+    expected = calculated_token._prepared
+    manifest = DashboardManifest.model_validate(prepared.manifest.model_dump())
+    if (
+        prepared.bundle != expected.bundle
+        or prepared.plots != expected.plots
+        or prepared.diagnostics != expected.diagnostics
+        or prepared.description_comparisons != expected.description_comparisons
+        or prepared.calculations != expected.calculations
+        or manifest.model_dump(exclude={"cache_reused"})
+        != expected.manifest.model_dump(exclude={"cache_reused"})
+    ):
+        raise ValueError("Prepared dashboard results or hashes do not match deterministic inputs")
+    return ValidatedDashboardToken(prepared, _DASHBOARD_SEAL)
+
+
+def is_validated_dashboard(
+    prepared: PreparedDashboard, token: ValidatedDashboardToken | None
+) -> bool:
+    """Return True iff ``token`` is a genuine seal bound to ``prepared``."""
+    if token is None:
+        return False
+    if (
+        not isinstance(token, ValidatedDashboardToken)
+        or token._seal is not _DASHBOARD_SEAL
+        or token._prepared is not prepared
+    ):
+        raise ValueError("Validated dashboard token does not match the supplied dashboard")
+    return True

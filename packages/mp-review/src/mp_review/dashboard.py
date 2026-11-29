@@ -19,7 +19,7 @@ from mp_models.dashboard import (
     PreparedDashboard,
 )
 from mp_models.webmap import WebMapRequest
-from mp_verify.dashboard import source_data
+from mp_verify.dashboard import ValidatedDashboardToken, source_data
 from mp_verify.dashboard import (
     validate_prepared_dashboard as validate_prepared_dashboard,
 )
@@ -55,20 +55,17 @@ def _load(path: Path) -> Any:
     )
 
 
-def prepare_dashboard(
+def _prepare_dashboard_with_token(
     bundle: DashboardBundle, cache_dir: Path | str | None = None
-) -> PreparedDashboard:
-    """Validate source ledger and compute record-only results, optionally reusing intact stages.
+) -> tuple[PreparedDashboard, ValidatedDashboardToken]:
+    """Validate source ledger, compute record-only results, and return a sealed token."""
+    from mp_verify.dashboard import (
+        calculate_dashboard_with_token,
+        map_stage,
+        seal_prepared_dashboard,
+    )
 
-    The input schema accepts no engine flags/results. A cache hit requires matching source,
-    assumptions, calculator version and hashes of both persisted source and calculation stages.
-    Cache reuse preserves source review and persisted payloads; geometry is freshly checked
-    even for cache hits. It never reruns extraction or document reading. Hashing a source
-    never means that somebody reviewed it.
-    """
-    from mp_verify.dashboard import calculate_dashboard, map_stage
-
-    fresh = calculate_dashboard(bundle)
+    fresh, fresh_token = calculate_dashboard_with_token(bundle)
     bundle = fresh.bundle
     if bundle.raster_layers:
         from .raster_registration import validate_raster_layer
@@ -126,6 +123,7 @@ def prepare_dashboard(
         diagnostics=fresh.diagnostics,
         description_comparisons=fresh.description_comparisons,
     )
+    token = seal_prepared_dashboard(prepared, fresh_token)
     if directory is not None:
         stages = {
             "source-review.json": source,
@@ -144,6 +142,21 @@ def prepare_dashboard(
         }
         for name, data in stages.items():
             _atomic(directory / name, canonical_json(data))
+    return prepared, token
+
+
+def prepare_dashboard(
+    bundle: DashboardBundle, cache_dir: Path | str | None = None
+) -> PreparedDashboard:
+    """Validate source ledger and compute record-only results, optionally reusing intact stages.
+
+    The input schema accepts no engine flags/results. A cache hit requires matching source,
+    assumptions, calculator version and hashes of both persisted source and calculation stages.
+    Cache reuse preserves source review and persisted payloads; geometry is freshly checked
+    even for cache hits. It never reruns extraction or document reading. Hashing a source
+    never means that somebody reviewed it.
+    """
+    prepared, _ = _prepare_dashboard_with_token(bundle, cache_dir=cache_dir)
     return prepared
 
 
@@ -196,8 +209,8 @@ def dashboard_file(
             )
         )
         directory.mkdir(parents=True, exist_ok=False)
-        prepared = prepare_dashboard(bundle, cache_dir=cache_dir)
-        output = render_dashboard(prepared, prevalidated=True)
+        prepared, token = _prepare_dashboard_with_token(bundle, cache_dir=cache_dir)
+        output = render_dashboard(prepared, validated=token)
         render_manifest = {
             "renderer_sha256": renderer_fingerprint(),
             "html_sha256": hashlib.sha256(output.encode("utf-8")).hexdigest(),
@@ -239,7 +252,7 @@ def dashboard_file(
 
             from .webmap import prepare_web_map
 
-            context = normalize_web_map_context(prepared, prevalidated=True)
+            context = normalize_web_map_context(prepared, validated=token)
             web_map = prepare_web_map(
                 prepared,
                 scene_id=online_map.scene_id,

@@ -584,3 +584,81 @@ def test_partial_geometry_must_be_disclosed_and_degenerate_course_rejected():
             standalone,
             artifact.model_copy(update={"features": (degenerate_course, features[1])}),
         )
+
+
+def test_sealed_dashboard_token_and_bound_webmap_context_contracts():
+    from mp_models.webmap import StandaloneWebMapInput
+    from mp_verify.dashboard import (
+        ValidatedDashboardToken,
+        calculate_dashboard_with_token,
+        is_validated_dashboard,
+        seal_prepared_dashboard,
+    )
+    from mp_verify.webmap import WebMapContext, normalize_web_map_context, verify_web_map_context
+
+    root = Path(__file__).resolve().parents[3]
+    data = json.loads(
+        (root / "packages/mp-review/tests/fixtures/dashboard-absolute.json").read_text()
+    )
+    data["schema_version"] = "1.1"
+    data["scenes"] = [
+        {"id": "scene", "name": "Synthetic", "kind": "projected", "crs": "EPSG:3857", "units": "m"}
+    ]
+    bundle = DashboardBundle.model_validate(data)
+    fresh, token = calculate_dashboard_with_token(bundle)
+
+    assert is_validated_dashboard(fresh, None) is False
+    assert is_validated_dashboard(fresh, token) is True
+
+    # Cache-reused flag difference is allowed when sealing against fresh token.
+    reused = fresh.model_copy(
+        update={"manifest": fresh.manifest.model_copy(update={"cache_reused": True})}
+    )
+    # Note: PreparedDashboard.model_copy preserves bundle/results; seal it cleanly.
+    reused_prepared = type(fresh)(
+        bundle=fresh.bundle,
+        calculations=fresh.calculations,
+        manifest=fresh.manifest.model_copy(update={"cache_reused": True}),
+        plots=fresh.plots,
+        diagnostics=fresh.diagnostics,
+        description_comparisons=fresh.description_comparisons,
+    )
+    reused_token = seal_prepared_dashboard(reused_prepared, token)
+    assert is_validated_dashboard(reused_prepared, reused_token) is True
+
+    with pytest.raises(ValueError, match="ValidatedDashboardToken"):
+        ValidatedDashboardToken(fresh, object())
+    with pytest.raises(ValueError, match="ValidatedDashboardToken"):
+        seal_prepared_dashboard(fresh, object())  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="PreparedDashboard"):
+        seal_prepared_dashboard("not-a-dashboard", token)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="deterministic inputs"):
+        seal_prepared_dashboard(reused.model_copy(update={"calculations": ()}), token)
+    with pytest.raises(ValueError, match="token"):
+        is_validated_dashboard(reused_prepared, token)
+
+    ctx = normalize_web_map_context(reused_prepared, validated=reused_token)
+    assert verify_web_map_context(reused_prepared, ctx) is ctx
+    with pytest.raises(ValueError, match="context"):
+        verify_web_map_context(fresh, ctx)
+
+    standalone = StandaloneWebMapInput(
+        title="Local overlay input",
+        scenes=({"id": "local", "name": "Local", "kind": "local", "units": "unknown_ft"},),
+    )
+    with pytest.raises(ValueError, match="standalone"):
+        normalize_web_map_context(standalone, validated=token)
+    hand_ctx = WebMapContext(
+        title=ctx.title,
+        scenes=ctx.scenes,
+        map_sources=ctx.map_sources,
+        vector_layers=ctx.vector_layers,
+        raster_layers=ctx.raster_layers,
+        geometries=ctx.geometries,
+        placements=ctx.placements,
+        calls=ctx.calls,
+        foot_definitions=ctx.foot_definitions,
+        input_hashes=ctx.input_hashes,
+    )
+    with pytest.raises(ValueError, match="context"):
+        verify_web_map_context(reused_prepared, hand_ctx)

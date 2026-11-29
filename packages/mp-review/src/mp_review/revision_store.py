@@ -15,6 +15,7 @@ from mp_models.dashboard import DashboardBundle
 from mp_models.revisions import DashboardRevision, PreparedRevision, RevisionManifest
 
 from .json_input import parse_json
+from .path_safety import read_safe_bytes, require_safe_dir
 from .relative import _invalid_number, _unique_object
 from .revision_import import _parse_revision_envelope, import_revision
 
@@ -260,15 +261,17 @@ def load_revision_with_bytes(
 ) -> tuple[PreparedRevision, bytes, bytes]:
     """Require a complete manifest, replay from baseline, and return validated raw bytes."""
     import_fn = _import_fn or import_revision
-    path = Path(directory)
-    if path.is_symlink() or not path.is_dir():
-        raise ValueError("Revision directory unavailable or unsafe")
+    try:
+        path = require_safe_dir(Path(directory), label="Revision directory")
+    except ValueError as exc:
+        raise ValueError("Revision directory unavailable or unsafe") from exc
     manifest_path = path / "manifest.json"
-    if not manifest_path.is_file():
+    if not manifest_path.is_symlink() and not manifest_path.exists():
         raise ValueError("Revision publication incomplete: manifest is missing")
-    if manifest_path.is_symlink():
-        raise ValueError("Unsafe revision manifest")
-    manifest_bytes = manifest_path.read_bytes()
+    try:
+        manifest_bytes = read_safe_bytes(manifest_path, label="Revision manifest", root=path)
+    except ValueError as exc:
+        raise ValueError("Unsafe revision manifest") from exc
     manifest_obj = parse_json(
         manifest_bytes, object_pairs_hook=_unique_object, parse_constant=_invalid_number
     )
@@ -283,9 +286,12 @@ def load_revision_with_bytes(
         if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.:-]*\.json", name):
             raise ValueError("Unsafe revision artifact name")
         artifact = path / name
-        if artifact.is_symlink() or not artifact.is_file():
+        if not artifact.is_symlink() and not artifact.exists():
             raise ValueError("Revision publication incomplete or unsafe artifact")
-        content = artifact.read_bytes()
+        try:
+            content = read_safe_bytes(artifact, label="Revision artifact", root=path)
+        except ValueError as exc:
+            raise ValueError("Revision publication incomplete or unsafe artifact") from exc
         if hashlib.sha256(content).hexdigest() != digest:
             raise ValueError("Revision artifact hash mismatch")
         raw_artifacts[name] = content

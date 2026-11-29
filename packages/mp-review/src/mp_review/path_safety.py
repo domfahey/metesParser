@@ -9,6 +9,15 @@ import tempfile
 from pathlib import Path
 
 
+def _is_macos_system_alias(path: Path) -> bool:
+    return (
+        len(path.parts) == 2
+        and path.parts[0] == os.sep
+        and path.name in {"tmp", "var", "etc"}
+        and path.resolve() == Path("/private") / path.name
+    )
+
+
 def require_safe_dir(path: Path, label: str = "Directory") -> Path:
     """Validate that ``path`` is a regular, non-symlink directory.
 
@@ -16,6 +25,8 @@ def require_safe_dir(path: Path, label: str = "Directory") -> Path:
     ancestor symlinks (such as macOS ``/tmp -> /private/tmp``) remain usable.
     """
     candidate = Path(path)
+    if ".." in candidate.parts:
+        raise ValueError(f"{label} must not traverse parent components: {candidate}")
     if candidate.is_symlink():
         raise ValueError(
             f"{label} must be a regular, intact directory (symlink refused): {candidate}"
@@ -32,12 +43,12 @@ def _check_relative_components(path: Path, root: Path, resolved_root: Path, labe
             return
         if current.name == "..":
             raise ValueError(f"{label} must not traverse parent components below {root}: {path}")
-        if current.resolve() == resolved_root:
-            return
         if current.is_symlink():
             raise ValueError(
                 f"{label} must be a regular, intact file (symlink component refused): {current}"
             )
+        if current.resolve() == resolved_root:
+            return
         parent = current.parent
         if parent == current:
             raise ValueError(f"{label} must be within {root}: {path}")
@@ -47,6 +58,8 @@ def _check_relative_components(path: Path, root: Path, resolved_root: Path, labe
 def require_safe_file(path: Path, label: str = "File", *, root: Path | None = None) -> Path:
     """Validate that ``path`` is a regular, non-symlink file, optionally contained in ``root``."""
     candidate = Path(path)
+    if ".." in candidate.parts:
+        raise ValueError(f"{label} must not traverse parent components: {candidate}")
     if candidate.is_symlink():
         raise ValueError(f"{label} must be a regular, intact file (symlink refused): {candidate}")
     if root is not None:
@@ -70,7 +83,7 @@ def require_safe_file(path: Path, label: str = "File", *, root: Path | None = No
 def read_safe_bytes(path: Path, label: str = "File", *, root: Path | None = None) -> bytes:
     """Validate ``path`` via ``require_safe_file`` and read bytes without following leaf symlinks."""
     safe_path = require_safe_file(path, label=label, root=root)
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
         fd = os.open(safe_path, flags)
     except OSError as exc:
@@ -109,16 +122,16 @@ def atomic_write_bytes(path: Path, data: bytes) -> None:
 
 
 def require_safe_output_dir(path: Path, *, exist_ok: bool = False) -> Path:
-    """Validate target/non-existing ancestor symlinks and create ``path`` safely."""
+    """Validate target/ancestor symlinks and create ``path`` safely."""
     target = Path(path)
+    if ".." in target.parts:
+        raise ValueError(f"Output directory must not traverse parent components: {target}")
     if target.is_symlink():
         raise ValueError(f"Output directory must not be a symlink: {target}")
     current = target.parent
     while current != current.parent:
-        if current.is_symlink() and not current.exists():
+        if current.is_symlink() and not _is_macos_system_alias(current):
             raise ValueError(f"Output directory ancestor must not be a symlink: {current}")
-        if current.exists():
-            break
         current = current.parent
     target.mkdir(parents=True, exist_ok=exist_ok)
     if target.is_symlink() or not target.is_dir():

@@ -149,6 +149,8 @@ def test_load_revision_rejects_omitted_and_symlinked_revision_json_before_readin
 def test_render_revision_file_reuses_validated_bytes_without_disk_reread(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import mp_review.revision_store as store_mod
+
     bundle_bytes = (Path(__file__).parent / "fixtures/dashboard-absolute.json").read_bytes()
     source = tmp_path / "bundle.json"
     source.write_bytes(bundle_bytes)
@@ -162,6 +164,7 @@ def test_render_revision_file_reuses_validated_bytes_without_disk_reread(
     reads: dict[Path, int] = {}
     real_read_bytes = Path.read_bytes
     real_read_text = Path.read_text
+    real_read_safe_bytes = store_mod.read_safe_bytes
 
     def spy_read_bytes(self: Path) -> bytes:
         reads[self] = reads.get(self, 0) + 1
@@ -171,8 +174,13 @@ def test_render_revision_file_reuses_validated_bytes_without_disk_reread(
         reads[self] = reads.get(self, 0) + 1
         return real_read_text(self, *args, **kwargs)  # type: ignore[arg-type]
 
+    def spy_read_safe_bytes(path: Path, **kwargs: object) -> bytes:
+        reads[path] = reads.get(path, 0) + 1
+        return real_read_safe_bytes(path, **kwargs)  # type: ignore[arg-type]
+
     monkeypatch.setattr(Path, "read_bytes", spy_read_bytes)
     monkeypatch.setattr(Path, "read_text", spy_read_text)
+    monkeypatch.setattr(store_mod, "read_safe_bytes", spy_read_safe_bytes)
 
     output = tmp_path / "view"
     result = render_revision_file(source, rev_dir, output)

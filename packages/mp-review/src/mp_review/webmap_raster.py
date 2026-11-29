@@ -158,54 +158,59 @@ def prepare_web_map_raster(
     except ValueError as exc:
         # Legacy layers saved before orientation was enforced: omit with a reason, never warp.
         raise WebMapUnavailable("raster_orientation", str(exc)) from exc
-    validated_image = validate_raster_layer(layer, scene)
-    xmin, ymin, xmax, ymax = _bounds(layer, projection, options)
-    resolution = options.raster_pixel_size_m
-    if not all(math.isfinite(v) for v in (xmin, ymin, xmax, ymax)) or xmin >= xmax or ymin >= ymax:
-        raise WebMapUnavailable(
-            "projection_domain", "Raster extent is outside the supported domain."
-        )
-    width_float, height_float = (xmax - xmin) / resolution, (ymax - ymin) / resolution
-    if not math.isfinite(width_float) or not math.isfinite(height_float):
-        raise WebMapUnavailable(
-            "raster_limit", "Requested raster resolution exceeds the output budget."
-        )
-    width, height = max(1, math.ceil(width_float)), max(1, math.ceil(height_float))
-    if (
-        width > options.max_raster_dimension
-        or height > options.max_raster_dimension
-        or width * height > options.max_raster_pixels
-    ):
-        raise WebMapUnavailable(
-            "raster_limit", "Requested raster resolution exceeds the output budget."
-        )
-    affine = Affine(resolution, 0, xmin, 0, -resolution, ymax)
-    outer = (
-        (xmin, ymax),
-        (xmin + width * resolution, ymax),
-        (xmin + width * resolution, ymax - height * resolution),
-        (xmin, ymax - height * resolution),
-    )
-    corners = (
-        projection.from_mercator(outer[0]),
-        projection.from_mercator(outer[1]),
-        projection.from_mercator(outer[2]),
-        projection.from_mercator(outer[3]),
-    )
-    if any(
-        abs(p[0] - q[0]) > 180 for p, q in zip(corners, (*corners[1:], corners[0]), strict=True)
-    ):
-        raise WebMapUnavailable(
-            "projection_domain", "Antimeridian-spanning rasters are unsupported."
-        )
-    a, b, c, d, e, f = layer.registration.matrix
-    source_affine = Affine(a, b, c - 0.5 * a - 0.5 * b, d, e, f - 0.5 * d - 0.5 * e)
+    validated_image = validate_raster_layer(layer, scene, return_image=True)
     try:
+        xmin, ymin, xmax, ymax = _bounds(layer, projection, options)
+        resolution = options.raster_pixel_size_m
+        if (
+            not all(math.isfinite(v) for v in (xmin, ymin, xmax, ymax))
+            or xmin >= xmax
+            or ymin >= ymax
+        ):
+            raise WebMapUnavailable(
+                "projection_domain", "Raster extent is outside the supported domain."
+            )
+        width_float, height_float = (xmax - xmin) / resolution, (ymax - ymin) / resolution
+        if not math.isfinite(width_float) or not math.isfinite(height_float):
+            raise WebMapUnavailable(
+                "raster_limit", "Requested raster resolution exceeds the output budget."
+            )
+        width, height = max(1, math.ceil(width_float)), max(1, math.ceil(height_float))
+        if (
+            width > options.max_raster_dimension
+            or height > options.max_raster_dimension
+            or width * height > options.max_raster_pixels
+        ):
+            raise WebMapUnavailable(
+                "raster_limit", "Requested raster resolution exceeds the output budget."
+            )
+        affine = Affine(resolution, 0, xmin, 0, -resolution, ymax)
+        outer = (
+            (xmin, ymax),
+            (xmin + width * resolution, ymax),
+            (xmin + width * resolution, ymax - height * resolution),
+            (xmin, ymax - height * resolution),
+        )
+        corners = (
+            projection.from_mercator(outer[0]),
+            projection.from_mercator(outer[1]),
+            projection.from_mercator(outer[2]),
+            projection.from_mercator(outer[3]),
+        )
+        if any(
+            abs(p[0] - q[0]) > 180 for p, q in zip(corners, (*corners[1:], corners[0]), strict=True)
+        ):
+            raise WebMapUnavailable(
+                "projection_domain", "Antimeridian-spanning rasters are unsupported."
+            )
+        a, b, c, d, e, f = layer.registration.matrix
+        source_affine = Affine(a, b, c - 0.5 * a - 0.5 * b, d, e, f - 0.5 * d - 0.5 * e)
         if validated_image is not None:
             try:
                 rgba = np.asarray(validated_image.convert("RGBA"), dtype="float32") / 255.0
             finally:
                 validated_image.close()
+                validated_image = None
         else:
             data = base64.b64decode(layer.data_base64, validate=True)
             with Image.open(BytesIO(data), formats=SUPPORTED_RASTER_FORMATS) as image:
@@ -253,10 +258,15 @@ def prepare_web_map_raster(
             if database.is_file():
                 versions.append(("proj_database_sha256", proj_database_sha256(database)))
                 break
+    except WebMapUnavailable:
+        raise
     except Exception as exc:
         raise WebMapUnavailable(
             "operation_unavailable", "The exact raster coordinate operation could not be applied."
         ) from exc
+    finally:
+        if validated_image is not None:
+            validated_image.close()
     projection_record = WebMapProjectionRecord(
         source_crs_wkt=projection.source_crs_wkt,
         pipeline=projection.pipeline,

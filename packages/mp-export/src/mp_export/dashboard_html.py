@@ -30,7 +30,11 @@ from mp_models.plot import (
 from mp_models.plot_request import PlotCall
 from mp_models.raster import RasterLayer
 from mp_models.revisions import revision_template
-from mp_verify.dashboard import validate_prepared_dashboard
+from mp_verify.dashboard import (
+    ValidatedDashboardToken,
+    is_validated_dashboard,
+    validate_prepared_dashboard,
+)
 
 from .plot_svg import fitted_viewbox, primitive_svg_path
 from .raster_guard import RASTER_ORIENTATION_REASON, raster_orientation_omission
@@ -587,14 +591,18 @@ def _description_comparison_section(prepared: PreparedDashboard) -> str:
     )
 
 
-def render_dashboard(prepared: PreparedDashboard, *, prevalidated: bool = False) -> str:
+def render_dashboard(
+    prepared: PreparedDashboard, *, validated: ValidatedDashboardToken | None = None
+) -> str:
     """Render a prepared dashboard reproducibly without reading external assets.
 
     Fresh validation rejects invalid references, unsafe image URIs, stale stage
     hashes and results that disagree with the deterministic calculation stage.
     """
-    if not prevalidated:
+    if validated is None:
         prepared = validate_prepared_dashboard(prepared)
+    elif not is_validated_dashboard(prepared, validated):
+        raise ValueError("Validated dashboard token does not match the supplied dashboard")
     bundle = prepared.bundle
     payload = prepared.model_dump(mode="json", exclude={"manifest": {"cache_reused"}})
     payload["revision_template"] = revision_template(bundle).model_dump(mode="json")

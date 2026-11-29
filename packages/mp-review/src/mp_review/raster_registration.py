@@ -9,7 +9,7 @@ import warnings
 import zlib
 from collections.abc import Sequence
 from io import BytesIO
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from PIL.Image import Image as PILImage
@@ -224,13 +224,18 @@ def image_layer(
 
 
 def validate_raster_layer(
-    layer: RasterLayer, scene: PlotScene, *, allow_legacy_orientation: bool = False
-) -> Any:
+    layer: RasterLayer,
+    scene: PlotScene,
+    *,
+    allow_legacy_orientation: bool = False,
+    return_image: bool = False,
+) -> PILImage | None:
     """Freshly decode a supplied layer and validate its derived registration outputs.
 
     ``allow_legacy_orientation`` lets renderers that omit EXIF-rotated rasters (saved before
     import-time enforcement) report an omission instead of failing the whole stage.
-    Returns the decoded, loaded Pillow image so downstream callers can reuse it directly.
+    When ``return_image`` is True, returns the decoded, loaded Pillow image (caller must
+    close it); otherwise closes the decoded image and returns ``None``.
     """
     if layer.scene_id != scene.id:
         raise ValueError("Raster scene reference mismatch")
@@ -252,12 +257,19 @@ def validate_raster_layer(
     mime, width, height, digest, loaded = _decode_checked_raster(
         raw, scene=scene, allow_legacy_orientation=allow_legacy_orientation
     )
-    if (width, height, mime, digest) != (
-        layer.width,
-        layer.height,
-        layer.mime_type,
-        layer.sha256,
-    ):
-        loaded.close()
-        raise ValueError("Raster declared dimensions/MIME/hash do not match decoded content")
-    return loaded
+    kept = False
+    try:
+        if (width, height, mime, digest) != (
+            layer.width,
+            layer.height,
+            layer.mime_type,
+            layer.sha256,
+        ):
+            raise ValueError("Raster declared dimensions/MIME/hash do not match decoded content")
+        if return_image:
+            kept = True
+            return loaded
+        return None
+    finally:
+        if not kept:
+            loaded.close()

@@ -18,7 +18,7 @@ def inspect_dashboard(inspector: _InspectorBase, directory: Path) -> None:
         DashboardDescriptionComparisonSpec,
         DashboardManifest,
     )
-    from mp_verify.dashboard import calculate_dashboard, map_stage, source_data
+    from mp_verify.dashboard import calculate_dashboard_with_token, map_stage, source_data
 
     path = directory / "stage-manifest.json"
     calculation = inspector.node("dashboard_calculations", "verify", path)
@@ -52,8 +52,8 @@ def inspect_dashboard(inspector: _InspectorBase, directory: Path) -> None:
                 "plot_view": None,
             }
         )
-        fresh = calculate_dashboard(core)
-        state.update(raw=raw, saved=saved, core=fresh)
+        fresh, core_token = calculate_dashboard_with_token(core)
+        state.update(raw=raw, saved=saved, core=fresh, core_token=core_token)
         calculation["identities"].update(
             calculation_input_hash=saved.calculation_input_hash,
             calculation_output_hash=saved.calculation_output_hash,
@@ -173,10 +173,11 @@ def inspect_dashboard(inspector: _InspectorBase, directory: Path) -> None:
                 "unverifiable",
             )
         if state["bundle"] == core.bundle:
-            fresh = core
+            fresh, fresh_token = core, state["core_token"]
         else:
-            fresh = calculate_dashboard(state["bundle"])
+            fresh, fresh_token = calculate_dashboard_with_token(state["bundle"])
         inspector.contexts[str(directory)] = fresh
+        inspector.contexts[f"dashboard-token:{directory}"] = fresh_token
         expected = {
             "placements": [p.model_dump(mode="json") for p in fresh.plots.placements],
             "comparisons": [c.model_dump(mode="json") for c in fresh.plots.comparisons],
@@ -258,7 +259,7 @@ def inspect_dashboard(inspector: _InspectorBase, directory: Path) -> None:
             elif comparison_bundle == core.bundle:
                 compared = core
             else:
-                compared = calculate_dashboard(comparison_bundle)
+                compared, _ = calculate_dashboard_with_token(comparison_bundle)
             comparison_node["identities"].update(
                 calculation_input_hash=saved.calculation_input_hash,
                 comparison_input_hash=saved.description_comparisons_input_hash,
@@ -343,6 +344,7 @@ def inspect_online_map(inspector: _InspectorBase, directory: Path) -> None:
         online_renderer_fingerprint,
     )
     from mp_models import canonical_sha256
+    from mp_models.dashboard import PreparedDashboard
     from mp_models.webmap import StandaloneWebMapInput, WebMapArtifact, WebMapRequest
     from mp_verify.webmap import normalize_web_map_context, validate_web_map_artifact
 
@@ -356,6 +358,7 @@ def inspect_online_map(inspector: _InspectorBase, directory: Path) -> None:
         request = WebMapRequest.model_validate(request_data)
         artifact = WebMapArtifact.model_validate(artifact_data)
         kind = manifest.get("source_kind", "dashboard")
+        token = None
         if kind == "standalone":
             source_path = directory / "source-map.json"
             inspector.check_hash(
@@ -364,6 +367,7 @@ def inspect_online_map(inspector: _InspectorBase, directory: Path) -> None:
             prepared = StandaloneWebMapInput.model_validate(inspector.load(source_path))
         elif kind == "dashboard" and str(directory) in inspector.contexts:
             prepared = inspector.contexts[str(directory)]
+            token = inspector.contexts.get(f"dashboard-token:{directory}")
             node["dependency_ids"] = [
                 n["id"]
                 for n in inspector.artifacts
@@ -376,7 +380,10 @@ def inspect_online_map(inspector: _InspectorBase, directory: Path) -> None:
                 "Online map source kind or validated dashboard prerequisite is unavailable.",
                 "unverifiable",
             )
-        context = normalize_web_map_context(prepared, prevalidated=(kind == "dashboard"))
+        context = normalize_web_map_context(
+            prepared,
+            validated=token if isinstance(prepared, PreparedDashboard) else None,
+        )
         validate_web_map_artifact(prepared, artifact, context=context)
         if isinstance(prepared, StandaloneWebMapInput):
             node["identities"]["plot_dependencies"] = [

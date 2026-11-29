@@ -6,7 +6,7 @@ import html
 import json
 
 from mp_models.webmap import StandaloneWebMapInput
-from mp_verify.webmap import WebMapContext, normalize_web_map_context
+from mp_verify.webmap import WebMapContext, normalize_web_map_context, verify_web_map_context
 
 from .plot_html import render_plot
 from .raster_guard import RASTER_ORIENTATION_REASON, raster_orientation_omission
@@ -33,6 +33,8 @@ def render_map_evidence(
         context = normalize_web_map_context(prepared)
     elif not isinstance(context, WebMapContext):
         raise TypeError("context must be a WebMapContext")
+    else:
+        verify_web_map_context(prepared, context)
     plots = "".join(
         f"<section><h2>{_escape(plot.request.title)}</h2>"
         f'<iframe title="Local plot: {_escape(plot.request.title)}" '

@@ -161,3 +161,49 @@ def test_direct_api_rejects_unsupported_input_format(tmp_path, requested_format)
     assert result["status"] == "error"
     assert "auto, calls, relative or plot" in result["errors"][0]["message"]
     assert not out.exists()
+
+
+def test_plot_file_accepts_review_handoff_payload_without_promoting_verification(tmp_path):
+    from mp_models import DeedCall, PlotCall, PlotRequest
+
+    plot_req = PlotRequest(
+        title="Square Parcel",
+        calls=tuple(
+            PlotCall(id=f"call-{i}", call=DeedCall.model_validate(call))
+            for i, call in enumerate(calls(), 1)
+        ),
+    )
+    handoff = {
+        "schema_version": "1.0",
+        "handoff_kind": "metesparser_to_mp_review",
+        "source_csv": str(tmp_path / "parcel.csv"),
+        "source_review_status": "unreviewed",
+        "geometry_verified": True,
+        "coordinate_frame": "local_feet",
+        "geographic_crs_established": False,
+        "closure_summary": {"misclosure_ft": 0.0},
+        "plot_request": plot_req.model_dump(mode="json"),
+    }
+    handoff_path = tmp_path / "parcel.review-handoff.json"
+    handoff_path.write_text(json.dumps(handoff), encoding="utf-8")
+
+    for fmt, out_name in (("auto", "out-auto"), ("plot", "out-plot")):
+        out = tmp_path / out_name
+        result = plot_file(handoff_path, out, input_format=fmt)
+        assert result["status"] == "needs_review"
+        assert result["engine_verified"] is False
+        assert result["verified_export_eligible"] is False
+        assert result["source_review_complete"] is False
+        assert result["geometry"]["completeness"] == "complete"
+        assert (out / "plot.html").is_file()
+        assert json.loads((out / "plot-input.json").read_text()) == plot_req.model_dump(mode="json")
+
+    bad_handoff = tmp_path / "bad.review-handoff.json"
+    bad_handoff.write_text(
+        json.dumps({"handoff_kind": "metesparser_to_mp_review", "plot_request": {"invalid": 1}}),
+        encoding="utf-8",
+    )
+    bad_out = tmp_path / "bad-out"
+    bad_result = plot_file(bad_handoff, bad_out)
+    assert bad_result["status"] == "error"
+    assert not bad_out.exists()

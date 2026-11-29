@@ -40,6 +40,7 @@ from mp_verify.webmap import (
     feature_vertices,
     has_closure_gap,
     normalize_web_map_context,
+    verify_web_map_context,
 )
 
 from .webmap_projection import WebMapProjection, WebMapUnavailable, build_web_map_projection
@@ -391,6 +392,8 @@ def prepare_web_map(
         context = normalize_web_map_context(prepared)
     elif not isinstance(context, WebMapContext):
         raise TypeError("context must be a WebMapContext")
+    else:
+        verify_web_map_context(prepared, context)
     scenes = {s.id: s for s in context.scenes}
     if scene_id not in scenes:
         raise ValueError("Requested web-map scene does not exist")

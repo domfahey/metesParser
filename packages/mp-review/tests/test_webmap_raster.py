@@ -326,7 +326,9 @@ def test_webmap_raster_rejects_eps_bytes_via_validation_and_direct_open(monkeypa
 
     # Bypass earlier validation so line 200's Image.open(..., formats=SUPPORTED_RASTER_FORMATS) runs directly
     monkeypatch.setattr(webmap_raster_module, "require_upright_raster", lambda layer: None)
-    monkeypatch.setattr(webmap_raster_module, "validate_raster_layer", lambda layer, scene: None)
+    monkeypatch.setattr(
+        webmap_raster_module, "validate_raster_layer", lambda layer, scene, **kwargs: None
+    )
     seen_formats.clear()
     with pytest.raises(WebMapUnavailable) as excinfo:
         prepare(eps_layer)

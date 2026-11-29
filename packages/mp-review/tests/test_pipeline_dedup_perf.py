@@ -373,3 +373,140 @@ def test_context_type_guards_and_png_chunk_verification(tmp_path: Path) -> None:
             registration=supplied_affine((1.0, 0.0, 1000.0, 0.0, -1.0, 2000.0)),
             filename="badcrc.png",
         )
+
+
+def test_security_sealed_dashboard_token_and_bound_webmap_context_cannot_be_forged() -> None:
+    from mp_export.map_evidence_html import render_map_evidence
+    from mp_models.webmap import StandaloneWebMapInput
+    from mp_verify.dashboard import ValidatedDashboardToken, calculate_dashboard_with_token
+    from mp_verify.webmap import WebMapContext
+
+    bundle_a = DashboardBundle.model_validate(_mapped_bundle_data())
+    data_b = _mapped_bundle_data()
+    data_b["title"] = "Second Bundle"
+    bundle_b = DashboardBundle.model_validate(data_b)
+
+    prepared_a, token_a = calculate_dashboard_with_token(bundle_a)
+    prepared_b, _token_b = calculate_dashboard_with_token(bundle_b)
+
+    # 1. ValidatedDashboardToken cannot be constructed externally.
+    with pytest.raises(ValueError, match="ValidatedDashboardToken"):
+        ValidatedDashboardToken(prepared_a, object())
+
+    # 2. Legacy spoofable prevalidated=True keyword is removed.
+    with pytest.raises(TypeError):
+        render_dashboard(prepared_a, prevalidated=True)  # type: ignore[call-arg]
+    with pytest.raises(TypeError):
+        normalize_web_map_context(prepared_a, prevalidated=True)  # type: ignore[call-arg]
+
+    # 3. Mismatched or forged ValidatedDashboardToken is rejected.
+    with pytest.raises(ValueError, match="token"):
+        render_dashboard(prepared_b, validated=token_a)
+    with pytest.raises(ValueError, match="token"):
+        normalize_web_map_context(prepared_b, validated=token_a)
+    copied_a = prepared_a.model_copy()
+    with pytest.raises(ValueError, match="token"):
+        render_dashboard(copied_a, validated=token_a)
+    with pytest.raises(ValueError, match="token"):
+        render_dashboard(prepared_a, validated=True)  # type: ignore[arg-type]
+
+    # 4. Hand-constructed WebMapContext is rejected everywhere.
+    ctx_a = normalize_web_map_context(prepared_a, validated=token_a)
+    web_map_a = prepare_web_map(prepared_a, scene_id="grid", options=WebMapOptions(), context=ctx_a)
+    forged_ctx = WebMapContext(
+        title=ctx_a.title,
+        scenes=ctx_a.scenes,
+        map_sources=ctx_a.map_sources,
+        vector_layers=ctx_a.vector_layers,
+        raster_layers=ctx_a.raster_layers,
+        geometries=ctx_a.geometries,
+        placements=ctx_a.placements,
+        calls=ctx_a.calls,
+        foot_definitions=ctx_a.foot_definitions,
+        input_hashes=ctx_a.input_hashes,
+    )
+    with pytest.raises(ValueError, match="context"):
+        validate_web_map_artifact(prepared_a, web_map_a.artifact, context=forged_ctx)
+    with pytest.raises(ValueError, match="context"):
+        prepare_web_map(prepared_a, scene_id="grid", options=WebMapOptions(), context=forged_ctx)
+    with pytest.raises(ValueError, match="context"):
+        render_online_map(
+            prepared_a, web_map_a.artifact, view=MapboxViewOptions(), context=forged_ctx
+        )
+
+    # 5. Cross-input context mismatch is rejected everywhere.
+    with pytest.raises(ValueError, match="context"):
+        validate_web_map_artifact(prepared_b, web_map_a.artifact, context=ctx_a)
+    with pytest.raises(ValueError, match="context"):
+        prepare_web_map(prepared_b, scene_id="grid", options=WebMapOptions(), context=ctx_a)
+    with pytest.raises(ValueError, match="context"):
+        render_online_map(prepared_b, web_map_a.artifact, view=MapboxViewOptions(), context=ctx_a)
+
+    scene = PlotScene(
+        id="grid",
+        name="Synthetic",
+        kind="projected",
+        units="m",
+        crs="+proj=webmerc +datum=WGS84 +units=m +type=crs",
+    )
+    standalone_a = StandaloneWebMapInput(title="Standalone A", scenes=(scene,))
+    standalone_b = StandaloneWebMapInput(title="Standalone B", scenes=(scene,))
+    standalone_ctx_a = normalize_web_map_context(standalone_a)
+    forged_standalone_ctx = WebMapContext(
+        title=standalone_ctx_a.title,
+        scenes=standalone_ctx_a.scenes,
+        map_sources=standalone_ctx_a.map_sources,
+        vector_layers=standalone_ctx_a.vector_layers,
+        raster_layers=standalone_ctx_a.raster_layers,
+        geometries=standalone_ctx_a.geometries,
+        placements=standalone_ctx_a.placements,
+        calls=standalone_ctx_a.calls,
+        foot_definitions=standalone_ctx_a.foot_definitions,
+        input_hashes=standalone_ctx_a.input_hashes,
+    )
+    with pytest.raises(ValueError, match="context"):
+        render_map_evidence(standalone_a, context=forged_standalone_ctx)
+    with pytest.raises(ValueError, match="context"):
+        render_map_evidence(standalone_b, context=standalone_ctx_a)
+
+
+def test_validate_raster_layer_closes_decoded_image_and_webmap_raster_closes_on_error() -> None:
+    from mp_review.raster_registration import validate_raster_layer
+    from mp_review.webmap_projection import WebMapUnavailable
+
+    scene = PlotScene(
+        id="grid",
+        name="Synthetic",
+        kind="projected",
+        units="m",
+        crs="+proj=webmerc +datum=WGS84 +units=m +type=crs",
+    )
+    stream = BytesIO()
+    Image.new("RGBA", (4, 4), (255, 0, 0, 255)).save(stream, format="PNG")
+    layer, _ = image_layer(
+        stream.getvalue(),
+        scene=scene,
+        registration=supplied_affine((1.0, 0.0, 1000.0, 0.0, -1.0, 2000.0)),
+        filename="scan.png",
+    )
+
+    closed_images: list[Image.Image] = []
+    real_close = Image.Image.close
+
+    def spy_close(self: Image.Image) -> None:
+        closed_images.append(self)
+        real_close(self)
+
+    with patch.object(Image.Image, "close", autospec=True, side_effect=spy_close):
+        result = validate_raster_layer(layer, scene)
+    assert result is None
+    assert len(closed_images) >= 1
+
+    closed_images.clear()
+    projection = build_web_map_projection(scene)
+    # Trigger WebMapUnavailable("raster_limit") after validate_raster_layer(return_image=True).
+    options = WebMapOptions(max_raster_dimension=1, max_raster_pixels=1)
+    with patch.object(Image.Image, "close", autospec=True, side_effect=spy_close):
+        with pytest.raises(WebMapUnavailable):
+            prepare_web_map_raster(layer, scene, projection=projection, options=options)
+    assert len(closed_images) >= 1

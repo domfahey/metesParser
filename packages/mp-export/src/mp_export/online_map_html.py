@@ -17,6 +17,7 @@ from mp_verify.webmap import (
     WebMapInput,
     normalize_web_map_context,
     validate_web_map_artifact,
+    verify_web_map_context,
 )
 
 _ASSETS = Path(__file__).with_name("dashboard_assets")
@@ -153,6 +154,8 @@ def render_online_map(
         context = normalize_web_map_context(prepared)
     elif not isinstance(context, WebMapContext):
         raise TypeError("context must be a WebMapContext")
+    else:
+        verify_web_map_context(prepared, context)
     artifact = validate_web_map_artifact(prepared, artifact, context=context)
     view = MapboxViewOptions.model_validate(view.model_dump())
     if isinstance(prepared, PreparedDashboard):
