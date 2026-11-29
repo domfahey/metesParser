@@ -303,3 +303,109 @@ def test_delivery_full_circle_lines_vectors_hidden_layers_metrics_and_multipage_
     )
     with pytest.raises(ValueError, match="No drawing bounds"):
         render_delivery_svg(empty)
+
+
+def test_delivery_pdf_enforces_pillow_format_allowlist_and_blocks_malformed_raster(monkeypatch):
+    import base64
+    import hashlib
+    import struct
+
+    import pytest
+    from mp_export.delivery import _SUPPORTED_DELIVERY_RASTER_FORMATS
+    from mp_models.raster import RasterLayer, RasterRegistration
+    from PIL import Image
+
+    seen_formats: list[object] = []
+    real_open = Image.open
+
+    def _spy_open(fp, *args, **kwargs):
+        seen_formats.append(kwargs.get("formats"))
+        return real_open(fp, *args, **kwargs)
+
+    monkeypatch.setattr(Image, "open", _spy_open)
+    upright = _oriented_raster_snapshot(1)
+    pdf_bytes = render_delivery_pdf(upright)
+    assert pdf_bytes.startswith(b"%PDF")
+    assert b"/DCTDecode" in pdf_bytes
+    assert seen_formats[0] == _SUPPORTED_DELIVERY_RASTER_FORMATS
+
+    # PNG raster renders via decoded PIL copy without reopening stream.
+    png_buf = io.BytesIO()
+    Image.new("RGBA", (8, 8), (10, 20, 30, 255)).save(png_buf, format="PNG")
+    png_bytes = png_buf.getvalue()
+    png_layer = RasterLayer(
+        id="png-raster",
+        label="upright.png",
+        source_id="src",
+        scene_id="scene",
+        mime_type="image/png",
+        width=8,
+        height=8,
+        sha256=hashlib.sha256(png_bytes).hexdigest(),
+        data_base64=base64.b64encode(png_bytes).decode(),
+        registration=RasterRegistration(method="supplied_affine", matrix=(1, 0, 0, 0, 1, 0)),
+    )
+    png_base = snapshot()
+    png_sel = png_base.items[0].selection.model_copy(update={"id": "png-layer", "kind": "raster"})
+    png_snap = png_base.model_copy(
+        update={"items": (DeliveryItem(selection=png_sel, raster=png_layer),)}
+    )
+    seen_formats.clear()
+    assert render_delivery_pdf(png_snap).startswith(b"%PDF")
+    assert seen_formats == [_SUPPORTED_DELIVERY_RASTER_FORMATS]
+
+    # DecompressionBombWarning escalated to error must be caught and raised as ValueError.
+    orig_max_pixels = Image.MAX_IMAGE_PIXELS
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 32)
+    try:
+        with pytest.raises(ValueError, match="Unsupported or invalid delivery raster image"):
+            render_delivery_pdf(png_snap)
+    finally:
+        monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", orig_max_pixels)
+
+    # Crafted payload with valid 24-byte PNG signature/IHDR header (passing RasterLayer
+    # header check) followed by malformed/EPS trailing bytes must fail closed before ImageReader.
+    png_header = b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + struct.pack(">II", 10, 10)
+    crafted = png_header + b"\x08\x02\x00\x00\x00%!PS-Adobe-3.0 EPSF-3.0\nshowpage\n"
+    crafted_layer = RasterLayer(
+        id="crafted-raster",
+        label="crafted.png",
+        source_id="src",
+        scene_id="scene",
+        mime_type="image/png",
+        width=10,
+        height=10,
+        sha256=hashlib.sha256(crafted).hexdigest(),
+        data_base64=base64.b64encode(crafted).decode(),
+        registration=RasterRegistration(method="supplied_affine", matrix=(1, 0, 0, 0, 1, 0)),
+    )
+    base = snapshot()
+    sel = base.items[0].selection.model_copy(update={"id": "crafted", "kind": "raster"})
+    crafted_snap = base.model_copy(
+        update={"items": (DeliveryItem(selection=sel, raster=crafted_layer),)}
+    )
+    seen_formats.clear()
+    with pytest.raises(ValueError, match="Unsupported or invalid delivery raster image"):
+        render_delivery_pdf(crafted_snap)
+    assert seen_formats == [_SUPPORTED_DELIVERY_RASTER_FORMATS]
+
+    # Direct EPS payload bypassed via model_construct also fails closed on the allowlist.
+    eps = b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 10 10\nshowpage\n"
+    eps_layer = RasterLayer.model_construct(
+        id="eps-raster",
+        label="bad.eps",
+        source_id="src",
+        scene_id="scene",
+        mime_type="image/png",
+        width=10,
+        height=10,
+        sha256=hashlib.sha256(eps).hexdigest(),
+        data_base64=base64.b64encode(eps).decode(),
+        registration=RasterRegistration(method="supplied_affine", matrix=(1, 0, 0, 0, 1, 0)),
+    )
+    eps_item = DeliveryItem.model_construct(
+        selection=sel, raster=eps_layer, primitives=(), vector=None
+    )
+    eps_snap = base.model_copy(update={"items": (eps_item,)})
+    with pytest.raises(ValueError, match="Unsupported or invalid delivery raster image"):
+        render_delivery_pdf(eps_snap)

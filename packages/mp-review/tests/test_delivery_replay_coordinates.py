@@ -147,3 +147,235 @@ def test_delivery_1_golden_geojson_is_re_rendered_in_legacy_ring_order():
     replay = replay_delivery(bundle, GOLDEN / "revisions/placed-revision", directory)
     assert replay.snapshot.exporter_version == "delivery-1"
     assert replay.geojson_coordinates == "reproduced"
+
+
+def test_replay_accepts_sub_tolerance_cross_host_geojson_coordinate_drift(tmp_path):
+    from mp_verify.dashboard import _json
+
+    bundle, revision, directory = _publish(tmp_path)
+    geojson_path = directory / "drawing.geojson"
+    data = json.loads(geojson_path.read_text())
+    ring = data["features"][0]["geometry"]["coordinates"][0]
+    ring[0][0] += 1e-13
+    ring[-1][0] += 1e-13
+    geojson_path.write_bytes(_json(data).encode("utf-8"))
+    _rehash(directory, "drawing.geojson")
+
+    replay = replay_delivery(bundle, revision, directory)
+    assert replay.geojson_coordinates == "reproduced"
+    assert replay.findings == ()
+
+
+def test_replay_rejects_geojson_drift_beyond_tolerance_or_non_canonical_bytes(tmp_path):
+    from mp_review.delivery import _geojson_matches_within_tolerance
+    from mp_verify.dashboard import _json
+
+    bundle, revision, directory = _publish(tmp_path)
+    geojson_path = directory / "drawing.geojson"
+    original_bytes = geojson_path.read_bytes()
+    data = json.loads(original_bytes)
+
+    # Non-canonical whitespace formatting must still be rejected even with matching values.
+    geojson_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    _rehash(directory, "drawing.geojson")
+    with pytest.raises(ValueError, match="differs from fresh replay"):
+        replay_delivery(bundle, revision, directory)
+
+    # Coordinate shift > 1e-12 deg must be rejected.
+    moved = json.loads(original_bytes)
+    moved["features"][0]["geometry"]["coordinates"][0][0][0] += 1e-9
+    geojson_path.write_bytes(_json(moved).encode("utf-8"))
+    _rehash(directory, "drawing.geojson")
+    with pytest.raises(ValueError, match="differs from fresh replay"):
+        replay_delivery(bundle, revision, directory)
+
+    # Direct structural matcher edge cases.
+    base = {
+        "type": "FeatureCollection",
+        "metesparser": {"k": 1},
+        "features": [
+            {
+                "type": "Feature",
+                "properties": {"id": "a"},
+                "geometry": {"type": "Point", "coordinates": [1.0, 2.0]},
+            },
+            {"type": "Feature", "properties": {"id": "b"}, "geometry": None},
+        ],
+    }
+    assert _geojson_matches_within_tolerance(base, _json(base).encode("utf-8")) is True
+    assert _geojson_matches_within_tolerance(base, b"{not json") is False
+    assert _geojson_matches_within_tolerance(base, b"[]") is False
+    assert (
+        _geojson_matches_within_tolerance(base, _json({**base, "extra": 1}).encode("utf-8"))
+        is False
+    )
+    assert (
+        _geojson_matches_within_tolerance(
+            base, _json({**base, "metesparser": {"k": 2}}).encode("utf-8")
+        )
+        is False
+    )
+    assert (
+        _geojson_matches_within_tolerance(base, _json({**base, "features": []}).encode("utf-8"))
+        is False
+    )
+    bad_feat_type = {**base, "features": ["x", base["features"][1]]}
+    assert _geojson_matches_within_tolerance(base, _json(bad_feat_type).encode("utf-8")) is False
+    bad_prop = {
+        **base,
+        "features": [
+            {**base["features"][0], "properties": {"id": "tampered"}},
+            base["features"][1],
+        ],
+    }
+    assert _geojson_matches_within_tolerance(base, _json(bad_prop).encode("utf-8")) is False
+    bad_geom_null = {
+        **base,
+        "features": [
+            base["features"][0],
+            {**base["features"][1], "geometry": {"type": "Point", "coordinates": [0.0, 0.0]}},
+        ],
+    }
+    assert _geojson_matches_within_tolerance(base, _json(bad_geom_null).encode("utf-8")) is False
+    bad_geom_type = {
+        **base,
+        "features": [
+            {
+                **base["features"][0],
+                "geometry": {"type": "LineString", "coordinates": [1.0, 2.0]},
+            },
+            base["features"][1],
+        ],
+    }
+    assert _geojson_matches_within_tolerance(base, _json(bad_geom_type).encode("utf-8")) is False
+    bad_bool_coord = {
+        **base,
+        "features": [
+            {
+                **base["features"][0],
+                "geometry": {"type": "Point", "coordinates": [True, 2.0]},
+            },
+            base["features"][1],
+        ],
+    }
+    assert _geojson_matches_within_tolerance(base, _json(bad_bool_coord).encode("utf-8")) is False
+    bad_feat_keys = {
+        **base,
+        "features": [
+            {**base["features"][0], "extra": 1},
+            base["features"][1],
+        ],
+    }
+    assert _geojson_matches_within_tolerance(base, _json(bad_feat_keys).encode("utf-8")) is False
+    bad_geom_not_dict = {
+        **base,
+        "features": [
+            {**base["features"][0], "geometry": "bad"},
+            base["features"][1],
+        ],
+    }
+    assert (
+        _geojson_matches_within_tolerance(base, _json(bad_geom_not_dict).encode("utf-8")) is False
+    )
+    bad_geom_keys = {
+        **base,
+        "features": [
+            {
+                **base["features"][0],
+                "geometry": {"type": "Point", "coordinates": [1.0, 2.0], "bbox": [1, 2, 1, 2]},
+            },
+            base["features"][1],
+        ],
+    }
+    assert _geojson_matches_within_tolerance(base, _json(bad_geom_keys).encode("utf-8")) is False
+
+    # Strict JSON type equality: bool vs int/float tampering must be rejected.
+    typed_base = {
+        "type": "FeatureCollection",
+        "metesparser": {"accuracy_m": 0.0, "flag": False},
+        "features": [
+            {
+                "type": "Feature",
+                "properties": {"opacity": 1.0, "verified_export_eligible": False},
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 0.0]]],
+                },
+            }
+        ],
+    }
+    bool_tampered_meta = {**typed_base, "metesparser": {"accuracy_m": False, "flag": 0}}
+    assert (
+        _geojson_matches_within_tolerance(typed_base, _json(bool_tampered_meta).encode("utf-8"))
+        is False
+    )
+    bool_tampered_prop = {
+        **typed_base,
+        "features": [
+            {
+                **typed_base["features"][0],
+                "properties": {"opacity": True, "verified_export_eligible": 0},
+            }
+        ],
+    }
+    assert (
+        _geojson_matches_within_tolerance(typed_base, _json(bool_tampered_prop).encode("utf-8"))
+        is False
+    )
+    # Unclosed Polygon/MultiPolygon ring (only closing vertex shifted by <=1e-12 deg) is rejected.
+    unclosed_poly = {
+        **typed_base,
+        "features": [
+            {
+                **typed_base["features"][0],
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [1e-13, 0.0]]],
+                },
+            }
+        ],
+    }
+    assert (
+        _geojson_matches_within_tolerance(typed_base, _json(unclosed_poly).encode("utf-8")) is False
+    )
+    mp_base = {
+        **typed_base,
+        "features": [
+            {
+                **typed_base["features"][0],
+                "geometry": {
+                    "type": "MultiPolygon",
+                    "coordinates": [[[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 0.0]]]],
+                },
+            }
+        ],
+    }
+    mp_unclosed = {
+        **typed_base,
+        "features": [
+            {
+                **typed_base["features"][0],
+                "geometry": {
+                    "type": "MultiPolygon",
+                    "coordinates": [[[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [1e-13, 0.0]]]],
+                },
+            }
+        ],
+    }
+    assert _geojson_matches_within_tolerance(mp_base, _json(mp_base).encode("utf-8")) is True
+    assert _geojson_matches_within_tolerance(mp_base, _json(mp_unclosed).encode("utf-8")) is False
+
+    # End-to-end replay rejects boolean accuracy_m=false and unclosed ring drift.
+    unclosed_data = json.loads(original_bytes)
+    unclosed_data["features"][0]["geometry"]["coordinates"][0][-1][0] += 1e-13
+    geojson_path.write_bytes(_json(unclosed_data).encode("utf-8"))
+    _rehash(directory, "drawing.geojson")
+    with pytest.raises(ValueError, match="differs from fresh replay"):
+        replay_delivery(bundle, revision, directory)
+
+    bad_acc = json.loads(original_bytes)
+    bad_acc["metesparser"]["projection"]["accuracy_m"] = False
+    geojson_path.write_bytes(_json(bad_acc).encode("utf-8"))
+    _rehash(directory, "drawing.geojson")
+    with pytest.raises(ValueError, match="mismatch"):
+        replay_delivery(bundle, revision, directory)
