@@ -20,10 +20,12 @@ from .audit import (
 from .base import (
     STATED_AREA_ABS_TOL,
     STATED_AREA_REL_TOL,
+    StrictModel,
     _Model,
     coerce_bool_field,
     stated_areas_match,
 )
+from .canonical import canonical_json, canonical_sha256
 from .closure import CheckResult, ClosureResult, Point
 from .comparison import (
     BearingBasis,
@@ -394,7 +396,10 @@ __all__ = [
     "VerificationAudit",
     "STATED_AREA_ABS_TOL",
     "STATED_AREA_REL_TOL",
+    "StrictModel",
     "_Model",
+    "canonical_json",
+    "canonical_sha256",
     "coerce_bool_field",
     "configure_logging",
     "get_log_format",

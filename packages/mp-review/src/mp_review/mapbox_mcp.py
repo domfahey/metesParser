@@ -6,9 +6,10 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
+from mp_models import canonical_json, canonical_sha256
 from mp_models.dashboard import DashboardBundle, DashboardManifest
 from mp_models.webmap import StandaloneWebMapInput, WebMapArtifact, WebMapRequest
-from mp_verify.dashboard import _hash, _json, calculate_dashboard
+from mp_verify.dashboard import calculate_dashboard
 from mp_verify.webmap import WebMapInput, normalize_web_map_context, validate_web_map_artifact
 
 from .dashboard import _atomic, _load
@@ -75,8 +76,8 @@ def mapbox_mcp_file(
             valid_standalone = (
                 manifest.get("source_sha256") == hashlib.sha256(source_bytes).hexdigest()
                 and manifest.get("input_hashes") == hashes
-                and manifest.get("request_sha256") == _hash(request_data)
-                and manifest.get("artifact_sha256") == _hash(artifact_data)
+                and manifest.get("request_sha256") == canonical_sha256(request_data)
+                and manifest.get("artifact_sha256") == canonical_sha256(artifact_data)
                 and manifest.get("renderer_sha256") == online_renderer_fingerprint()
                 and dict(artifact.input_hashes) == hashes
                 and request.scene_id == artifact.scene_id
@@ -103,8 +104,8 @@ def mapbox_mcp_file(
                 if key.endswith("_hash") and value is not None
             }
             if (
-                manifest.get("artifact_sha256") != _hash(artifact_data)
-                or manifest.get("request_sha256") != _hash(request_data)
+                manifest.get("artifact_sha256") != canonical_sha256(artifact_data)
+                or manifest.get("request_sha256") != canonical_sha256(request_data)
                 or manifest.get("input_hashes") != hashes
                 or stage.model_dump(exclude={"cache_reused"})
                 != prepared.manifest.model_dump(exclude={"cache_reused"})
@@ -141,9 +142,9 @@ def mapbox_mcp_file(
             evidence_key: str((source / evidence_name).resolve()),
             "online_map": str((source / "online-map.html").resolve()),
         }
-        files = {"mapbox-mcp-handoff.json": _json(handoff)}
+        files = {"mapbox-mcp-handoff.json": canonical_json(handoff)}
         if arguments is not None:
-            files["mapbox-mcp-arguments.json"] = _json(arguments)
+            files["mapbox-mcp-arguments.json"] = canonical_json(arguments)
         output.mkdir(parents=True, exist_ok=False)
         for name, content in files.items():
             _atomic(output / name, content)

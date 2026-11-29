@@ -11,11 +11,12 @@ construction.
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import os
 import re
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
@@ -34,9 +35,36 @@ from .clients import (
     OpenRouterClient,
     _validate_image_paths,
 )
-from .preprocessing import count_pdf_pages, preprocess_pdf_pages_for_ocr, validate_pdf_pages
+from .preprocessing import (
+    count_pdf_pages,
+    preprocess_pdf_pages_for_ocr,
+    validate_pdf_pages,
+    validate_render_dpi,
+)
 
 logger = structlog.get_logger(__name__)
+
+_ORIGINAL_PREPROCESS_PDF_PAGES: Any = preprocess_pdf_pages_for_ocr
+
+
+def _call_with_supported_kwargs(fn: Callable[..., str], arg: str, **kwargs: Any) -> str:
+    """Invoke *fn* with *arg*, forwarding only keyword arguments accepted by its signature."""
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):  # pragma: no cover - defensive for C callables
+        return fn(arg, **kwargs)
+    accepts_var_kw = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+    supported = {k: v for k, v in kwargs.items() if accepts_var_kw or k in params}
+    return fn(arg, **supported)
+
+
+def _resolve_preprocess_pdf_pages() -> Any:
+    """Honor patches on ``mp_ocr.extract`` or top-level ``mp_ocr``."""
+    if preprocess_pdf_pages_for_ocr is not _ORIGINAL_PREPROCESS_PDF_PAGES:
+        return preprocess_pdf_pages_for_ocr
+    import mp_ocr
+
+    return mp_ocr.preprocess_pdf_pages_for_ocr
 
 
 # ---------------------------------------------------------------------------
@@ -636,6 +664,8 @@ class PDFProcessor:
         client: BaseLLMClient | None = None,
         cache: bool | None = None,
         cache_dir: Path | None = None,
+        skip_llm_normalize: bool = False,
+        triage_primary_pages: bool = False,
     ):
         """Initialize PDF processor with configurable LLM provider.
 
@@ -645,9 +675,13 @@ class PDFProcessor:
             client: Optional pre-constructed LLM client implementation
             cache: Enable/disable LLM response caching (default: True, env: METESPARSER_LLM_CACHE)
             cache_dir: Directory for cached responses (env: METESPARSER_CACHE_DIR)
+            skip_llm_normalize: Opt-in flag to bypass Stage 3 LLM normalization (default: False)
+            triage_primary_pages: Opt-in flag to locate legal-description pages before primary OCR
         """
         self._configured_api_key = api_key
         self._audit_stage_records: list[LLMStageRecord] | None = None
+        self.skip_llm_normalize = bool(skip_llm_normalize)
+        self.triage_primary_pages = bool(triage_primary_pages)
         self.client = client or self._create_client(provider)
         # Default prompts directory: package-embedded prompts
         self.prompts_dir = Path(__file__).parent / "prompts"
@@ -660,9 +694,37 @@ class PDFProcessor:
         )
         if cache_enabled:
             resolved_cache_dir = cache_dir or Path(os.getenv("METESPARSER_CACHE_DIR", ".cache/llm"))
-            self.client = CachedLLMClient(
+            self.client = self._cached_client_class()(
                 self._unwrap_client(self.client), cache_dir=resolved_cache_dir
             )
+
+    def _client_classes(self) -> tuple[Any, Any, Any]:
+        """Return ``(OpenAIClient, GeminiClient, OpenRouterClient)`` classes."""
+        return OpenAIClient, GeminiClient, OpenRouterClient
+
+    def _cached_client_class(self) -> Any:
+        """Return the ``CachedLLMClient`` wrapper class."""
+        return CachedLLMClient
+
+    def _provider_name_for(self, client: object) -> str:
+        """Infer canonical provider name from an unwrapped client instance."""
+        openai_cls, gemini_cls, openrouter_cls = self._client_classes()
+        for candidate, name in (
+            (openai_cls, "openai"),
+            (gemini_cls, "gemini"),
+            (openrouter_cls, "openrouter"),
+        ):
+            if isinstance(candidate, type) and isinstance(client, candidate):
+                return name
+        return "unknown"
+
+    @staticmethod
+    def _parse_prompt_yaml(prompt_name: str, prompt_text: str) -> dict[str, Any]:
+        """Parse and validate a YAML prompt document as a mapping."""
+        prompt_config = yaml.safe_load(prompt_text)
+        if not isinstance(prompt_config, dict):
+            raise ValueError(f"Prompt file '{prompt_name}' did not contain a mapping")
+        return cast(dict[str, Any], prompt_config)
 
     def _load_prompt(self, prompt_name: str) -> dict[str, Any]:
         """Load a prompt from YAML file.
@@ -700,12 +762,7 @@ class PDFProcessor:
                 f"Prompt file not found for '{prompt_name}' in configured prompt locations"
             )
 
-        prompt_config = yaml.safe_load(prompt_text)
-
-        if not isinstance(prompt_config, dict):
-            raise ValueError(f"Prompt file '{prompt_name}' did not contain a mapping")
-
-        return cast(dict[str, Any], prompt_config)
+        return self._parse_prompt_yaml(prompt_name, prompt_text)
 
     def extract_text_from_pdf(self, pdf_path: str, *, audit: bool = False) -> str:
         """Extract all text from a PDF using the configured LLM provider."""
@@ -751,7 +808,13 @@ class PDFProcessor:
         self._record_llm_stage("extract_legal_description", combined_prompt, response)
         return response
 
-    def normalize_legal_description(self, legal_desc_text: str, *, audit: bool = False) -> str:
+    def normalize_legal_description(
+        self,
+        legal_desc_text: str,
+        *,
+        audit: bool = False,
+        skip_llm_normalize: bool | None = None,
+    ) -> str:
         """Normalize and clean up legal description text."""
         if not audit:
             self._audit_stage_records = None
@@ -762,6 +825,12 @@ class PDFProcessor:
             # Keep an active extract_legal_description -> normalize_legal_description
             # audited chain intact while resetting on repeated standalone calls.
             self._audit_stage_records = []
+
+        effective_skip = (
+            self.skip_llm_normalize if skip_llm_normalize is None else bool(skip_llm_normalize)
+        )
+        if effective_skip:
+            return legal_desc_text
 
         try:
             prompt_config = self._load_prompt("normalize_text")
@@ -843,7 +912,7 @@ class PDFProcessor:
                     batch_pages = list(
                         range(batch_start + 1, min(batch_start + batch_size, total_pages) + 1)
                     )
-                    batch = preprocess_pdf_pages_for_ocr(
+                    batch = _resolve_preprocess_pdf_pages()(
                         pdf_path,
                         Path(tmpdir),
                         pages=batch_pages,
@@ -988,6 +1057,8 @@ class PDFProcessor:
         locator_processor: PDFProcessor | None = None,
         rendered_by_page: dict[int, Path] | None = None,
         work_dir: Path | None = None,
+        skip_llm_normalize: bool | None = None,
+        _skip_norm_if_no_signals: bool = False,
     ) -> tuple[str, str, list[int]]:
         """Run a blind 3-stage extraction on preprocessed high-DPI legal-page PNGs.
 
@@ -998,6 +1069,9 @@ class PDFProcessor:
         if rendered_by_page is not None and work_dir is None:
             raise ValueError("work_dir is required when rendered_by_page is provided")
 
+        effective_skip_norm = (
+            self.skip_llm_normalize if skip_llm_normalize is None else bool(skip_llm_normalize)
+        )
         collected_stages: list[LLMStageRecord] | None = [] if audit else None
         self._audit_stage_records = None
 
@@ -1032,7 +1106,7 @@ class PDFProcessor:
                 def _get_page_pngs(target_pages: list[int]) -> list[Path]:
                     missing = [p for p in target_pages if p not in page_cache]
                     if missing:
-                        new_pngs = preprocess_pdf_pages_for_ocr(
+                        new_pngs = _resolve_preprocess_pdf_pages()(
                             pdf_path,
                             active_dir,
                             pages=missing,
@@ -1073,7 +1147,9 @@ class PDFProcessor:
                             f"{prefix}extract_legal_description", s2_prompt, legal_text
                         )
 
-                    if skip_norm_if_no_signals and not has_legal_measurement_signals(legal_text):
+                    if effective_skip_norm or (
+                        skip_norm_if_no_signals and not has_legal_measurement_signals(legal_text)
+                    ):
                         return legal_text, legal_text
 
                     s3_config = self._load_prompt("normalize_text")
@@ -1099,7 +1175,7 @@ class PDFProcessor:
                 legal_desc_text, normalized_text = _run_on_pages(
                     resolved_pages,
                     stage_prefix,
-                    skip_norm_if_no_signals=can_fallback,
+                    skip_norm_if_no_signals=can_fallback or _skip_norm_if_no_signals,
                 )
                 if can_fallback and not has_legal_measurement_signals(legal_desc_text):
                     all_pages = list(range(1, total_pages + 1))
@@ -1123,20 +1199,97 @@ class PDFProcessor:
 
         return legal_desc_text, normalized_text, resolved_pages
 
+    def extract_primary_legal_text_with_triage(
+        self,
+        pdf_path: str,
+        *,
+        audit: bool = False,
+        triage_min_pages: int = 3,
+        render_dpi: int = 200,
+        skip_llm_normalize: bool | None = None,
+    ) -> tuple[str, str, list[int]]:
+        """Locate legal-description pages on multi-page PDFs before primary extraction.
+
+        Always retains page 1 so deed metadata (grantor, grantee, recording info)
+        on the cover page is preserved, and automatically falls back to full-PDF
+        extraction when all pages are needed or triaged text lacks measurement signals.
+        """
+        validated_dpi = validate_render_dpi(render_dpi, name="render_dpi")
+        effective_skip_norm = (
+            self.skip_llm_normalize if skip_llm_normalize is None else bool(skip_llm_normalize)
+        )
+        total_pages = count_pdf_pages(pdf_path)
+        if total_pages == 0:
+            raise ValueError(f"PDF has no pages: {pdf_path}")
+
+        all_pages = list(range(1, total_pages + 1))
+
+        def _run_full_pdf(
+            prior_stages: list[LLMStageRecord] | None = None,
+        ) -> tuple[str, str, list[int]]:
+            legal_text = self.extract_legal_description(pdf_path, audit=audit)
+            if effective_skip_norm:
+                norm_text = legal_text
+            else:
+                norm_text = _call_with_supported_kwargs(
+                    self.normalize_legal_description,
+                    legal_text,
+                    audit=audit,
+                    skip_llm_normalize=effective_skip_norm,
+                )
+            if audit and prior_stages:
+                current = list(self._audit_stage_records or [])
+                self._audit_stage_records = [*prior_stages, *current]
+            return legal_text, norm_text, all_pages
+
+        if total_pages < triage_min_pages:
+            return _run_full_pdf()
+
+        if not self.supports_images:
+            logger.warning(
+                "Primary page triage skipped because client does not support image inputs; using full-PDF extraction",
+                total_pages=total_pages,
+            )
+            return _run_full_pdf()
+
+        located_pages = self.locate_legal_description_pages(pdf_path, audit=audit)
+        locator_stages = self.pop_audit_stage_records() if audit else []
+        target_pages = sorted({1, *located_pages})
+        if len(target_pages) >= total_pages:
+            return _run_full_pdf(prior_stages=locator_stages)
+
+        legal_text, norm_text, resolved_pages = self.extract_legal_description_from_images(
+            pdf_path,
+            pages=target_pages,
+            dpi=validated_dpi,
+            strip_watermark=False,
+            crop_margins=False,
+            audit=audit,
+            stage_prefix="triage_",
+            skip_llm_normalize=effective_skip_norm,
+            _skip_norm_if_no_signals=True,
+        )
+        triage_stages = self.pop_audit_stage_records() if audit else []
+        combined_stages = [*locator_stages, *triage_stages]
+
+        if not has_legal_measurement_signals(legal_text):
+            logger.warning(
+                "Triaged pages produced no legal measurements; falling back to full-PDF extraction",
+                triaged_pages=resolved_pages,
+                total_pages=total_pages,
+            )
+            return _run_full_pdf(prior_stages=combined_stages)
+
+        if audit:
+            self._audit_stage_records = combined_stages
+        return legal_text, norm_text, resolved_pages
+
     def _record_llm_stage(self, stage: str, prompt: str, response: str) -> None:
         """Capture provenance only while an audited caller has enabled collection."""
         if self._audit_stage_records is None:
             return
         inner = self._unwrap_client(self.client)
-        provider = (
-            "openai"
-            if isinstance(inner, OpenAIClient)
-            else "gemini"
-            if isinstance(inner, GeminiClient)
-            else "openrouter"
-            if isinstance(inner, OpenRouterClient)
-            else "unknown"
-        )
+        provider = self._provider_name_for(inner)
         model = self._get_model_name()
         self._audit_stage_records.append(
             LLMStageRecord(
@@ -1187,6 +1340,7 @@ class PDFProcessor:
         normalized_text: str,
         distance_unit: str,
         parser_version: str = "unknown",
+        llm_stages: Sequence[LLMStageRecord] | None = None,
     ) -> Any:
         """Build an ``AuditContext`` populated with run metadata and extraction record.
 
@@ -1196,22 +1350,28 @@ class PDFProcessor:
             normalized_text: Normalised legal description text.
             distance_unit: Resolved distance unit string.
             parser_version: Caller-provided version string (e.g. ``metesparser.__version__``).
+            llm_stages: Optional explicit stage records (defaults to collected processor stages).
         """
         from mp_models import AuditContext, ExtractionRecord, RunMetadata
 
         inner = self._unwrap_client(self.client)
-        if isinstance(inner, OpenAIClient):
-            llm_provider = "openai"
-        elif isinstance(inner, GeminiClient):
-            llm_provider = "gemini"
-        elif isinstance(inner, OpenRouterClient):
-            llm_provider = "openrouter"
-        else:
-            llm_provider = "unknown"
-
+        llm_provider = self._provider_name_for(inner)
         llm_model = self._get_model_name()
-        prompt_hash = self._compute_prompt_hash("normalize_text")
+        prompt_hash = self._compute_prompt_hash(
+            "extract_legal_description" if self.skip_llm_normalize else "normalize_text"
+        )
         log_level = os.getenv("METESPARSER_LOG_LEVEL") or os.getenv("LOG_LEVEL") or "INFO"
+        cached_cls = self._cached_client_class()
+        cache_enabled = isinstance(cached_cls, type) and isinstance(self.client, cached_cls)
+
+        config: dict[str, float | str | bool] = {
+            "closure_tolerance_ft": 0.01,
+            "distance_unit": distance_unit,
+            "log_level": log_level,
+            "skip_llm_normalize": self.skip_llm_normalize,
+        }
+        if self.triage_primary_pages:
+            config["triage_primary_pages"] = True
 
         run_metadata = RunMetadata(
             parser_version=parser_version,
@@ -1220,24 +1380,23 @@ class PDFProcessor:
             prompt_hash=prompt_hash,
             timestamp_utc=datetime.now(UTC),
             source_pdf=Path(pdf_path).name,
-            cache_enabled=isinstance(self.client, CachedLLMClient),
-            config={
-                "closure_tolerance_ft": 0.01,
-                "distance_unit": distance_unit,
-                "log_level": log_level,
-            },
+            cache_enabled=cache_enabled,
+            config=config,
         )
 
         ctx = AuditContext(run_metadata=run_metadata)
 
         llm_confidence, confidence_signals = compute_llm_confidence(normalized_text)
+        stages = (
+            list(llm_stages) if llm_stages is not None else list(self._audit_stage_records or [])
+        )
 
         ctx.extraction_record = ExtractionRecord(
             raw_llm_response=legal_desc_text,
             normalized_text=normalized_text,
             llm_confidence=llm_confidence,
             confidence_signals=confidence_signals,
-            llm_stages=list(self._audit_stage_records or []),
+            llm_stages=stages,
         )
         self._audit_stage_records = None
 
@@ -1276,12 +1435,13 @@ class PDFProcessor:
 
     def _create_client(self, provider: str | None) -> BaseLLMClient:
         provider_name = (provider or os.getenv("METESPARSER_LLM_PROVIDER") or "openai").lower()
+        openai_cls, gemini_cls, openrouter_cls = self._client_classes()
 
         try:
             if provider_name == "openai":
-                return OpenAIClient(api_key=self._configured_api_key)
+                return cast(BaseLLMClient, openai_cls(api_key=self._configured_api_key))
             if provider_name == "gemini":
-                return GeminiClient(api_key=self._configured_api_key)
+                return cast(BaseLLMClient, gemini_cls(api_key=self._configured_api_key))
             if provider_name == "openrouter":
                 openrouter_kwargs: dict[str, Any] = {"api_key": self._configured_api_key}
                 if or_model := (os.getenv("OPENROUTER_MODEL") or "").strip():
@@ -1300,7 +1460,7 @@ class PDFProcessor:
                         openrouter_kwargs["reasoning_effort"] = None
                     else:
                         openrouter_kwargs["reasoning_effort"] = or_effort
-                return OpenRouterClient(**openrouter_kwargs)
+                return cast(BaseLLMClient, openrouter_cls(**openrouter_kwargs))
         except LLMClientError as exc:
             raise ValueError(str(exc)) from exc
 

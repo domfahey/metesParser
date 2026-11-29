@@ -97,13 +97,25 @@ def _request(source: bytes, name: str, input_format: str) -> tuple[PlotRequest, 
         return request, "csv"
     data = parse_json(text, object_pairs_hook=_unique_object, parse_constant=_invalid_number)
     if input_format == "auto":
-        if isinstance(data, dict) and "title" in data:
+        if isinstance(data, dict) and (
+            "title" in data
+            or (
+                data.get("handoff_kind") == "metesparser_to_mp_review"
+                and isinstance(data.get("plot_request"), dict)
+            )
+        ):
             input_format = "plot"
         elif isinstance(data, dict) and "frame" in data:
             input_format = "relative"
         else:
             input_format = "calls"
     if input_format == "plot":
+        if (
+            isinstance(data, dict)
+            and data.get("handoff_kind") == "metesparser_to_mp_review"
+            and isinstance(data.get("plot_request"), dict)
+        ):
+            return PlotRequest.model_validate(data["plot_request"]), "json"
         return PlotRequest.model_validate(data), "json"
     if input_format == "relative":
         return _relative_request(RelativeDescription.model_validate(data), name), "json"

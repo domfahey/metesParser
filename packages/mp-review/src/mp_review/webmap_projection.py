@@ -152,6 +152,18 @@ def _covers_both(
     return source_area is None or _covers(source_area, bounds)
 
 
+@functools.lru_cache(maxsize=8)
+def _proj_database_sha256(resolved_path: str, mtime_ns: int, size: int) -> str:
+    return hashlib.sha256(Path(resolved_path).read_bytes()).hexdigest()
+
+
+def proj_database_sha256(database: Path) -> str:
+    """Return cached SHA-256 for a proj.db file, invalidated by path, mtime_ns, or size."""
+    resolved = database.resolve()
+    stat = resolved.stat()
+    return _proj_database_sha256(str(resolved), stat.st_mtime_ns, stat.st_size)
+
+
 def projection_from_pipeline(
     pyproj: Any,
     *,
@@ -282,7 +294,7 @@ def build_web_map_projection(
         versions = (
             ("pyproj", pyproj.__version__),
             ("proj", pyproj.proj_version_str),
-            ("proj_database_sha256", hashlib.sha256(database.read_bytes()).hexdigest()),
+            ("proj_database_sha256", proj_database_sha256(database)),
             ("epsg", pyproj.database.get_database_metadata("EPSG.VERSION") or "unknown"),
         )
         accuracy = selected.accuracy

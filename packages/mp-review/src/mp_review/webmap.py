@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal, cast
 
+from mp_models import canonical_sha256
 from mp_models.plot import (
     XY,
     LinearUnit,
@@ -30,7 +31,6 @@ from mp_models.webmap import (
     WebMapRaster,
     WebMapUnavailableItem,
 )
-from mp_verify.dashboard import _hash
 from mp_verify.plot import arc_point, transform_point
 from mp_verify.webmap import (
     Extent,
@@ -40,6 +40,7 @@ from mp_verify.webmap import (
     feature_vertices,
     has_closure_gap,
     normalize_web_map_context,
+    verify_web_map_context,
 )
 
 from .webmap_projection import WebMapProjection, WebMapUnavailable, build_web_map_projection
@@ -49,6 +50,7 @@ from .webmap_projection import WebMapProjection, WebMapUnavailable, build_web_ma
 class PreparedWebMap:
     artifact: WebMapArtifact
     assets: tuple[tuple[str, bytes], ...] = ()
+    context: WebMapContext | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass
@@ -160,7 +162,7 @@ def _deed_features(
     def placed(p: XY) -> XY:
         return transform_point(p, placement, native_units=native_units, scene_units=scene_units)
 
-    placement_hash = _hash(placement.model_dump(mode="json"))
+    placement_hash = canonical_sha256(placement.model_dump(mode="json"))
 
     def properties(
         kind: Literal["recorded_course", "closure_gap", "pob"],
@@ -193,7 +195,7 @@ def _deed_features(
         coordinates = _sample(sample_point, projection, options, budget)
         features.append(
             WebMapFeature(
-                id="course:" + _hash([placement.id, primitive.call_id]),
+                id="course:" + canonical_sha256([placement.id, primitive.call_id]),
                 geometry=WebMapLine(coordinates=coordinates),
                 properties=properties(
                     "recorded_course",
@@ -373,7 +375,11 @@ def require_area(projection: WebMapProjection, extent: Extent | None) -> None:
 
 
 def prepare_web_map(
-    prepared: WebMapInput, *, scene_id: str, options: WebMapOptions
+    prepared: WebMapInput,
+    *,
+    scene_id: str,
+    options: WebMapOptions,
+    context: WebMapContext | None = None,
 ) -> PreparedWebMap:
     """Prepare bounded display evidence after fresh canonical and raster validation.
 
@@ -382,7 +388,12 @@ def prepare_web_map(
     ``(relative PNG path, exact PNG bytes)`` pairs.
     """
     options = WebMapOptions.model_validate(options.model_dump(mode="json"))
-    context = normalize_web_map_context(prepared)
+    if context is None:
+        context = normalize_web_map_context(prepared)
+    elif not isinstance(context, WebMapContext):
+        raise TypeError("context must be a WebMapContext")
+    else:
+        verify_web_map_context(prepared, context)
     scenes = {s.id: s for s in context.scenes}
     if scene_id not in scenes:
         raise ValueError("Requested web-map scene does not exist")
@@ -534,7 +545,7 @@ def prepare_web_map(
             scene_id=scene_id,
             input_hashes=hashes,
             options=options,
-            options_sha256=_hash(options.model_dump(mode="json")),
+            options_sha256=canonical_sha256(options.model_dump(mode="json")),
             projection=projection_record,
             features=tuple(features),
             rasters=tuple(rasters),
@@ -547,4 +558,5 @@ def prepare_web_map(
             bounds=bounds,
         ),
         assets=tuple(assets),
+        context=context,
     )

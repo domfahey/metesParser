@@ -12,6 +12,7 @@ from mp_verify import analyze_relative
 
 from .api import _base, _error
 from .json_input import parse_json
+from .path_safety import atomic_write_bytes, require_safe_output_dir
 
 RELATIVE_LIMITATIONS = [
     "Local headings use the declared frame; they are not recorded compass bearings.",
@@ -69,6 +70,7 @@ def _report(result: dict[str, Any], source_text: str | None) -> str:
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; object-src 'none'; script-src 'none'\">"
         "<title>Relative-angle review</title>"
         "<style>body{max-width:70rem;margin:2rem auto;padding:0 1rem;font:16px/1.5 system-ui}"
         "pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f5f4;padding:1rem}"
@@ -102,13 +104,13 @@ def review_relative_file(path: Path | str, *, output_dir: Path | None = None) ->
     except OSError as exc:
         return _error(_relative_base(b"", path.name), "input_error", str(exc))
     result = _relative_base(source, path.name)
-    directory = Path(output_dir) if output_dir is not None else None
-    if directory is not None:
+    directory: Path | None = None
+    if output_dir is not None:
         try:
-            directory.mkdir(parents=True, exist_ok=False)
+            directory = require_safe_output_dir(Path(output_dir), exist_ok=False)
         except FileExistsError:
             return _error(result, "output_exists", "Output directory must not already exist.")
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             return _error(result, "output_error", str(exc))
 
     text = None
@@ -128,7 +130,9 @@ def review_relative_file(path: Path | str, *, output_dir: Path | None = None) ->
 
             def write(name: str, value: str | bytes) -> None:
                 target = directory / name
-                target.write_bytes(value.encode("utf-8") if isinstance(value, str) else value)
+                atomic_write_bytes(
+                    target, value.encode("utf-8") if isinstance(value, str) else value
+                )
                 result["artifacts"][name] = str(target)
 
             write("source.json", source)

@@ -261,3 +261,87 @@ Next: complete item 6's observed native document-reading and equivalent paired-m
   - Acceptance: every expected page and description occurrence is accounted for; unresolved digits stay conditional; source links open the correct occurrence; Python/JavaScript results agree within 0.001 ft; scenario/reset isolation, strict input validation, and responsive viewer/copy controls pass browser checks.
   - Record actual subagent/model use and stage completion, including any native-reading or target-host checks that remain untested.
   - Synthetic fixtures, paired-run validation helpers, and skill catalog changes are implemented. This item remains open: native document reading and paired model sessions/transcripts have not been completed. See the [evaluation evidence](implementation/evaluations-evidence.md) for run status and outstanding gates.
+
+## Post-PR-#85 Codebase Audit To-Dos (2026-11-29)
+
+Follow-up backlog from the post-PR-#85 audit (baseline `6ca1695`, after Plans `001`–`008` landed in PR #85). Implemented with Red-Green TDD on branch `feat/post-pr85-hardening-and-improvements` (`2026-11-29`).
+
+**Dependency notes:**
+- Landed `#5` (CI parallelization) and `#7` (`pytest-xdist` / `@pytest.mark.slow`) first to accelerate subsequent waves.
+- Landed `#10` (collapse monolith duplicates) together with `#4` (`_read_pdf` guards) so `_read_pdf` is maintained in one place (`packages/mp-ocr/src/mp_ocr/clients.py`).
+- Landed `#13` (shared canonical JSON/hash helpers) before `#9` (symlink/atomic helpers) and `#18` (god-module splits).
+
+### Correctness, Security, Performance & DX
+
+- [x] High — 1. Check closing edge pair `(0, n-1)` for straight-edge self-intersections. **Effort: Small.** Completed 2026-11-29 (PR #86).
+  - Updated `check_straight_boundary_intersections()` (now in `packages/mp-verify/src/mp_verify/intersection_checks.py`, re-exported from `checks.py`) to evaluate closing pair `(0, len(calls) - 1)` with `closing_tol = 2.0 * misclosure + 1e-7`, rejecting distant crossings, collinear overlaps, and 2-course backtracks (`packages/mp-verify/tests/test_straight_closing_intersections.py`).
+
+- [x] High — 2. Preserve higher-severity artifact status during `_Inspector.link()`. **Effort: Small.** Completed 2026-11-29 (PR #86).
+  - Added monotonic `_STATUS_RANK` / `_escalate_status()` across `_Inspector.issue()` and all `_Inspector.link()` ambiguity/unlinked/propagation branches (`artifact_inspect.py` / `artifact_inspect_io.py`), plus `_Inspector.command()` suppression for any non-`present_valid` status (`packages/mp-review/tests/test_artifact_inspect_status_rank.py`).
+
+- [x] High — 3. Validate `revision.json` symlink and manifest membership before loading or re-reading. **Effort: Small.** Completed 2026-11-29 (PR #86).
+  - Added `load_revision_with_bytes()`, validated `"revision.json" in manifest["artifacts"]` and symlink safety immediately after manifest schema validation (before reading or parent traversal), and reused verified bytes in `render_revision_file` (`packages/mp-review/tests/test_revisions_hardening_and_perf.py`).
+
+- [x] High — 4. Add regular-file, non-empty, and size-cap guards to `_read_pdf`. **Effort: Small.** Completed 2026-11-29 (PR #86).
+  - Hardened `_read_pdf` in `packages/mp-ocr/src/mp_ocr/clients.py` with `is_file()`, non-empty, `_MAX_PDF_BYTES = 50 MiB`, and empty-read guards (100% coverage in `packages/mp-ocr/tests/test_clients.py`).
+
+- [x] High — 5. Parallelize GitHub Actions CI, pin Actions to Node-24 commit SHAs, drop unused Playwright sync, and add `pip-audit`. **Effort: Small.** Completed 2026-11-29 (PR #86).
+  - Split `.github/workflows/ci.yml` into 5 parallel jobs (`quality-and-type`, `root-tests`, `package-tests`, `plugin-and-corpus`, `security-audit`), pinned Node-24 actions to 40-char commit SHAs, dropped unused Playwright (`browser-test`) from CI sync, and upgraded locked transitive deps to resolve 26 `pip-audit` CVEs (0 known vulnerabilities).
+
+- [x] Medium-High — 6. Eliminate `O(N^2)` `_ending_tangent` `prepare_plot()` loop and duplicate `import_revision()` in `revisions.py`. **Effort: Small.** Completed 2026-11-29 (PR #86).
+  - Replaced full-prefix `prepare_plot()` calls in `_prepare_calls()` with an incremental `O(1)` `_step_tangent()` tracker gated strictly to `orientation == "inherited_tangent"` after adjacency checks, and updated `publish_revision()` to validate/load parent once before a single `import_revision()` call (`packages/mp-review/tests/test_revisions_hardening_and_perf.py`).
+
+- [x] High — 7. Accelerate local and CI test feedback with `pytest-xdist` and `@pytest.mark.slow`. **Effort: Small.** Completed 2026-11-29 (PR #86).
+  - Added `pytest-xdist` to `dev` extras, marked multi-second corpus/wheel/subprocess tests with `@pytest.mark.slow`, wired `-n auto` into `make test-fast`, `make test-cov`, and `make test-packages-cov`, switched CPU-bound timing guards to `time.process_time()`, and scoped `shutil.which` patches in `test_preprocessing_and_escalation.py` for xdist worker isolation (`make test-fast` ~9s; `make test-cov` ~56s; `make test-packages-cov` ~24s).
+
+- [x] Medium — 8. Fix `run-review.py` mypy error, add `src/metesparser/py.typed`, and typecheck `scripts/` and `plugins/*/scripts/`. **Effort: Small.** Completed 2026-11-29 (PR #86).
+  - Added `src/metesparser/py.typed`, narrowed `fingerprint is None` in `plugins/metesparser/scripts/run-review.py`, typed `scripts/test_31_pennbrook_text.py` and `scripts/generate_ground_truth.py`, extended `PY_MYPY_PATHS` in `Makefile`, and added `tests/unit/test_plugin_runtime_typing.py`.
+
+- [x] High — 9. Enforce consistent directory/file symlink checks and atomic writes across `mp-review`. **Effort: Medium.** Completed 2026-11-29 (PR #86).
+  - Added `packages/mp-review/src/mp_review/path_safety.py` (`require_safe_dir`, `require_safe_file`, `read_safe_bytes` with `O_NOFOLLOW`, `atomic_write_bytes`, `require_safe_output_dir`) and wired it into `compose.py`, `delivery_sources.py`, `api.py`, and `relative.py` (`packages/mp-review/tests/test_path_safety_and_csp.py`).
+
+- [x] High — 10. Collapse hand-synced monolith duplicates into thin package facades. **Effort: Medium.** Completed 2026-11-29 (PR #86).
+  - Collapsed `src/metesparser/{llm_clients.py,llm_cache.py,audit_reporter.py,bearing_converter.py,pdf_processor.py}` into thin facades/subclasses over `mp-ocr`, `mp-export`, and `mp-bearing` (-2,502 net LOC across the facades while preserving monkeypatch hooks and `src/metesparser/models.py` separation; `tests/unit/test_monolith_facades.py`).
+
+- [x] Medium — 11. Add strict Content-Security-Policy `<meta>` tags to the 7 remaining standalone HTML generators. **Effort: Small.** Completed 2026-11-29 (PR #86).
+  - Added `default-src 'none'` CSP `<meta>` tags across `mp_export/{plot_html.py,raster_picker.py,audit_html.py}`, `src/metesparser/review_packet.py`, `mp_review/{api.py,relative.py}`, and inherited by `src/metesparser/audit_reporter.py` via `mp_export.audit_html` (`packages/mp-export/tests/test_html_csp.py`, `tests/unit/test_review_packet_csp.py`, `packages/mp-review/tests/test_path_safety_and_csp.py`).
+
+- [x] Medium — 12. Tighten manifest lower bounds (`pypdf>=7.2.0`, `urllib3>=2.8.0`) and align `mypy` dev bound. **Effort: Small.** Completed 2026-11-29 (PR #86).
+  - Tightened `pypdf>=7.2.0`, `urllib3>=2.8.0`, and `mypy>=1.14.0` across root and workspace package manifests (`uv.lock` verified fresh).
+
+- [x] Medium — 13. Promote canonical JSON/SHA-256 helpers to `mp_models` and eliminate cross-package private imports. **Effort: Small.** Completed 2026-11-29 (PR #86).
+  - Added `packages/mp-models/src/mp_models/canonical.py` (`canonical_json`, `canonical_sha256`, `StrictModel`), exposed public boundaries (`ring_candidate_pairs`, `source_data`, `build_dashboard_geometry`), replaced cross-package private imports, and enforced zero cross-package `_`-imports via AST test (`packages/mp-models/tests/test_canonical.py`).
+
+- [x] Medium — 14. Sync stale developer, API, and release documentation. **Effort: Small.** Completed 2026-11-29 (PR #86).
+  - Synced `README.md`, `AGENTS.md` (preserving `CLAUDE.md -> AGENTS.md`), `docs/API.md`, `docs/DEVELOPER_REFERENCE.md`, `docs/TESTING.md`, `docs/CONTRIBUTING.md`, `docs/ARCHITECTURE.md`, and `docs/implementation/2026-10-28-cowork-workflow-ledger.md` (134 relative links checked, 0 broken).
+
+- [x] Medium — 15. Cover `structured_editor.js`, `plot.js`, and untested `scripts/` preflight/packet helpers. **Effort: Medium.** Completed 2026-11-29 (PR #86).
+  - Added Node unit suites (`packages/mp-export/tests/test_structured_editor_js.py`, `packages/mp-export/tests/test_plot_js.py`) and mocked script unit tests (`tests/unit/test_scripts_preflight_and_packet.py`, 32 tests passing in <1s).
+
+- [x] Medium — 16. Deduplicate 3–4× redundant `calculate_dashboard()`, Pillow decodes, and `proj.db` SHA-256 digests. **Effort: Medium.** Completed 2026-11-29 (PR #86).
+  - Reused validated `WebMapContext` / `prevalidated` states across internal `dashboard`/`webmap`/`online_map`/`artifact_inspect` stages while preserving fail-closed external validation, reduced `prepare_web_map_raster()` Pillow decodes from 3× to 1×, and cached `proj.db` digests by `(path, mtime_ns, size)` (`packages/mp-review/tests/test_pipeline_dedup_perf.py`).
+
+- [x] Low-Medium — 17. Clean up `src/metesparser/cli.py` dead symbols and duplicated export block. **Effort: Small.** Completed 2026-11-29 (PR #86).
+  - Extracted `_publish_cli_csv` / `_extract_and_publish`, retired dead `_unwrap_llm_model`, and replaced the unimplemented `export_command` stub with working local-feet GeoJSON and `mp-review` handoff exports.
+
+- [x] Medium — 18. Staged decomposition of god modules in `mp-parse`, `mp-review`, and `mp-verify`. **Effort: Large.** Completed 2026-11-29 (PR #86).
+  - `mp-parse`: split `calls.py` (4,663 → 1,172 LOC), `metadata.py` (3,312 → 409 LOC), and `tracts.py` (3,063 → 846 LOC) into 20 acyclic submodules preserving 100% public & private re-exports (`packages/mp-parse/tests/test_module_decomposition.py`).
+  - `mp-review`: split `artifact_inspect.py` (1,777 → 553 LOC), `delivery.py` (1,545 → 578 LOC), and `revisions.py` (1,349 → 193 LOC) into 8 acyclic submodules preserving all re-exports & patch points (`packages/mp-review/tests/test_module_decomposition.py`).
+  - `mp-verify`: split `closure.py` (1,023 → 485 LOC; max fn 424 → 78 LOC) and `checks.py` (1,110 → 506 LOC; max fn 241 → 87 LOC) into 7 submodules preserving all re-exports (`packages/mp-verify/tests/test_module_decomposition.py`).
+
+### Direction & Spikes (Grounded Product/Architecture Options)
+
+- [x] Spike — D1. Opt-in bypass of LLM Stage 3 (`normalize_text.yaml`) in `mp-ocr` / `Pipeline` / CLI. **Effort: Medium.** Completed 2026-11-29 (PR #86).
+  - Implemented opt-in `skip_llm_normalize: bool = False` on `mp_ocr.extract.PDFProcessor`, `metesparser.pdf_processor.PDFProcessor`, `Pipeline`, and `metesparser extract/batch --skip-llm-normalize` with mocked Red-Green TDD coverage (`packages/mp-ocr/tests/test_skip_norm_and_triage.py`, `tests/unit/test_pipeline_skip_norm_and_triage.py`).
+  - **Remaining external gate:** default stays `False` pending a live 87-deed LLM corpus benchmark via `scripts/eval_model_vs_gt.py` (not run offline).
+
+- [x] Spike — D2. Bridge `metesparser` (PDF/OCR) and `metes-review` (plot/dashboard/delivery) CLIs plus multi-deed batch runner. **Effort: Large.** Completed 2026-11-29 (PR #86).
+  - Implemented `metesparser export <csv> --format {geojson,review-handoff}` (emitting explicit local-feet GeoJSON with `geographic_crs_established: false` or a `PlotRequest`-validated `mp-review` handoff JSON while preserving `source_review_status: "unreviewed"`) and `metesparser batch <inputs...> -o <dir>` (deterministic discovery, collision-free naming, shared verified-export gate, `batch-summary.json`, `--fail-fast`), keeping `mp-review` completely free of OCR/LLM dependencies (`tests/unit/test_cli_export_and_batch.py`).
+
+- [x] Spike — D3. Browser circular-arc advisory preview parity in `dashboard_assets/dashboard.js`. **Effort: Medium to Large.** Completed 2026-11-29 (PR #86).
+  - Ported canonical circular-arc tangent/chord/radial geometry, redundant-element tolerance checks, signed circular segment area, and SVG `A` arc rendering into `dashboard.js` (`calculateScenario`, `plot`, `enhanceRecordPlot`) while keeping preview strictly advisory and failing closed on unsupported/incomplete calls; verified against `mp_verify` within `1e-6` across 31 Node-executed tests (`packages/mp-export/tests/test_dashboard_arc_js_parity.py`).
+  - **Remaining external gate:** earlier open Todo #6 (native Claude/Cowork host evaluations) remains open pending authenticated host sessions.
+
+- [x] Spike — D4. Opt-in legal-page thumbnail triage on primary `mp-ocr` extraction (with all-page fallback). **Effort: Medium.** Completed 2026-11-29 (PR #86).
+  - Implemented opt-in `triage_primary_pages: bool = False` on `PDFProcessor`, `Pipeline`, and `metesparser extract/batch --triage-primary-pages`, reusing `locate_legal_description_pages()`, always retaining page 1 recording metadata, skipping triage on `< 3`-page PDFs, and automatically falling back to full-PDF extraction on missing measurement signals or 0 parsed calls (`packages/mp-ocr/tests/test_skip_norm_and_triage.py`, `tests/unit/test_pipeline_skip_norm_and_triage.py`).
+  - **Remaining external gate:** default stays `False` pending a live 87-deed LLM recall/token benchmark via `scripts/eval_model_vs_gt.py` (not run offline).

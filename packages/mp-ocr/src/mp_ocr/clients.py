@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import base64
+import errno
 import json
 import math
 import os
+import stat
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -36,11 +38,79 @@ def _has_invalid_header_chars(value: str) -> bool:
     return not value.isascii() or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value)
 
 
-def _read_pdf(pdf_path: str) -> tuple[str, bytes]:
-    path = Path(pdf_path)
-    if not path.exists():
-        raise FileNotFoundError(f"PDF not found at {pdf_path}")
-    return path.name, path.read_bytes()
+_MAX_PDF_BYTES = 50 * 1024 * 1024
+_NON_REGULAR_OPEN_ERRNOS = frozenset(
+    code
+    for code in (
+        errno.EISDIR,
+        errno.ENXIO,
+        getattr(errno, "EOPNOTSUPP", None),
+        getattr(errno, "ENOTSUP", None),
+    )
+    if code is not None
+)
+
+
+def _read_bounded_regular_file(
+    file_path: str | Path,
+    *,
+    label: str,
+    max_bytes: int,
+    mime_types: dict[str, str] | None = None,
+) -> tuple[str, str | None, bytes]:
+    """Open *file_path* once, validate via ``fstat``, and read at most *max_bytes* bytes."""
+    path = Path(file_path)
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        fd = os.open(os.fspath(path), flags)
+    except FileNotFoundError:
+        raise FileNotFoundError(f"{label} not found at {file_path}") from None
+    except OSError as exc:
+        if (
+            isinstance(exc, IsADirectoryError)
+            or exc.errno in _NON_REGULAR_OPEN_ERRNOS
+            or (isinstance(exc, PermissionError) and path.is_dir())
+        ):
+            raise ValueError(f"{label} path is not a regular file: {file_path}") from None
+        raise
+
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError(f"{label} path is not a regular file: {file_path}")
+        mime: str | None = None
+        if mime_types is not None:
+            mime = mime_types.get(path.suffix.lower())
+            if mime is None:
+                raise ValueError(f"Unsupported image format '{path.suffix}' for {path.name}")
+        file_size = st.st_size
+        if file_size == 0:
+            raise ValueError(f"{label} file is empty: {path.name}")
+        if file_size > max_bytes:
+            raise ValueError(
+                f"{label} file {path.name} ({file_size} bytes) exceeds maximum size "
+                f"of {max_bytes} bytes"
+            )
+        handle = os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+
+    with handle:
+        data = handle.read(max_bytes + 1)
+    if not data:
+        raise ValueError(f"{label} file is empty: {path.name}")
+    if len(data) > max_bytes:
+        raise ValueError(
+            f"{label} file {path.name} ({len(data)} bytes) exceeds maximum size "
+            f"of {max_bytes} bytes"
+        )
+    return path.name, mime, data
+
+
+def _read_pdf(pdf_path: str | Path) -> tuple[str, bytes]:
+    name, _, data = _read_bounded_regular_file(pdf_path, label="PDF", max_bytes=_MAX_PDF_BYTES)
+    return name, data
 
 
 _IMAGE_MIME_TYPES: dict[str, str] = {
@@ -63,26 +133,14 @@ def _validate_image_paths(image_paths: Sequence[str | Path]) -> list[str | Path]
 
 
 def _read_image(image_path: str | Path) -> tuple[str, str, bytes]:
-    path = Path(image_path)
-    if not path.exists():
-        raise FileNotFoundError(f"Image not found at {image_path}")
-    if not path.is_file():
-        raise ValueError(f"Image path is not a regular file: {image_path}")
-    mime = _IMAGE_MIME_TYPES.get(path.suffix.lower())
-    if mime is None:
-        raise ValueError(f"Unsupported image format '{path.suffix}' for {path.name}")
-    file_size = path.stat().st_size
-    if file_size == 0:
-        raise ValueError(f"Image file is empty: {path.name}")
-    if file_size > _MAX_IMAGE_BYTES:
-        raise ValueError(
-            f"Image file {path.name} ({file_size} bytes) exceeds maximum size "
-            f"of {_MAX_IMAGE_BYTES} bytes"
-        )
-    data = path.read_bytes()
-    if not data:
-        raise ValueError(f"Image file is empty: {path.name}")
-    return path.name, mime, data
+    name, mime, data = _read_bounded_regular_file(
+        image_path,
+        label="Image",
+        max_bytes=_MAX_IMAGE_BYTES,
+        mime_types=_IMAGE_MIME_TYPES,
+    )
+    assert mime is not None
+    return name, mime, data
 
 
 @runtime_checkable

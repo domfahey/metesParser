@@ -47,11 +47,11 @@ def test_curve_delta_parses_textual_minutes_tokens() -> None:
     assert math.isclose(delta, 90.5, abs_tol=0.0001)
 
 
-def test_cli_no_longer_exposes_broken_export_subcommand(monkeypatch) -> None:
-    monkeypatch.setattr(sys, "argv", ["metesparser", "export", "calls.csv"])
+def test_cli_export_subcommand_fails_closed_on_missing_csv(monkeypatch) -> None:
+    monkeypatch.setattr(sys, "argv", ["metesparser", "export", "nonexistent_calls.csv"])
     with pytest.raises(SystemExit) as exc:
         cli.main()
-    assert exc.value.code == 2
+    assert exc.value.code == 1
 
 
 def test_closure_status_with_warnings_requires_review() -> None:

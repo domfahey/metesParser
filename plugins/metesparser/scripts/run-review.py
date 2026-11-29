@@ -106,8 +106,10 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     fingerprint, validation_error = validate_runtime(RUNTIME)
-    if validation_error:
-        return emit_error(validation_error)
+    if validation_error or fingerprint is None:
+        return emit_error(
+            validation_error or "The plugin's locked runtime fingerprint could not be validated."
+        )
 
     cache_root = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
     env = os.environ.copy()

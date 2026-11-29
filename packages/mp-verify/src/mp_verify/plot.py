@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import math
 from typing import TYPE_CHECKING, TypedDict
 
@@ -15,6 +13,7 @@ from mp_bearing import (
     cardinal_conflicts_bearing,
     chord_length_tolerance_ft,
 )
+from mp_models import canonical_sha256
 from mp_models.plot import (
     CHORD_ONLY_UNRESOLVED_REASON,
     SPIRAL_CHORD_UNRESOLVED_REASON,
@@ -53,12 +52,6 @@ class _Source(TypedDict):
     call_id: str
     occurrence_id: str | None
     page_id: str | None
-
-
-def _hash(value: object) -> str:
-    return hashlib.sha256(
-        json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
-    ).hexdigest()
 
 
 def _finite(point: XY) -> XY:
@@ -284,7 +277,7 @@ def _build_geometry(
         calculation_id=calculation_id,
         occurrence_id=occurrence_id,
         frame_id=f"{calculation_id}:native",
-        geometry_hash=_hash(content),
+        geometry_hash=canonical_sha256(content, ensure_ascii=True),
         primitives=tuple(primitives),
         unresolved=tuple(unresolved),
         chains=tuple(tuple(chain) for chain in chains if chain),
@@ -318,7 +311,7 @@ def _analytic_area(primitives: tuple[PlotPrimitive, ...], origin: XY) -> float:
     return abs(signed)
 
 
-def _geometry(
+def build_dashboard_geometry(
     bundle: DashboardBundle, spec: DashboardCalculation, result: DashboardResult | None
 ) -> PlotGeometry:
     records = tuple(c for c in bundle.calls if c.occurrence_id == spec.occurrence_id)
@@ -341,6 +334,9 @@ def _geometry(
         else None,
         area_sq_ft=result.area_sq_ft if result else None,
     )
+
+
+_geometry = build_dashboard_geometry
 
 
 def prepare_plot(request: PlotRequest) -> PreparedPlot:
@@ -369,7 +365,9 @@ def prepare_plot(request: PlotRequest) -> PreparedPlot:
         require_representable=True,
     )
     return PreparedPlot(
-        request=request, geometry=geometry, input_hash=_hash(request.model_dump(mode="json"))
+        request=request,
+        geometry=geometry,
+        input_hash=canonical_sha256(request.model_dump(mode="json"), ensure_ascii=True),
     )
 
 
@@ -446,7 +444,9 @@ def build_dashboard_plots(
 ) -> DashboardPlots:
     """Derive honest source-linked prefixes; never use zipped verifier vertices."""
     results = {r.id: r for r in calculations}
-    geometries = tuple(_geometry(bundle, s, results.get(s.id)) for s in bundle.calculations)
+    geometries = tuple(
+        build_dashboard_geometry(bundle, s, results.get(s.id)) for s in bundle.calculations
+    )
     by_id = {g.calculation_id: g for g in geometries}
     specs = {s.id: s for s in bundle.calculations}
     scenes = {s.id: s for s in bundle.scenes}

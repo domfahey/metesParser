@@ -16,7 +16,7 @@ Guidelines for contributing to metesParser.
 
 ```bash
 # Clone repository
-git clone <repo-url>
+git clone https://github.com/domfahey/metesParser.git
 cd metesParser
 
 # Setup development environment
@@ -56,21 +56,21 @@ uv run pytest packages/mp-verify/tests/ -v --no-cov
 ### 3. Run Quality Checks
 
 ```bash
-# Before committing
-make pre-commit
+# Non-mutating lint/format/type checks across workspace, scripts, and plugins
+make quality
+make type
+
+# Coverage-gated test lanes and deterministic corpus
+make test-cov
+make test-packages-cov
+make test-plugin
+make review-corpus
+
+# Or run the full local CI validation lane
+make ci
 ```
 
-This runs:
-
-- Lint auto-fix (ruff)
-- Formatting (ruff)
-- Root test suite (`tests/`, with coverage)
-
-Use `make check` for the root quality gate, including mypy. Both targets modify
-formatting; inspect the diff afterward. Package and plugin tests, package linting,
-and explicit browser checks are separate; see [Testing](TESTING.md#running-tests).
-`make ci` runs `check-tools`, `install`, `quality`, `test-cov`, and `test-packages-cov`
-(without `clean`); it does not run mypy, plugin tests, or the opt-in browser lanes.
+`make quality` runs Ruff lint and format checks (non-mutating) across `src/metesparser`, `tests`, `packages`, `scripts`, and `plugins`. `make type` runs strict `mypy` across `src/metesparser`, `packages/*/src`, `scripts`, and `plugins/*/scripts`. `make check` runs `lint`, mutating `format`, `type`, and `test`; `make pre-commit` runs `lint-fix`, mutating `format`, and `test` (run it only on a clean tree and inspect the diff afterward). `make ci` runs `check-tools`, `lockfile-check`, `install-frozen`, `quality`, `type`, `test-cov`, `test-packages-cov`, `test-plugin`, and `review-corpus`. Browser lanes (`make test-dashboard-browser`, `make test-mapbox-browser`, `make test-mapbox-live`) are separate; see [Testing](TESTING.md#running-tests).
 
 ### 4. Commit Changes
 
@@ -332,12 +332,12 @@ class TestBugXYZ:
 
 ### Before Submitting
 
-- [ ] Root checks pass (`make check`)
-- [ ] Affected package/plugin checks pass (see [Testing](TESTING.md#per-package-and-plugin-tests))
+- [ ] Lockfile, lint, format, and type checks pass (`make lockfile-check && make quality && make type`)
+- [ ] Root and workspace package coverage gates pass (`make test-cov && make test-packages-cov`, 95% floor; requires Node.js)
+- [ ] Plugin tests and review corpus pass (`make test-plugin && make review-corpus`), or full `make ci` passes
 - [ ] Cross-package imports verified (`uv run pytest tests/unit/test_cross_package_imports.py -v --no-cov`)
-- [ ] Formatting changes reviewed; affected package code linted/formatted separately
+- [ ] Formatting changes reviewed (if `make check` or `make pre-commit` was used)
 - [ ] Relevant browser checks passed; live/native acceptance reported separately
-- [ ] Coverage meets requirements
 - [ ] Documentation updated
 - [ ] Commit messages follow format
 
@@ -374,7 +374,7 @@ None
 
 ### Review Process
 
-1. Automated checks must pass (CI/CD)
+1. Automated CI checks must pass (5 parallel jobs in `.github/workflows/ci.yml`: `quality-and-type`, `root-tests`, `package-tests`, `plugin-and-corpus`, and `security-audit` via `pip-audit`)
 2. Code review by maintainer
 3. Address feedback
 4. Squash commits if requested

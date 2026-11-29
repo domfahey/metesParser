@@ -14,8 +14,14 @@ from mp_verify.plot import validate_prepared_plot
 from mp_verify.scene import validate_scene
 from mp_verify.webmap import normalize_web_map_context
 
-from .dashboard import _atomic, prepare_dashboard
+from .dashboard import prepare_dashboard
 from .json_input import parse_json
+from .path_safety import (
+    atomic_write_bytes,
+    read_safe_bytes,
+    require_safe_dir,
+    require_safe_output_dir,
+)
 from .plot import _json
 
 _MAP_FIELDS = ("scenes", "map_sources", "vector_layers", "raster_layers")
@@ -25,12 +31,12 @@ def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _retain(path: Path, name: str, files: dict[str, bytes]) -> Any:
+def _retain(path: Path, name: str, files: dict[str, bytes], *, root: Path | None = None) -> Any:
     # Read once: the retained bytes must be exactly the bytes being validated.
 
     from .relative import _invalid_number, _unique_object
 
-    content = path.read_bytes()
+    content = read_safe_bytes(path, label=name, root=root)
     value = parse_json(
         content.decode("utf-8"), object_pairs_hook=_unique_object, parse_constant=_invalid_number
     )
@@ -53,9 +59,16 @@ def _append_layers(
 
 
 def _plot(directory: Path, files: dict[str, bytes]) -> PreparedPlot:
-    request = _retain(directory / "plot-input.json", "inputs/plot/plot-input.json", files)
-    geometry = _retain(directory / "plot-geometry.json", "inputs/plot/plot-geometry.json", files)
-    manifest = _retain(directory / "plot-manifest.json", "inputs/plot/plot-manifest.json", files)
+    directory = require_safe_dir(directory, label="Plot directory")
+    request = _retain(
+        directory / "plot-input.json", "inputs/plot/plot-input.json", files, root=directory
+    )
+    geometry = _retain(
+        directory / "plot-geometry.json", "inputs/plot/plot-geometry.json", files, root=directory
+    )
+    manifest = _retain(
+        directory / "plot-manifest.json", "inputs/plot/plot-manifest.json", files, root=directory
+    )
     if not isinstance(manifest, dict):
         raise ValueError("Plot manifest must be an object")
     for field, filename in (
@@ -67,13 +80,13 @@ def _plot(directory: Path, files: dict[str, bytes]) -> PreparedPlot:
     source_paths = [
         p
         for name in ("source.json", "source.csv", "source.txt")
-        if (p := directory / name).is_file()
+        if (p := directory / name).exists() or p.is_symlink()
     ]
     if len(source_paths) != 1:
         raise ValueError(
             "Plot stage requires exactly one retained source.json, source.csv or source.txt"
         )
-    source = source_paths[0].read_bytes()
+    source = read_safe_bytes(source_paths[0], label="Plot source", root=directory)
     if manifest.get("source_sha256") != _sha(source):
         raise ValueError("Plot source does not match its manifest")
     files[f"inputs/plot/{source_paths[0].name}"] = source
@@ -151,11 +164,11 @@ def _compose(
         }
         files[filename] = _json(source.model_dump(mode="json")).encode("utf-8")
         files["composition-manifest.json"] = _json(manifest).encode("utf-8")
-        directory.mkdir(parents=True, exist_ok=False)
+        require_safe_output_dir(directory, exist_ok=False)
         for name, content in files.items():
             target = directory / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            _atomic(target, content)
+            require_safe_output_dir(target.parent, exist_ok=True)
+            atomic_write_bytes(target, content)
             result["artifacts"][name] = str(target)
         result["geometry_hashes"] = hashes
     except (OSError, ValueError, TypeError, KeyError, ArithmeticError):

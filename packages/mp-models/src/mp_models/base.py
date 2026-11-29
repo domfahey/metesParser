@@ -101,3 +101,6 @@ class _Model(_NoBoolFloatModel):
     )
 
     _coerce_bool_field = staticmethod(coerce_bool_field)
+
+
+StrictModel = _Model

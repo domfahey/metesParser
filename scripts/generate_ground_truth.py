@@ -5,6 +5,7 @@ import json
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
@@ -72,7 +73,7 @@ DEED_METADATA = {
 }
 
 
-def generate_ground_truth(pdf_path: Path, processor: PDFProcessor) -> dict:
+def generate_ground_truth(pdf_path: Path, processor: PDFProcessor) -> dict[str, Any]:
     """Generate ground truth data for a PDF."""
     print(f"\n{'=' * 80}")
     print(f"Processing: {pdf_path.name}")
@@ -186,7 +187,7 @@ def generate_ground_truth(pdf_path: Path, processor: PDFProcessor) -> dict:
     return ground_truth
 
 
-def main():
+def main() -> None:
     """Generate ground truth for all PDFs."""
     sample_deeds_dir = Path(__file__).parent.parent / "sample_deeds"
     pdfs = sorted(sample_deeds_dir.glob("*.pdf"))

@@ -105,17 +105,22 @@ def test_main_dispatches_verify(monkeypatch, tmp_path):
     assert called == [(str(csv), 2500.0)]
 
 
-def test_main_rejects_export_command(monkeypatch, tmp_path, capsys):
+def test_main_dispatches_export_command(monkeypatch, tmp_path):
     csv = tmp_path / "calls.csv"
     csv.write_text("course,direction_text,distance_ft\n")
 
-    monkeypatch.setattr(sys, "argv", ["metesparser", "export", str(csv)])
-    with pytest.raises(SystemExit) as exc:
-        cli.main()
+    called: list[tuple[str, str, str | None, float | None]] = []
+    monkeypatch.setattr(
+        "metesparser.cli.export_command",
+        lambda csv_path, format="geojson", output=None, stated_area=None: called.append(
+            (csv_path, format, output, stated_area)
+        ),
+    )
 
-    assert exc.value.code == 2
-    captured = capsys.readouterr()
-    assert "invalid choice" in (captured.out + captured.err)
+    monkeypatch.setattr(sys, "argv", ["metesparser", "export", str(csv)])
+    cli.main()
+
+    assert called == [(str(csv), "geojson", None, None)]
 
 
 def test_extract_command_handles_missing_pdf_path():
@@ -350,9 +355,9 @@ def test_verify_command_missing_csv_exits():
     assert exc.value.code == 1
 
 
-def test_export_command_is_not_implemented():
+def test_export_command_missing_csv_exits():
     with pytest.raises(SystemExit) as exc:
-        cli.export_command("calls.csv")
+        cli.export_command("missing.csv")
     assert exc.value.code == 1
 
 
@@ -722,14 +727,15 @@ class TestExtractRunManifest:
         assert manifests[0].results.call_count == 4
 
     def test_extract_openrouter_unwraps_model_and_writes_manifest(self, monkeypatch, tmp_path):
-        """CLI _unwrap_llm_model and extract_command record OpenRouter provider and model."""
+        """pipeline._safe_model_name and extract_command record OpenRouter provider and model."""
         from metesparser.llm_cache import CachedLLMClient
         from metesparser.llm_clients import OpenRouterClient
+        from metesparser.pipeline import _safe_model_name
         from metesparser.run_registry import load_run_manifests
 
         client = OpenRouterClient(api_key="or-offline", model="anthropic/claude-haiku-5.5")
         cached_client = CachedLLMClient(client, cache_dir=tmp_path / "cache")
-        assert cli._unwrap_llm_model(SimpleNamespace(client=cached_client)) == (
+        assert _safe_model_name(SimpleNamespace(client=cached_client)) == (
             "anthropic/claude-haiku-5.5"
         )
 

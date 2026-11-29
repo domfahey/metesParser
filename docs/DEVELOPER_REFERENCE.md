@@ -5,11 +5,39 @@ Lookup material for contributors and coding agents. Rules and guardrails live in
 ## CLI Commands
 
 ### `metesparser` (provider-backed pipeline)
+Run `uv run metesparser --help` or `uv run metesparser <command> --help` for full options. Global flags: `--log-level`, `--log-format {console,json}`, `--debug`.
+
 ```bash
-uv run metesparser extract deed.pdf [--llm-provider openai|gemini|openrouter]
-uv run metesparser verify calls.csv --area 7500
-uv run metesparser compare-runs [--pdf pennbrook] [--runs-dir PATH]
+# Extract legal description from PDF and verify/publish CSV
+uv run metesparser extract deed.pdf [-o OUTPUT.csv] [--llm-provider openai|gemini|openrouter] \
+  [--no-cache] [--audit] \
+  [--escalate-policy never|closure_failed|unverified] \
+  [--escalate-provider openai|gemini|openrouter] [--escalate-dpi DPI] \
+  [--skip-llm-normalize] [--triage-primary-pages]
+
+# Verify calls from an existing CSV
+uv run metesparser verify calls.csv [-a|--area SQ_FT]
+
+# Export CSV calls to local-feet GeoJSON or an mp-review handoff JSON
+uv run metesparser export calls.csv [--format geojson|review-handoff] [-o OUTPUT] [-a|--area SQ_FT]
+
+# Batch extract and verify multiple PDFs and/or directories
+uv run metesparser batch inputs... -o|--output-dir DIR \
+  [--llm-provider openai|gemini|openrouter] [--no-cache] [--audit] \
+  [--escalate-policy never|closure_failed|unverified] \
+  [--escalate-provider openai|gemini|openrouter] [--escalate-dpi DPI] \
+  [--skip-llm-normalize] [--triage-primary-pages] \
+  [--fail-fast] [--summary-json PATH]
+
+# Compare extraction run manifests
+uv run metesparser compare-runs [--runs-dir PATH] [--pdf FILTER]
 ```
+
+Notes:
+- `--escalate-provider` and `--escalate-dpi` (1–600, default 300) require `--escalate-policy` other than `never`.
+- `--skip-llm-normalize` and `--triage-primary-pages` are opt-in flags (both default `False` pending live 87-deed corpus benchmarks).
+- `batch` writes `<output-dir>/batch-summary.json` (or `--summary-json`) and exits non-zero if any PDF fails or stops early under `--fail-fast`.
+- `export --format review-handoff` (alias `handoff`) writes a `PlotRequest` handoff consumable by `metes-review plot`.
 
 ### `metes-review` (deterministic; no OCR/provider dependency)
 Run `uv run metes-review <command> --help` for arguments.
@@ -44,31 +72,39 @@ uv run metes-review pick-raster IMAGE --controls CONTROLS.json --output-dir NEW_
 
 ## Makefile Targets
 ```bash
-make help          # Show all commands
-make dev-setup     # Initial setup (creates .env from .env.example)
-make install       # Install full dependency set (all extras + dev)
-make lint          # Run ruff
-make lint-fix      # Auto-fix linting issues
-make format        # Run ruff formatter
-make format-check  # Check formatter compliance (no changes)
-make type          # Run mypy type checks
-make test          # Run pytest (95% root coverage floor on src/metesparser)
-make test-packages # Run composable package test suites
-make test-packages-cov # Run package tests with coverage report (95% aggregate + per-package floor on packages/*/src)
-make test-plugin   # Run Claude plugin test suite
-make test-fast     # Run pytest with fail-fast
-make test-cov      # Tests with HTML coverage report (htmlcov/index.html)
-make quality       # Lint + format checks only (nonmutating)
-make pre-commit    # lint-fix, format, tests (no type checks; mutating)
-make check         # Root lint + mutating format + root typing/tests
-make ci            # check-tools, install, quality checks, root + package coverage tests (no clean or type)
-make clean         # Remove .venv, build/dist artifacts and caches
+make help               # Show all commands
+make dev-setup          # Initial setup (creates .env from .env.example)
+make install            # Install full dependency set (all extras + dev)
+make install-minimal    # Install runtime dependencies only (--no-dev)
+make install-dev        # Install dependencies with all extras and dev tooling
+make install-frozen     # Install strictly from uv.lock without modifying it
+make install-offline    # Verify existing offline environment without syncing
+make check-tools        # Verify uv and make are installed
+make lockfile-check     # Verify uv.lock is present and in sync with pyproject.toml
+make lint               # Run ruff linter across src/metesparser, tests, packages, scripts, and plugins
+make lint-fix           # Auto-fix ruff linting issues
+make format             # Format src/metesparser, tests, packages, scripts, and plugins with ruff
+make format-check       # Check formatter compliance (nonmutating)
+make quality            # Run lint + format-check (nonmutating)
+make type               # Run mypy across src/metesparser, packages/*/src, scripts, and plugins/*/scripts
+make test               # Run root pytest suite (95% coverage floor on src/metesparser)
+make test-packages      # Run composable package test suites (--no-cov --import-mode=importlib)
+make test-packages-cov  # Run package tests (-n auto, requires node) with 95% aggregate + per-package floor
+make test-plugin        # Run Claude plugin test suite (plugins/metesparser/tests)
+make test-fast          # Run fast root tests (-x -m "not slow" --no-cov -n auto)
+make test-cov           # Run root tests (-n auto) with HTML/terminal coverage report (htmlcov/index.html)
+make review-corpus      # Run reviewed deterministic pipeline fixtures without OCR
+make pre-commit         # lint-fix, format, tests (mutating; no type checks)
+make check              # lint, mutating format, type, and root tests
+make ci                 # Full CI lane: check-tools, lockfile-check, install-frozen, quality, type, test-cov, test-packages-cov, test-plugin, review-corpus
+make clean              # Remove .venv, build/dist artifacts, htmlcov, and caches
+make distclean          # clean plus .uv-cache and output/
 make test-dashboard-browser # Opt-in offline dashboard Chromium/Node checks
 make test-mapbox-browser    # Local map adapter/pinned SDK checks; no provider credentials
 make test-mapbox-live       # Separate explicit live-provider acceptance gate
 make plugin-build           # Build the Claude plugin ZIP and SHA-256 sidecar
 make chat-skill-build       # Build the standalone Claude chat Skill ZIP and SHA-256 sidecar
-make doctor        # Verify project dependencies and environment
+make doctor                 # Verify project dependencies, lockfile, and environment
 make run-extract PDF_FILE=deed.pdf   # End-to-end pipeline
 make run-verify CSV_FILE=calls.csv   # Closure and curve guardrails on produced calls
 ```
@@ -169,7 +205,7 @@ non_tangent,radial_bearing,notes,curve_type
 | 34 | Verification audit | `mp-verify` | `verify_closure(audit_context=)` | CheckResults + closure_summary in audit trail |
 | 35 | Run registry | `metesparser` | `RunManifest`, `get_prompt_versions()` | Git SHA prompt versioning, per-run JSON, compare-runs CLI |
 | 36 | Ground truth review packets | `metesparser` | `generate_review_html()`, `generate_all_packets()` | Self-contained HTML with traverse plot, call table, closure summary |
-| 37 | Pipeline orchestrator | `metesparser` | `Pipeline.run()` | Returns verification results and optional audit; export is separate |
+| 37 | Pipeline orchestrator | `metesparser` | `Pipeline.run()`, `Pipeline.run_detailed()` | Returns verification results / `PipelineResult` and optional audit; export is separate |
 | 38 | Cross-package imports | `metesparser` | `test_cross_package_imports.py` | Verifies all package public APIs |
 
 ## Debugging Closure Issues

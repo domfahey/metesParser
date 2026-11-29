@@ -18,6 +18,8 @@ from mp_verify.closure import verify_closure
 
 from tests.fixtures.parser_corpus import ROOT, keyed_sample_texts
 
+pytestmark = pytest.mark.slow
+
 BASELINE = ROOT / "tests" / "fixtures" / "sample_verification_baseline_main.json"
 
 _ROLE_POLICY = "two unheaded descriptions; roles inferred, blocked by the role policy"

@@ -10,22 +10,181 @@ function parseAngle(value, maximum = 360) {
   const text = String(value).trim(); let result;
   if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(text)) result = decimal(text);
   else {
-    const match = text.match(/^(\d+(?:\.\d+)?)\s*°\s*(?:(\d+(?:\.\d+)?)\s*['′]\s*(?:(\d+(?:\.\d+)?)\s*["″]\s*)?)?$/);
+    const match = text.match(/^(\d+(?:\.\d+)?)\s*[°º]\s*(?:(\d+(?:\.\d+)?)\s*['′’],?\s*|,\s*)?(?:(\d+(?:\.\d+)?)\s*["″”]\s*)?$/);
     if (!match) throw Error("Use decimal degrees or D° M′ S″.");
     const degrees = decimal(match[1]), minutes = decimal(match[2] || "0"), seconds = decimal(match[3] || "0");
-    if (minutes >= 60 || seconds >= 60 || (match[2] && !Number.isInteger(degrees)) || (match[3] && !Number.isInteger(minutes))) throw Error("DMS components are invalid.");
+    if (minutes >= 60 || seconds >= 60 || ((match[2] || match[3]) && !Number.isInteger(degrees)) || (match[3] && !Number.isInteger(minutes))) throw Error("DMS components are invalid.");
     result = degrees + minutes / 60 + seconds / 3600;
   }
   if (result < 0 || result > maximum) throw Error("Angle is outside the supported range."); return result;
 }
 function parseBearing(value) {
-  const match = String(value).trim().match(/^([NS])\s*(.*?)\s*([EW])$/i);
+  const match = String(value).trim().match(/^(North|South|N|S)\s*(.*?)\s*(East|West|E|W)$/i);
   if (!match) { const number = decimal(value); if (number < 0 || number >= 360) throw Error("Azimuth must be at least 0 and below 360 degrees."); return number; }
-  const angle = parseAngle(match[2], 90), north = match[1].toUpperCase() === "N", east = match[3].toUpperCase() === "E";
+  const angle = parseAngle(match[2], 90), north = match[1][0].toUpperCase() === "N", east = match[3][0].toUpperCase() === "E";
+  return (north ? (east ? angle : 360 - angle) : (east ? 180 - angle : 180 + angle)) % 360;
+}
+const QUADRANT_BEARING_RE = /^(North|South|N|S)\s*([0-8]?\d|90)[°º]\s*(?:([0-5]?\d)['′],?\s*|,\s*)?(?:([0-5]?\d(?:\.\d+)?)["″]\s*)?(East|West|E|W)$/i;
+function parseQuadrantBearing(value) {
+  if (typeof value !== "string") throw Error("Quadrant bearing must be a string.");
+  const match = value.trim().match(QUADRANT_BEARING_RE);
+  if (!match) throw Error("Use a quadrant bearing like N 45°30'15\" E.");
+  const degrees = Number(match[2]), minutes = match[3] ? Number(match[3]) : 0, seconds = match[4] ? Number(match[4]) : 0;
+  if (!Number.isFinite(degrees) || !Number.isFinite(minutes) || !Number.isFinite(seconds) || degrees > 90 || minutes >= 60 || seconds >= 60) {
+    throw Error("Quadrant bearing components are invalid.");
+  }
+  const angle = degrees + minutes / 60 + seconds / 3600;
+  if (angle > 90) throw Error("Quadrant bearing angle must not exceed 90 degrees.");
+  const north = match[1][0].toUpperCase() === "N", east = match[5][0].toUpperCase() === "E";
   return (north ? (east ? angle : 360 - angle) : (east ? 180 - angle : 180 + angle)) % 360;
 }
 const mod = value => ((value % 360) + 360) % 360;
 const residual = (a, b) => Math.abs(mod(a - b + 180) - 180);
+const STATED_LENGTH_HALF_UNIT_FT = 0.005;
+const STATED_ANGLE_HALF_UNIT_RAD = (0.5 / 3600) * Math.PI / 180;
+const STATED_MINUTE_HALF_UNIT_RAD = (30.0 / 3600) * Math.PI / 180;
+const WHOLE_MINUTE_SECONDS_EPS = 1e-6;
+const CURVE_ELEMENT_TOLERANCE_FT = 0.01;
+const TANGENT_CHORD_TOLERANCE_DEG = 1.5 / 3600;
+const TANGENT_CHORD_TOLERANCE_CAP_DEG = 0.1;
+const CARDINAL_CENTRES = {
+  north: [0.0, 67.5],
+  northeast: [45.0, 45.0],
+  east: [90.0, 67.5],
+  southeast: [135.0, 45.0],
+  south: [180.0, 67.5],
+  southwest: [225.0, 45.0],
+  west: [270.0, 67.5],
+  northwest: [315.0, 45.0],
+};
+const CARDINAL_ABBR = {ne: "northeast", nw: "northwest", se: "southeast", sw: "southwest"};
+function cardinalConflictsBearing(directionText, azimuth) {
+  if (!directionText || typeof azimuth !== "number" || !Number.isFinite(azimuth)) return false;
+  let word = String(directionText).trim().toLowerCase().replace(/(?:erly|wardly)$/, "");
+  word = CARDINAL_ABBR[word] || word;
+  const entry = CARDINAL_CENTRES[word];
+  if (!entry) return false;
+  const [centre, halfWidth] = entry;
+  const diff = Math.abs(mod(azimuth - centre + 180.0) - 180.0);
+  return diff > halfWidth + 1e-9;
+}
+function calculateDeltas(azimuthDeg, distanceFt) {
+  const a = azimuthDeg * Math.PI / 180;
+  return [distanceFt * Math.sin(a), distanceFt * Math.cos(a)];
+}
+function angleHalfUnitRad(angleDeg) {
+  const totalSeconds = Math.abs(angleDeg) * 3600.0;
+  const seconds = totalSeconds % 60.0;
+  const onWholeMinute = Math.min(seconds, 60.0 - seconds) <= WHOLE_MINUTE_SECONDS_EPS;
+  const modHour = totalSeconds % 3600.0;
+  const onWholeDegree = Math.min(modHour, 3600.0 - modHour) <= WHOLE_MINUTE_SECONDS_EPS;
+  if (onWholeMinute && !onWholeDegree) return STATED_MINUTE_HALF_UNIT_RAD;
+  return STATED_ANGLE_HALF_UNIT_RAD;
+}
+function arcLengthToleranceFt(radiusFt, deltaDeg) {
+  const tol = radiusFt * angleHalfUnitRad(deltaDeg)
+    + STATED_LENGTH_HALF_UNIT_FT * Math.abs(deltaDeg * Math.PI / 180)
+    + STATED_LENGTH_HALF_UNIT_FT;
+  return Math.max(tol, CURVE_ELEMENT_TOLERANCE_FT);
+}
+function chordLengthToleranceFt(radiusFt, deltaDeg, deltaErrorRad) {
+  const half = (deltaDeg * Math.PI / 180) / 2.0;
+  const tol = radiusFt * Math.abs(Math.cos(half)) * deltaErrorRad
+    + 2.0 * Math.abs(Math.sin(half)) * STATED_LENGTH_HALF_UNIT_FT
+    + STATED_LENGTH_HALF_UNIT_FT;
+  return Math.max(tol, CURVE_ELEMENT_TOLERANCE_FT);
+}
+function tangentChordToleranceDeg(deltaErrorRad, deflectionErrorRad) {
+  const tol = (deflectionErrorRad * 180 / Math.PI) + (deltaErrorRad * 180 / Math.PI) / 2.0;
+  return Math.min(Math.max(tol, TANGENT_CHORD_TOLERANCE_DEG), TANGENT_CHORD_TOLERANCE_CAP_DEG);
+}
+function hasCurveEvidence(call) {
+  return Boolean(
+    call.curve_dir || call.curve_type || call.non_tangent || call.radial_bearing || call.chord_bearing
+    || [call.radius_ft, call.delta_deg, call.arc_length_ft, call.chord_length_ft].some(v => v !== null && v !== undefined)
+  );
+}
+function isLockedCurveBearing(call) {
+  return Boolean(call && hasCurveEvidence(call) && (call.non_tangent || call.chord_bearing || call.radial_bearing));
+}
+function resolveCircularArc(call) {
+  const unsupportedMsg = "Browser geometry supports complete straight and circular-arc boundaries only. Review exceptions, meanders, indefinite, or incomplete curve calls in the canonical engine.";
+  const rawType = call.curve_type === null || call.curve_type === undefined ? "" : String(call.curve_type).trim().toLowerCase();
+  if (rawType !== "" && rawType !== "circular" && rawType !== "simple") throw Error(unsupportedMsg);
+  if (call.curve_dir !== "left" && call.curve_dir !== "right") throw Error(unsupportedMsg);
+  if (typeof call.radius_ft !== "number" || !Number.isFinite(call.radius_ft) || call.radius_ft <= 0) throw Error(unsupportedMsg);
+  const hasDelta = call.delta_deg !== null && call.delta_deg !== undefined;
+  const hasArc = call.arc_length_ft !== null && call.arc_length_ft !== undefined;
+  const hasChordLen = call.chord_length_ft !== null && call.chord_length_ft !== undefined;
+  if (hasDelta && (typeof call.delta_deg !== "number" || !Number.isFinite(call.delta_deg))) throw Error(unsupportedMsg);
+  if (hasArc && (typeof call.arc_length_ft !== "number" || !Number.isFinite(call.arc_length_ft))) throw Error(unsupportedMsg);
+  if (hasChordLen && (typeof call.chord_length_ft !== "number" || !Number.isFinite(call.chord_length_ft))) throw Error(unsupportedMsg);
+  let sweepDeg, deltaRad, arcFt, deltaErrorRad;
+  if (hasDelta) {
+    if (call.delta_deg <= 0 || call.delta_deg >= 360) throw Error(unsupportedMsg);
+    sweepDeg = call.delta_deg;
+    deltaRad = sweepDeg * Math.PI / 180;
+    arcFt = call.radius_ft * deltaRad;
+    deltaErrorRad = angleHalfUnitRad(sweepDeg);
+  } else if (hasArc) {
+    if (call.arc_length_ft <= 0) throw Error(unsupportedMsg);
+    deltaRad = call.arc_length_ft / call.radius_ft;
+    sweepDeg = deltaRad * 180 / Math.PI;
+    if (!Number.isFinite(sweepDeg) || sweepDeg <= 0 || sweepDeg >= 360) throw Error(unsupportedMsg);
+    arcFt = call.arc_length_ft;
+    deltaErrorRad = STATED_LENGTH_HALF_UNIT_FT / call.radius_ft + Math.abs(call.arc_length_ft) * STATED_LENGTH_HALF_UNIT_FT / (call.radius_ft * call.radius_ft);
+  } else {
+    throw Error(unsupportedMsg);
+  }
+  const chordFt = 2 * call.radius_ft * Math.sin(deltaRad / 2);
+  if (hasDelta && hasArc && (call.arc_length_ft <= 0 || Math.abs(call.arc_length_ft - arcFt) > arcLengthToleranceFt(call.radius_ft, sweepDeg))) throw Error("Inconsistent stated circular arc length.");
+  if (hasChordLen && (call.chord_length_ft <= 0 || Math.abs(call.chord_length_ft - chordFt) > chordLengthToleranceFt(call.radius_ft, sweepDeg, deltaErrorRad))) throw Error("Inconsistent stated circular chord length.");
+  const hasCourseAz = call.bearing_azimuth_deg_from_north !== null && call.bearing_azimuth_deg_from_north !== undefined;
+  if (hasCourseAz && (typeof call.bearing_azimuth_deg_from_north !== "number" || !Number.isFinite(call.bearing_azimuth_deg_from_north))) throw Error(unsupportedMsg);
+  const courseAz = hasCourseAz ? call.bearing_azimuth_deg_from_north : null;
+  const chordAz = call.chord_bearing !== null && call.chord_bearing !== undefined ? parseQuadrantBearing(call.chord_bearing) : null;
+  const radialAz = call.radial_bearing !== null && call.radial_bearing !== undefined ? parseQuadrantBearing(call.radial_bearing) : null;
+  const sign = call.curve_dir === "right" ? 1 : -1;
+  const radialImplied = radialAz !== null ? mod(radialAz - sign * 90.0) : null;
+  if (courseAz === null && chordAz !== null && call.direction_text && cardinalConflictsBearing(call.direction_text, chordAz)) throw Error("Incomplete or conflicting curve cardinal direction.");
+  if (!call.non_tangent && courseAz !== null && chordAz !== null) {
+    let deflection = mod(chordAz - courseAz + 180.0) - 180.0;
+    if (call.curve_dir === "left") deflection = -deflection;
+    if (deflection <= 0.0) throw Error("Chord bearing is not on the stated curve side of the tangent.");
+    const deflErrorRad = angleHalfUnitRad(courseAz) + angleHalfUnitRad(chordAz);
+    if (hasChordLen) {
+      const expectedChord = 2.0 * call.radius_ft * Math.sin(deflection * Math.PI / 180);
+      if (Math.abs(call.chord_length_ft - expectedChord) > chordLengthToleranceFt(call.radius_ft, 2.0 * deflection, 2.0 * deflErrorRad)) throw Error("Inconsistent curve tangent, chord bearing and chord length.");
+    }
+    if (Math.abs(deflection - sweepDeg / 2.0) > tangentChordToleranceDeg(deltaErrorRad, deflErrorRad)) throw Error("Inconsistent curve tangent, chord bearing and central angle.");
+  }
+  if (call.non_tangent && radialImplied !== null && chordAz !== null) {
+    const chordIn = mod(chordAz - sign * sweepDeg / 2.0);
+    const errRad = angleHalfUnitRad(radialImplied) + angleHalfUnitRad(chordIn);
+    if (residual(radialImplied, chordIn) > tangentChordToleranceDeg(deltaErrorRad, errRad)) throw Error("Inconsistent non-tangent radial and chord bearings.");
+  }
+  if (!call.non_tangent && courseAz !== null && radialImplied !== null) {
+    const errRad = angleHalfUnitRad(radialImplied) + angleHalfUnitRad(courseAz);
+    if (residual(radialImplied, courseAz) > tangentChordToleranceDeg(deltaErrorRad, errRad)) throw Error("Inconsistent curve tangent and radial bearings.");
+  }
+  let startTangent, chordMoveAz;
+  if (chordAz !== null) {
+    startTangent = mod(chordAz - sign * sweepDeg / 2.0);
+    chordMoveAz = chordAz;
+  } else if (call.non_tangent) {
+    if (radialImplied === null) throw Error("Non-tangent curve requires chord_bearing or radial_bearing.");
+    startTangent = radialImplied;
+    chordMoveAz = mod(startTangent + sign * sweepDeg / 2.0);
+  } else {
+    if (courseAz === null) throw Error("Complete finite bearings and positive distances are required.");
+    startTangent = mod(courseAz);
+    chordMoveAz = mod(startTangent + sign * sweepDeg / 2.0);
+  }
+  const [dx, dy] = calculateDeltas(chordMoveAz, chordFt);
+  const [cdx, cdy] = calculateDeltas(startTangent + sign * 90.0, call.radius_ft);
+  const segAreaDoubled = (call.curve_dir === "left" ? 1 : -1) * call.radius_ft * call.radius_ft * (deltaRad - Math.sin(deltaRad));
+  return {kind: "arc", radiusFt: call.radius_ft, sweepDeg, curveDir: call.curve_dir, startTangent, endTangent: mod(startTangent + sign * sweepDeg), chordFt, arcFt, dx, dy, cdx, cdy, segAreaDoubled};
+}
 function relativeHeadings(description) {
   const ids = description.courses.map(c => c.course_id), graph = new Map(ids.map(id => [id, []])); let ambiguous = false;
   const angles = new Map();
@@ -61,25 +220,75 @@ function relativeHeadings(description) {
   return {headings: ids.map(id => headings.get(id)), angleSum};
 }
 function calculateScenario(calculation, calls) {
-  let headings, distances, angleSum = null, origin = [0, 0];
+  let courses, angleSum = null, origin = [0, 0], hasCurves = false;
+  const unsupportedMsg = "Browser geometry supports complete straight and circular-arc boundaries only. Review exceptions, meanders, indefinite, or incomplete curve calls in the canonical engine.";
   if (calculation.method === "relative") {
     const description = calculation.relative; if (!description) throw Error("Relative input is unavailable.");
-    ({headings, angleSum} = relativeHeadings(description)); origin = description.frame.origin;
-    distances = description.courses.map(course => { const call = calls.find(c => c.id === course.course_id); if (!call) throw Error("Missing relative course mapping."); return call.call && call.call.distance_ft; });
+    const rel = relativeHeadings(description); angleSum = rel.angleSum; origin = description.frame.origin;
+    courses = description.courses.map((course, index) => {
+      const item = calls.find(c => c.id === course.course_id);
+      if (!item) throw Error("Missing relative course mapping.");
+      const c = item.call;
+      if (!c || c.is_exception || c.is_meander || c.is_indefinite || hasCurveEvidence(c)) throw Error(unsupportedMsg);
+      const d = c.distance_ft, h = rel.headings[index];
+      if (typeof d !== "number" || !Number.isFinite(d) || d <= 0 || typeof h !== "number" || !Number.isFinite(h)) throw Error("Complete finite bearings and positive distances are required.");
+      const [dx, dy] = calculateDeltas(h, d);
+      return {kind: "line", callId: item.id ?? null, heading: h, lengthFt: d, dx, dy, segAreaDoubled: 0};
+    });
   } else {
     const active = calls.filter(c => !(c.call && c.call.is_tie_in));
-    if (active.some(c => !c.call || c.call.curve_dir || c.call.curve_type || c.call.is_exception || c.call.is_meander || c.call.is_indefinite || c.call.non_tangent || [c.call.radius_ft,c.call.delta_deg,c.call.arc_length_ft,c.call.chord_length_ft].some(v => v !== null && v !== undefined))) throw Error("Browser geometry supports complete straight boundaries only. Review curves, exceptions, meanders and indefinite calls in the canonical engine.");
-    headings = active.map(c => c.call.bearing_azimuth_deg_from_north); distances = active.map(c => c.call.distance_ft);
+    if (active.some(c => !c.call || c.call.is_exception || c.call.is_meander || c.call.is_indefinite)) throw Error(unsupportedMsg);
+    courses = active.map(item => {
+      const c = item.call;
+      if (hasCurveEvidence(c)) {
+        hasCurves = true;
+        return {...resolveCircularArc(c), callId: item.id ?? null};
+      }
+      const d = c.distance_ft, h = c.bearing_azimuth_deg_from_north;
+      if (typeof d !== "number" || !Number.isFinite(d) || d <= 0 || typeof h !== "number" || !Number.isFinite(h)) throw Error("Complete finite bearings and positive distances are required.");
+      const [dx, dy] = calculateDeltas(h, d);
+      return {kind: "line", callId: item.id ?? null, heading: h, lengthFt: d, dx, dy, segAreaDoubled: 0};
+    });
   }
-  if (distances.length < 3 || distances.some(d => typeof d !== "number" || !Number.isFinite(d) || d <= 0) || headings.some(h => typeof h !== "number" || !Number.isFinite(h))) throw Error("Complete finite bearings and positive distances are required.");
-  const points = [[0, 0]], deltas = []; let x = 0, y = 0, area = 0, perimeter = 0;
-  distances.forEach((distance, index) => { const a = headings[index] * Math.PI / 180, dx = distance * Math.sin(a), dy = distance * Math.cos(a); deltas.push([dx, dy]); x += dx; y += dy; points.push([x, y]); perimeter += distance; });
+  if (courses.length < (hasCurves ? 1 : 3)) throw Error("Complete finite bearings and positive distances are required.");
+  const points = [[0, 0]], deltas = [], headings = []; let x = 0, y = 0, area = 0, curvedArea = 0, perimeter = 0;
+  courses.forEach(course => {
+    deltas.push([course.dx, course.dy]);
+    headings.push(course.kind === "arc" ? course.startTangent : course.heading);
+    x += course.dx; y += course.dy; points.push([x, y]);
+    perimeter += course.kind === "arc" ? course.arcFt : course.lengthFt;
+    curvedArea += course.segAreaDoubled;
+  });
   for (let i = 0; i < points.length - 1; i++) area += points[i][0] * points[i + 1][1] - points[i + 1][0] * points[i][1];
-  const gap = Math.hypot(x, y), translated = points.map(p => [p[0] + origin[0], p[1] + origin[1]]), tolerance = Math.min(1e-6, Math.min(...distances) * 1e-6);
-  if (![x, y, gap, perimeter, area, ...translated.flat()].every(Number.isFinite)) throw Error("Geometry exceeds the finite numerical range.");
+  const gap = Math.hypot(x, y), translated = points.map(p => [p[0] + origin[0], p[1] + origin[1]]);
+  const minLen = Math.min(...courses.map(c => c.kind === "arc" ? c.arcFt : c.lengthFt));
+  const tolerance = Math.min(1e-6, minLen * 1e-6);
+  const segments = courses.map((course, i) => {
+    const start = translated[i], end = translated[i + 1];
+    if (course.kind === "arc") {
+      return {
+        kind: "arc",
+        call_id: course.callId,
+        start,
+        end,
+        center: [start[0] + course.cdx, start[1] + course.cdy],
+        radius_ft: course.radiusFt,
+        sweep_deg: course.sweepDeg,
+        curve_dir: course.curveDir,
+        start_tangent_deg: course.startTangent,
+        end_tangent_deg: course.endTangent,
+        chord_length_ft: course.chordFt,
+        length_ft: course.arcFt,
+        large_arc_flag: course.sweepDeg > 180 ? 1 : 0,
+        sweep_flag: course.curveDir === "right" ? 1 : 0,
+      };
+    }
+    return {kind: "line", call_id: course.callId, start, end, length_ft: course.lengthFt};
+  });
+  if (![x, y, gap, perimeter, area, curvedArea, ...translated.flat(), ...segments.flatMap(s => s.kind === "arc" ? s.center : [])].every(Number.isFinite)) throw Error("Geometry exceeds the finite numerical range.");
   translated.forEach((p, i) => { if (Math.max(Math.abs((p[0] - origin[0]) - points[i][0]), Math.abs((p[1] - origin[1]) - points[i][1])) > tolerance) throw Error("Origin loses local coordinate precision."); if (i && Math.max(Math.abs(p[0] - translated[i-1][0] - deltas[i-1][0]), Math.abs(p[1] - translated[i-1][1] - deltas[i-1][1])) > tolerance) throw Error("Translated coordinates lose course precision."); });
   const precision = gap ? perimeter / gap : null;
-  return {points: translated, headings, deltas, misclosure_ft: gap, misclosure_x_ft: x, misclosure_y_ft: y, perimeter_ft: perimeter, area_sq_ft: Math.abs(area)/2, precision_denominator: Number.isFinite(precision) ? precision : null, stated_angle_sum_deg: angleSum, expected_angle_sum_deg: (distances.length - 2) * 180, computed_closing_angle_deg: calculation.method === "relative" ? mod(180 - (calculation.relative.frame.orientation === "cw" ? 1 : -1) * (headings[0] - headings.at(-1))) : null};
+  return {points: translated, headings, deltas, segments, misclosure_ft: gap, misclosure_x_ft: x, misclosure_y_ft: y, perimeter_ft: perimeter, area_sq_ft: Math.abs(area + curvedArea)/2, precision_denominator: Number.isFinite(precision) ? precision : null, stated_angle_sum_deg: angleSum, expected_angle_sum_deg: hasCurves ? null : (courses.length - 2) * 180, computed_closing_angle_deg: calculation.method === "relative" ? mod(180 - (calculation.relative.frame.orientation === "cw" ? 1 : -1) * (headings[0] - headings.at(-1))) : null};
 }
 function accurateSum(values) {
   let total = 0, correction = 0;
@@ -134,7 +343,7 @@ function scenePoints(points, placement, nativeUnits = "unknown_ft", sceneUnits =
   const a = mod(placement.rotation_deg) * Math.PI/180, c = Math.cos(a), s = Math.sin(a);
   return points.map(([x,y]) => [(c*x+s*y)*factor+placement.translation[0],(-s*x+c*y)*factor+placement.translation[1]]);
 }
-const DashboardMath = deepFreeze({scenePoints, decimal, parseAngle, parseBearing, relativeHeadings, calculateScenario, diagnoseScenario});
+const DashboardMath = deepFreeze({scenePoints, decimal, parseAngle, parseBearing, parseQuadrantBearing, relativeHeadings, calculateScenario, diagnoseScenario});
 if (typeof module !== "undefined" && module.exports) module.exports = DashboardMath;
 if (typeof document !== "undefined") {
   const baseline = deepFreeze(JSON.parse(document.getElementById("dashboard-data").textContent));
@@ -202,9 +411,13 @@ if (typeof document !== "undefined") {
     const preset = bundle.scenarios.find(s => s.id === scenarioSelect.value); let unsupported = "";
     if (preset) for (const edit of preset.edits) {
       const item = working.find(c => c.id === edit.call_id); if (!item || !item.call) { unsupported = "Scenario targets an unresolved recorded call."; continue; }
-      if (edit.distance_ft !== null && edit.distance_ft !== undefined) item.call.distance_ft = edit.distance_ft;
+      if (edit.distance_ft !== null && edit.distance_ft !== undefined) {
+        if (hasCurveEvidence(item.call)) unsupported = "Curve dimension edits require the structured call editor.";
+        else item.call.distance_ft = edit.distance_ft;
+      }
       if (edit.bearing_azimuth_deg_from_north !== null && edit.bearing_azimuth_deg_from_north !== undefined) {
         if (selectedCalculation.method === "relative") unsupported = "A recorded-bearing substitution cannot establish a local angular constraint.";
+        else if (isLockedCurveBearing(item.call)) unsupported = "Non-tangent, chord-oriented, or radial-oriented curve bearing edits require the structured call editor.";
         else item.call.bearing_azimuth_deg_from_north = edit.bearing_azimuth_deg_from_north;
       }
       if (edit.interior_angle_deg !== null && edit.interior_angle_deg !== undefined) {
@@ -219,7 +432,18 @@ if (typeof document !== "undefined") {
     for (const edit of saved.edits.filter(e => e.occurrence_id === selectedCalculation.occurrence_id)) {
       if (edit.structured_input) { unsupported='Structured call edits are retained exactly. Download the draft for fresh shared geometry and a revision view.'; continue; }
       if (edit.action === 'remove') { unsupported = 'A course removal is retained in this draft. Publish the revision to regenerate its geometry.'; continue; }
-      if (edit.raw_fields.interior_angle_deg !== undefined) {
+      const item = working.find(c => c.id === edit.call_id);
+      if (item && item.call && edit.raw_fields) {
+        if (edit.raw_fields.distance_ft !== undefined && hasCurveEvidence(item.call)) {
+          unsupported = "Curve edits require the structured call editor.";
+          continue;
+        }
+        if (edit.raw_fields.bearing_azimuth_deg_from_north !== undefined && isLockedCurveBearing(item.call)) {
+          unsupported = "Curve edits require the structured call editor.";
+          continue;
+        }
+      }
+      if (edit.raw_fields && edit.raw_fields.interior_angle_deg !== undefined) {
         const matches = selectedCalculation.relative ? selectedCalculation.relative.constraints.filter(c => c.to_course === edit.call_id && c.kind === 'interior') : [];
         try { if (matches.length !== 1) throw Error('No unique sourced interior constraint for this draft.'); matches[0].angle_deg = parseAngle(edit.raw_fields.interior_angle_deg); }
         catch (error) { unsupported = error.message; }
@@ -246,15 +470,30 @@ if (typeof document !== "undefined") {
       fields.forEach(([cell, field, value, label]) => {
         if (!item.call || (field === "bearing_azimuth_deg_from_north" && selectedCalculation.method === "relative")) { cell.textContent = field === "bearing_azimuth_deg_from_north" ? (item.call && item.call.bearing_azimuth_deg_from_north !== null ? `Recorded ${item.call.bearing_azimuth_deg_from_north}°; local heading derived separately` : "Local heading derived; recorded bearing remains unknown") : "Unresolved"; return; }
         const input = document.createElement("input"); input.value = drafts.raw(item.id,field) ?? (value === null ? "" : value); input.setAttribute("aria-label", `${item.id}: ${label}`); input.dataset.field = field; input.dataset.index = index; const original = bundle.calls.find(c => c.id === item.id).call[field];
-        if(useStructured){input.disabled=true;input.title='Use the structured call editor for this draft.';}
-        const readInput = () => {
-          try { const number = field === "distance_ft" ? decimal(input.value) : parseBearing(input.value); if (field === "distance_ft" && number <= 0) throw Error("Distance must be positive."); item.call[field] = number; input.setAttribute("aria-invalid", "false"); input.classList.toggle("edited", number !== original); input.title = ""; }
-          catch (error) { input.setAttribute("aria-invalid", "true"); input.title = error.message; }
-        };
-        readInput(); input.addEventListener("input", () => {
-          drafts.setField(draftIdentity(item),field,input.value); draftStatus(); readInput();
-          recompute();
-        }); cell.append(input);
+        const isCurve = hasCurveEvidence(item.call);
+        const disabledTitle = useStructured
+          ? "Use the structured call editor for this draft."
+          : isCurve && field === "distance_ft"
+            ? "Edit curve dimensions in the structured call editor."
+            : field === "bearing_azimuth_deg_from_north" && isLockedCurveBearing(item.call)
+              ? "Edit non-tangent or chord-oriented curve bearings in the structured call editor."
+              : "";
+        if (disabledTitle) {
+          input.disabled = true; input.title = disabledTitle; input.setAttribute("aria-invalid", "false");
+        } else {
+          const readInput = () => {
+            if (field === "bearing_azimuth_deg_from_north" && String(input.value).trim() === "" && original === null && item.call && (item.call.chord_bearing || item.call.radial_bearing)) {
+              item.call[field] = null; input.setAttribute("aria-invalid", "false"); input.classList.remove("edited"); input.title = ""; return;
+            }
+            try { const number = field === "distance_ft" ? decimal(input.value) : parseBearing(input.value); if (field === "distance_ft" && number <= 0) throw Error("Distance must be positive."); item.call[field] = number; input.setAttribute("aria-invalid", "false"); input.classList.toggle("edited", number !== original); input.title = ""; }
+            catch (error) { input.setAttribute("aria-invalid", "true"); input.title = error.message; }
+          };
+          readInput(); input.addEventListener("input", () => {
+            drafts.setField(draftIdentity(item),field,input.value); draftStatus(); readInput();
+            recompute();
+          });
+        }
+        cell.append(input);
       });
       row.append(distanceCell, bearingCell, text("td", item.stated_angle_text || "Not stated"), text("td", "—"), text("td", "—")); body.append(row);
     });
@@ -303,23 +542,50 @@ if (typeof document !== "undefined") {
     try {
       if (scenarioIssue) throw Error(scenarioIssue); if (byId("call-body").querySelector('[aria-invalid="true"]')) throw Error("Correct the highlighted invalid input before calculating.");
       const result = calculateScenario(selectedCalculation, working);
-      byId("scenario-status").textContent = `Browser advisory · ${selectedCalculation.method === "relative" ? "explicit local-angle constraints" : "straight recorded bearings"} · ${selectedCalculation.frame.name} · not engine verification`;
+      const hasCurves = Array.isArray(result.segments) && result.segments.some(s => s.kind === "arc");
+      byId("scenario-status").textContent = `Browser advisory · ${selectedCalculation.method === "relative" ? "explicit local-angle constraints" : hasCurves ? "straight and circular-arc courses" : "straight recorded bearings"} · ${selectedCalculation.frame.name} · not engine verification`;
       const local = selectedCalculation.frame.basis === "arbitrary_local";
       [["Misclosure (ft)",result.misclosure_ft],[local ? "Local ΔX (ft)" : "ΔE (ft)",result.misclosure_x_ft],[local ? "Local ΔY (ft)" : "ΔN (ft)",result.misclosure_y_ft],["Perimeter (ft)",result.perimeter_ft],["Provisional area (sq ft)",result.area_sq_ft],["Angle sum (degrees)",result.stated_angle_sum_deg]].forEach(([label, value]) => { const node = document.createElement("div"); node.className = "metric"; node.append(text("strong", fmt(value)), text("span", label)); metrics.append(node); });
       const precision = document.createElement("div"); precision.className = "metric"; precision.append(text("strong", result.precision_denominator === null ? "Unavailable / unbounded" : `1:${fmt(result.precision_denominator, 0)}`), text("span", "Precision denominator")); metrics.append(precision);
       const closing = selectedCalculation.relative ? selectedCalculation.relative.constraints.filter(c => c.to_course === selectedCalculation.relative.courses[0].course_id) : [];
-      byId("closing-angle-detail").append(text("p", `Stated closing relation: ${closing.length ? closing.map(c => `${c.kind}: ${c.angle_deg === null ? "angle not numeric" : fmt(c.angle_deg) + "°"} — ${c.source.quote}`).join("; ") : "Not supplied"}`), text("p", `Computed heading-based closing angle: ${fmt(result.computed_closing_angle_deg)}${result.computed_closing_angle_deg === null ? "" : "°"}. Expected complete angle sum: ${fmt(result.expected_angle_sum_deg)}°.`));
+      byId("closing-angle-detail").append(text("p", `Stated closing relation: ${closing.length ? closing.map(c => `${c.kind}: ${c.angle_deg === null ? "angle not numeric" : fmt(c.angle_deg) + "°"} — ${c.source.quote}`).join("; ") : "Not supplied"}`), text("p", `Computed heading-based closing angle: ${fmt(result.computed_closing_angle_deg)}${result.computed_closing_angle_deg === null ? "" : "°"}. Expected complete angle sum: ${fmt(result.expected_angle_sum_deg)}${result.expected_angle_sum_deg === null ? "" : "°"}.`));
       const active = working.filter(c => !(c.call && c.call.is_tie_in));
       working.forEach((item, index) => { const j = active.findIndex(c => c.id === item.id), cells = byId("call-body").rows[index].cells; cells[5].textContent = j >= 0 ? fmt(result.headings[j]) + "°" : "Tie-in excluded"; cells[6].textContent = j >= 0 ? `${fmt(result.deltas[j][0])} / ${fmt(result.deltas[j][1])}` : "—"; });
       plot(result); enhanceRecordPlot(result);
     } catch (error) { enhanceRecordPlot(null); byId("scenario-status").textContent = `Unresolved browser scenario: ${error.message}`; [...byId("call-body").rows].forEach(row => { row.cells[5].textContent = "—"; row.cells[6].textContent = "—"; }); }
   }
+  function arcSamples(segment, count = 24) {
+    const [sx, sy] = segment.start, [cx, cy] = segment.center, dirSign = segment.curve_dir === "left" ? 1 : -1;
+    const startAngle = Math.atan2(sy - cy, sx - cx), totalRad = (segment.sweep_deg * Math.PI / 180) * dirSign, samples = [];
+    for (let k = 1; k < count; k++) {
+      const a = startAngle + totalRad * (k / count);
+      samples.push([cx + segment.radius_ft * Math.cos(a), cy + segment.radius_ft * Math.sin(a)]);
+    }
+    return samples;
+  }
   function plot(result) {
-    const svg = byId("plot"), ns = "http://www.w3.org/2000/svg", points = result.points;
-    const xs = points.map(p => p[0]), ys = points.map(p => p[1]), minX = Math.min(...xs), maxY = Math.max(...ys), width = Math.max(...xs) - minX, height = maxY - Math.min(...ys), scale = 260 / Math.max(width, height, 1);
+    const svg = byId("plot"), ns = "http://www.w3.org/2000/svg", points = result.points, segments = result.segments || [];
+    const boundPoints = [...points];
+    for (const seg of segments) if (seg.kind === "arc") boundPoints.push(...arcSamples(seg));
+    const xs = boundPoints.map(p => p[0]), ys = boundPoints.map(p => p[1]), minX = Math.min(...xs), maxY = Math.max(...ys), width = Math.max(...xs) - minX, height = maxY - Math.min(...ys), scale = 260 / Math.max(width, height, 1);
     const convert = p => [60 + (p[0] - minX) * scale, 35 + (maxY - p[1]) * scale];
     const add = (tag, attributes) => { const node = document.createElementNS(ns, tag); Object.entries(attributes).forEach(([key, value]) => node.setAttribute(key, value)); svg.append(node); return node; };
-    add("polyline", {points: points.map(p => convert(p).join(",")).join(" "), class: "boundary"});
+    if (segments.some(s => s.kind === "arc")) {
+      const firstPt = convert(segments[0].start);
+      const parts = [`M ${firstPt[0]} ${firstPt[1]}`];
+      for (const seg of segments) {
+        const endPt = convert(seg.end);
+        if (seg.kind === "arc") {
+          const r = seg.radius_ft * scale;
+          parts.push(`A ${r} ${r} 0 ${seg.large_arc_flag} ${seg.sweep_flag} ${endPt[0]} ${endPt[1]}`);
+        } else {
+          parts.push(`L ${endPt[0]} ${endPt[1]}`);
+        }
+      }
+      add("path", {d: parts.join(" "), class: "boundary"});
+    } else {
+      add("polyline", {points: points.map(p => convert(p).join(",")).join(" "), class: "boundary"});
+    }
     const first = convert(points[0]), last = convert(points.at(-1)); add("line", {x1: last[0], y1: last[1], x2: first[0], y2: first[1], class: "gap"});
     points.slice(0,-1).forEach((p, i) => { const [x,y] = convert(p); add("circle", {cx:x,cy:y,r:3}); add("text", {x:x+6,y:y-6}).textContent = i === 0 ? "POB / 1" : String(i+1); });
     add("text", {x:12,y:325}).textContent = selectedCalculation.frame.basis === "arbitrary_local" ? "↑ Local +Y · arbitrary frame" : "↑ Local +Y · recorded bearing basis; geographic north unestablished";
@@ -331,10 +597,18 @@ if (typeof document !== "undefined") {
     const preset = bundle.scenarios.find(s => s.id === scenarioSelect.value);
     if (preset) for (const edit of preset.edits) {
       const item = bundle.calls.find(c => c.id === edit.call_id); if (!item) continue;
+      const lockedDistance = Boolean(item.call && hasCurveEvidence(item.call));
+      const lockedBearing = Boolean(item.call && isLockedCurveBearing(item.call));
+      let wroteField = false;
       for (const field of ['distance_ft','bearing_azimuth_deg_from_north','interior_angle_deg']) {
-        if (edit[field] !== null && edit[field] !== undefined) drafts.setField(draftIdentity(item),field,String(edit[field]));
+        if (field === 'distance_ft' && lockedDistance) continue;
+        if (field === 'bearing_azimuth_deg_from_north' && lockedBearing) continue;
+        if (edit[field] !== null && edit[field] !== undefined) {
+          drafts.setField(draftIdentity(item),field,String(edit[field]));
+          wroteField = true;
+        }
       }
-      drafts.setContext(draftIdentity(item),edit.rationale,edit.evidence_ids);
+      if (wroteField) drafts.setContext(draftIdentity(item),edit.rationale,edit.evidence_ids);
     }
     draftStatus(); applyPreset();
   });
@@ -389,9 +663,28 @@ if (typeof document !== "undefined") {
     if (result) {
       const placement = baseline.plots.placements.find(p => p.calculation_id === selector.value && p.status !== 'unplaced');
       const scene = placement && bundle.scenes.find(s => s.id === placement.scene_id);
-      const points = scenePoints(result.points, placement, selectedCalculation.frame.foot_definition || 'unknown_ft', scene ? scene.units : 'unknown_ft');
+      const nativeUnits = selectedCalculation.frame.foot_definition || 'unknown_ft', sceneUnits = scene ? scene.units : 'unknown_ft';
+      const points = scenePoints(result.points, placement, nativeUnits, sceneUnits);
       const path = document.createElementNS('http://www.w3.org/2000/svg','path'); path.classList.add('scenario-course');
-      path.setAttribute('d', points.map((p,i) => `${i ? 'L':'M'} ${p[0]} ${-p[1]}`).join(' ')); layer.append(path);
+      const segments = result.segments || [];
+      let d;
+      if (segments.some(s => s.kind === 'arc')) {
+        const parts = [`M ${points[0][0]} ${-points[0][1]}`];
+        segments.forEach((seg, i) => {
+          const s = points[i], e = points[i + 1];
+          if (seg.kind === 'arc') {
+            const c = scenePoints([seg.center], placement, nativeUnits, sceneUnits)[0];
+            const r = Math.hypot(s[0] - c[0], s[1] - c[1]);
+            parts.push(`A ${r} ${r} 0 ${seg.large_arc_flag} ${seg.sweep_flag} ${e[0]} ${-e[1]}`);
+          } else {
+            parts.push(`L ${e[0]} ${-e[1]}`);
+          }
+        });
+        d = parts.join(' ');
+      } else {
+        d = points.map((p,i) => `${i ? 'L':'M'} ${p[0]} ${-p[1]}`).join(' ');
+      }
+      path.setAttribute('d', d); layer.append(path);
       layer.dataset.baselineGeometryHash = baseline.plots.geometries.find(g=>g.calculation_id===selector.value).geometry_hash;
       layer.dataset.scenarioId = scenarioSelect.value || 'browser-working-copy';
       layer.dataset.rotation = placement ? placement.rotation_deg : 0;

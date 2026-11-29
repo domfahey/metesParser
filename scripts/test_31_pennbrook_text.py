@@ -20,7 +20,7 @@ Number 47, 120 feet to a point in the Southerly line of Pennbrook Drive and plac
 """
 
 
-def main():
+def main() -> None:
     print("=" * 80)
     print("31 PENNBROOK LEGAL DESCRIPTION - EXTRACTION TEST")
     print("=" * 80)

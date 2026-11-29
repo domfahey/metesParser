@@ -60,7 +60,7 @@ Other directories:
 
 ### When Modifying Code
 1. Modify the package code (e.g., `packages/mp-parse/`)
-2. In `src/metesparser/`, `call_extractor.py`, `closure_checker.py`, `csv_builder.py` and `text_parser.py` are facades over the packages via `package_bridge.py` (no manual sync). Only `models.py` (vs `mp_models`), `bearing_converter.py` (vs `mp_bearing`), `audit_reporter.py` (vs `mp_export`), and `pdf_processor.py`/`llm_clients.py`/`llm_cache.py` (vs `mp_ocr`) hold their own logic; mirror changes there by hand. For shared review features, extend the facade rather than duplicating the implementation
+2. In `src/metesparser/`, `call_extractor.py`, `closure_checker.py`, `csv_builder.py`, `text_parser.py`, `bearing_converter.py`, `audit_reporter.py`, `pdf_processor.py`, `llm_clients.py`, and `llm_cache.py` are facades or subclasses over the packages (with `package_bridge.py` converting models where needed; no manual logic sync). Only `models.py` (vs `mp_models`) holds independent monolith model definitions that must be mirrored by hand. For shared review features, extend the facade rather than duplicating the implementation
 3. Run per-package tests: `uv run pytest packages/mp-parse/tests/ -v --no-cov`
 4. Run cross-package import verification: `uv run pytest tests/unit/test_cross_package_imports.py -v --no-cov`
 
@@ -82,7 +82,7 @@ The Claude plugin is an instruction layer over the shared packages. Its [catalog
 
 **Revisions** — [contract](plugins/metesparser/references/revisions.md)
 - Save exact raw drafts separately from parsed or last-valid geometry; preserve source/document/tract/call identities; publish immutable revisions.
-- Line and arc edits use shared revision preparation and rendering; only the immediate browser preview is straight-course only.
+- Line and arc edits use shared revision preparation and rendering; immediate browser advisory preview supports complete straight courses and circular arcs (strictly advisory — exceptions, meanders, indefinite, and unsupported curves still use shared canonical revision rendering).
 - Source-correction records must not be described as complete native source acquisition or selection.
 
 **Derived geometry**
@@ -112,7 +112,7 @@ uv run pytest packages/*/tests plugins/metesparser/tests --no-cov --import-mode=
 ```
 
 - **`--no-cov`** for any package/plugin run that does not override `addopts`: root coverage targets `metesparser` (`src/metesparser`), so package-only runs fail the unrelated 95% threshold (use `make test-packages-cov` to measure and gate every workspace package under `packages/*/src` with aggregate and per-package 95% floors). Add **`--import-mode=importlib`** when collecting multiple package/plugin suites together.
-- Makefile `lint`/`format` (`make quality`) cover `src/metesparser`, `tests`, `packages`, `scripts`, and `plugins`; `make type` covers `src/metesparser` and `packages/*/src` (legacy scripts and plugin files are excluded from `mypy` until typed).
+- Makefile `lint`/`format` (`make quality`) cover `src/metesparser`, `tests`, `packages`, `scripts`, and `plugins`; `make type` covers `src/metesparser`, `packages/*/src`, `scripts`, and `plugins/*/scripts`.
 - `make check` and `make pre-commit` can change files. `make ci` runs `check-tools`, `lockfile-check`, `install-frozen`, `quality`, `type`, `test-cov`, `test-packages-cov`, `test-plugin`, and `review-corpus` (without `clean`).
 - Local browser/SDK and extracted-archive checks do not establish live Mapbox acceptance, native skill discovery or native document-reading accuracy. Keep these gates separate and report unrun gates explicitly.
 

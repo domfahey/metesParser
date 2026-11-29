@@ -7,6 +7,7 @@ import html
 import json
 from pathlib import Path
 
+from mp_models import canonical_json
 from mp_models.dashboard import PreparedDashboard
 from mp_models.plot_request import PlotCall
 from mp_models.webmap import MapboxViewOptions, WebMapArtifact
@@ -16,6 +17,7 @@ from mp_verify.webmap import (
     WebMapInput,
     normalize_web_map_context,
     validate_web_map_artifact,
+    verify_web_map_context,
 )
 
 _ASSETS = Path(__file__).with_name("dashboard_assets")
@@ -128,9 +130,7 @@ def online_renderer_fingerprint() -> str:
 
 
 def _json(value: object) -> str:
-    text = json.dumps(
-        value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
-    )
+    text = canonical_json(value)
     for character, replacement in (
         ("&", "\\u0026"),
         ("<", "\\u003c"),
@@ -143,12 +143,21 @@ def _json(value: object) -> str:
 
 
 def render_online_map(
-    prepared: WebMapInput, artifact: WebMapArtifact, *, view: MapboxViewOptions
+    prepared: WebMapInput,
+    artifact: WebMapArtifact,
+    *,
+    view: MapboxViewOptions,
+    context: WebMapContext | None = None,
 ) -> str:
     """Validate stage identities, serialize evidence, and render without GIS work."""
-    artifact = validate_web_map_artifact(prepared, artifact)
+    if context is None:
+        context = normalize_web_map_context(prepared)
+    elif not isinstance(context, WebMapContext):
+        raise TypeError("context must be a WebMapContext")
+    else:
+        verify_web_map_context(prepared, context)
+    artifact = validate_web_map_artifact(prepared, artifact, context=context)
     view = MapboxViewOptions.model_validate(view.model_dump())
-    context = normalize_web_map_context(prepared)
     if isinstance(prepared, PreparedDashboard):
         source = prepared.bundle.model_dump(mode="json")
         offline_path, offline_label = "dashboard.html", "Open offline dashboard"

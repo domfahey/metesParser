@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
+from mp_models import canonical_sha256
 from mp_models.dashboard import DashboardCall, PreparedDashboard
 from mp_models.plot import (
     LinearUnit,
@@ -29,7 +28,11 @@ from mp_models.webmap import (
     WebMapPolygon,
 )
 
-from mp_verify.dashboard import validate_prepared_dashboard
+from mp_verify.dashboard import (
+    ValidatedDashboardToken,
+    is_validated_dashboard,
+    validate_prepared_dashboard,
+)
 from mp_verify.plot import validate_plot_placement, validate_prepared_plot
 
 Extent = tuple[float, float, float, float]
@@ -48,15 +51,10 @@ def bounds_of(points: Sequence[tuple[float, float]]) -> Extent | None:
     )
 
 
-def _digest(value: object) -> str:
-    return hashlib.sha256(
-        json.dumps(
-            value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
-        ).encode()
-    ).hexdigest()
-
-
 WebMapInput = PreparedDashboard | StandaloneWebMapInput
+
+
+_CONTEXT_SEAL = object()
 
 
 @dataclass(frozen=True)
@@ -73,33 +71,64 @@ class WebMapContext:
     calls: tuple[PlotCall | DashboardCall, ...]
     foot_definitions: tuple[tuple[str, LinearUnit], ...]
     input_hashes: tuple[tuple[str, str], ...]
+    _bound_prepared: WebMapInput | None = field(init=False, default=None, repr=False, compare=False)
+    _seal: object | None = field(init=False, default=None, repr=False, compare=False)
 
 
-def normalize_web_map_context(prepared: WebMapInput) -> WebMapContext:
+def verify_web_map_context(prepared: WebMapInput, context: WebMapContext) -> WebMapContext:
+    """Verify that ``context`` was sealed by ``normalize_web_map_context`` for ``prepared``."""
+    if (
+        not isinstance(context, WebMapContext)
+        or getattr(context, "_seal", None) is not _CONTEXT_SEAL
+        or getattr(context, "_bound_prepared", None) is not prepared
+    ):
+        raise ValueError("Web map context does not match the supplied input")
+    return context
+
+
+def normalize_web_map_context(
+    prepared: WebMapInput, *, validated: ValidatedDashboardToken | None = None
+) -> WebMapContext:
     """Recompute every input geometry and preserve existing dashboard manifest hashes."""
     if isinstance(prepared, PreparedDashboard):
-        prepared = PreparedDashboard.model_validate(prepared.model_dump())
-        prepared = validate_prepared_dashboard(prepared)
-        bundle = prepared.bundle
-        return WebMapContext(
+        if validated is None:
+            validated_prepared = PreparedDashboard.model_validate(prepared.model_dump())
+            validated_prepared = validate_prepared_dashboard(validated_prepared)
+            if validated_prepared != prepared:
+                raise ValueError(
+                    "Prepared dashboard results or hashes do not match deterministic inputs"
+                )
+        elif not is_validated_dashboard(prepared, validated):
+            raise ValueError("Validated dashboard token does not match the supplied dashboard")
+        else:
+            validated_prepared = prepared
+        bundle = validated_prepared.bundle
+        context = WebMapContext(
             title=bundle.title,
             scenes=bundle.scenes,
             map_sources=bundle.map_sources,
             vector_layers=bundle.vector_layers,
             raster_layers=bundle.raster_layers,
-            geometries=prepared.plots.geometries,
-            placements=prepared.plots.placements,
+            geometries=validated_prepared.plots.geometries,
+            placements=validated_prepared.plots.placements,
             calls=bundle.calls,
             foot_definitions=tuple((s.id, s.frame.foot_definition) for s in bundle.calculations),
             input_hashes=tuple(
                 (key, value)
-                for key, value in prepared.manifest.model_dump().items()
+                for key, value in validated_prepared.manifest.model_dump().items()
                 if key.endswith("_hash") and value is not None
             ),
         )
+        object.__setattr__(context, "_bound_prepared", prepared)
+        object.__setattr__(context, "_seal", _CONTEXT_SEAL)
+        return context
     if not isinstance(prepared, StandaloneWebMapInput):
         raise TypeError("online map requires a prepared dashboard or standalone map input")
+    if validated is not None:
+        raise ValueError("Validated dashboard token cannot be used with standalone map input")
     standalone = StandaloneWebMapInput.model_validate(prepared.model_dump())
+    if standalone != prepared:
+        raise ValueError("Standalone web map input does not match validated model")
     plots = tuple(validate_prepared_plot(plot) for plot in standalone.plots)
     geometries = {plot.request.calculation_id: plot.geometry for plot in plots}
     units = {plot.request.calculation_id: plot.request.foot_definition for plot in plots}
@@ -114,7 +143,7 @@ def normalize_web_map_context(prepared: WebMapInput) -> WebMapContext:
             allow_unknown_units=True,
         )
     data = standalone.model_dump(mode="json")
-    return WebMapContext(
+    context = WebMapContext(
         title=standalone.title,
         scenes=standalone.scenes,
         map_sources=standalone.map_sources,
@@ -125,24 +154,30 @@ def normalize_web_map_context(prepared: WebMapInput) -> WebMapContext:
         calls=tuple(call for plot in plots for call in plot.request.calls),
         foot_definitions=tuple(units.items()),
         input_hashes=(
-            ("standalone_input_hash", _digest(data)),
-            ("plot_input_hash", _digest([plot.request.model_dump(mode="json") for plot in plots])),
+            ("standalone_input_hash", canonical_sha256(data)),
+            (
+                "plot_input_hash",
+                canonical_sha256([plot.request.model_dump(mode="json") for plot in plots]),
+            ),
             (
                 "plot_output_hash",
-                _digest([plot.geometry.model_dump(mode="json") for plot in plots]),
+                canonical_sha256([plot.geometry.model_dump(mode="json") for plot in plots]),
             ),
             (
                 "map_input_hash",
-                _digest(
+                canonical_sha256(
                     {
                         key: data[key]
                         for key in ("scenes", "map_sources", "vector_layers", "raster_layers")
                     }
                 ),
             ),
-            ("placement_input_hash", _digest(data["placements"])),
+            ("placement_input_hash", canonical_sha256(data["placements"])),
         ),
     )
+    object.__setattr__(context, "_bound_prepared", prepared)
+    object.__setattr__(context, "_seal", _CONTEXT_SEAL)
+    return context
 
 
 # Display coordinates are WGS84 degrees; 1e-9 degree is about 0.1 mm.
@@ -330,7 +365,7 @@ def _validate_bindings(context: WebMapContext, artifact: WebMapArtifact) -> None
             or placement.calculation_id != geometry.calculation_id
             or props.geometry_hash != geometry.geometry_hash
             or placement.geometry_hash != geometry.geometry_hash
-            or props.placement_hash != _digest(placement.model_dump(mode="json"))
+            or props.placement_hash != canonical_sha256(placement.model_dump(mode="json"))
             or props.placement_status != placement.status
             or placement.status == "unplaced"
             or props.completeness != geometry.completeness
@@ -369,7 +404,9 @@ def _validate_bindings(context: WebMapContext, artifact: WebMapArtifact) -> None
     _validate_completeness(context, artifact, scene.id)
     rasters = {item.id: item for item in context.raster_layers}
     projection_hash = (
-        _digest(artifact.projection.model_dump(mode="json")) if artifact.projection else None
+        canonical_sha256(artifact.projection.model_dump(mode="json"))
+        if artifact.projection
+        else None
     )
     for raster in artifact.rasters:
         source = rasters.get(raster.id)
@@ -379,7 +416,8 @@ def _validate_bindings(context: WebMapContext, artifact: WebMapArtifact) -> None
             or raster.source_id != source.source_id
             or source.source_id not in sources
             or raster.source_sha256 != source.sha256
-            or raster.registration_sha256 != _digest(source.registration.model_dump(mode="json"))
+            or raster.registration_sha256
+            != canonical_sha256(source.registration.model_dump(mode="json"))
             or raster.projection_sha256 != projection_hash
             or raster.registration_status != source.registration.status
             or raster.fit_rms != source.registration.fit_rms
@@ -389,17 +427,27 @@ def _validate_bindings(context: WebMapContext, artifact: WebMapArtifact) -> None
             raise ValueError("stale online raster binding")
 
 
-def validate_web_map_artifact(prepared: WebMapInput, artifact: WebMapArtifact) -> WebMapArtifact:
+def validate_web_map_artifact(
+    prepared: WebMapInput,
+    artifact: WebMapArtifact,
+    *,
+    context: WebMapContext | None = None,
+) -> WebMapArtifact:
     """Revalidate models, canonical calculations, and display evidence bindings.
 
     This does not verify geographic coordinate derivation or derived PNG bytes;
     those checks belong to geographic preparation and asset staging upstream.
     """
-    context = normalize_web_map_context(prepared)
+    if context is None:
+        context = normalize_web_map_context(prepared)
+    elif not isinstance(context, WebMapContext):
+        raise TypeError("context must be a WebMapContext")
+    else:
+        verify_web_map_context(prepared, context)
     artifact = WebMapArtifact.model_validate(artifact.model_dump())
     if dict(artifact.input_hashes) != dict(context.input_hashes):
         raise ValueError("stale online display input hashes")
-    if artifact.options_sha256 != _digest(artifact.options.model_dump(mode="json")):
+    if artifact.options_sha256 != canonical_sha256(artifact.options.model_dump(mode="json")):
         raise ValueError("stale online display options hash")
     _validate_bindings(context, artifact)
     return artifact

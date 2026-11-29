@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import math
 from collections.abc import Sequence
 from typing import Annotated, Literal, Self
@@ -11,6 +9,7 @@ from typing import Annotated, Literal, Self
 from pydantic import ConfigDict, Field, FiniteFloat, model_validator
 
 from .base import _Model
+from .canonical import canonical_sha256
 from .deed_call import DeedCall
 
 Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
@@ -74,14 +73,10 @@ def diagnostic_input_hash(calls: Sequence[DiagnosticCall]) -> str:
     it does not authenticate source documents or certify transcription accuracy.
     """
     payload = [DiagnosticCall.model_validate(c).model_dump(mode="json") for c in calls]
-    return _diagnostic_hash(payload)
+    return canonical_sha256(payload)
 
 
-def _diagnostic_hash(value: object) -> str:
-    data = json.dumps(
-        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
-    )
-    return hashlib.sha256(data.encode("utf-8")).hexdigest()
+_diagnostic_hash = canonical_sha256
 
 
 class ClosureDiagnosticRequest(_DiagnosticModel):

@@ -66,7 +66,7 @@ The launcher requires **Python 3.11+** and **[uv](https://docs.astral.sh/uv/)** 
    - **Claude Cowork:** upload the ZIP through Customize → Plugins. End-to-end host testing is pending.
 4. Supply a document or prepared calls and ask for the specific result you need.
 
-**Release status:** the latest release is v0.7.0 (plugin 2.0.0); see [CHANGELOG.md](CHANGELOG.md). Behaviour listed under `[Unreleased]` is only in a source checkout until the next release.
+**Release status:** the latest release is v0.7.1 (plugin 2.0.1); see [CHANGELOG.md](CHANGELOG.md). Behaviour listed under `[Unreleased]` is only in a source checkout until the next release.
 
 Use the built distribution: `plugins/metesparser/` in a source checkout does not contain its bundled runtime. The standard ZIP includes geographic preparation and delivery dependencies. Online raster reprojection uses the optional web-map profile. See [installation and build profiles](docs/CLAUDE_PLUGIN.md#packaging-and-local-installation) and [project settings](plugins/metesparser/references/plugin-settings.md).
 
@@ -140,35 +140,49 @@ uv run metes-review plot calls.json --output-dir output/plot-new
 
 Each command prints JSON; check its `status` (`checks_passed`, `needs_review` or `error`, as in the table above) and the listed artifacts. Advisory success uses exit 1, so do not chain these commands with `&&`. Whole-document text needs description selection before parsing. The [usage guide](plugins/metesparser/references/usage.md) covers revision, delivery, comparison and resume commands.
 
-### Extract a PDF with a provider
+### Extract and process PDFs with the `metesparser` CLI
 
 Set `METESPARSER_LLM_PROVIDER` and the corresponding `OPENAI_API_KEY`, `GEMINI_API_KEY`, or `OPENROUTER_API_KEY` in your local `.env`, then:
 
 ```sh
 uv run metesparser extract deed.pdf
-# Or select Gemini or OpenRouter explicitly, with the matching API key configured:
-uv run metesparser extract deed.pdf --llm-provider gemini
-uv run metesparser extract deed.pdf --llm-provider openrouter
+# Select provider, write .audit.json/.audit.html sidecars, or disable cache:
+uv run metesparser extract deed.pdf --llm-provider gemini --audit
+uv run metesparser extract deed.pdf --llm-provider openrouter --no-cache
+# Blind high-DPI OCR escalation and opt-in primary-OCR flags:
+uv run metesparser extract deed.pdf --escalate-policy closure_failed --escalate-provider openrouter --escalate-dpi 300
+uv run metesparser extract deed.pdf --skip-llm-normalize --triage-primary-pages
+
+# Deterministic verification, export, batching, and run comparison:
+uv run metesparser verify deed.csv --area 7500
+uv run metesparser export deed.csv --format geojson -o deed.geojson
+uv run metesparser export deed.csv --format review-handoff -o deed.review-handoff.json
+uv run metesparser batch deeds/ -o output/batch/ --audit
+uv run metesparser compare-runs --pdf deed
 ```
 
-Provider extraction remains subject to source review and deterministic checks. Never commit credentials. The [architecture guide](docs/ARCHITECTURE.md) documents the Python `Pipeline` API and its compatibility layer.
+Provider extraction remains subject to source review and deterministic checks. Never commit credentials. The [architecture guide](docs/ARCHITECTURE.md) and [API reference](docs/API.md) document the Python `Pipeline` API and its compatibility layer.
 
 ## Architecture
 
-The plugin (`plugins/metesparser/`) and standalone chat Skill (`plugins/metesparser-chat/`) supply instructions and workflow routing. Seven `mp-*` packages under `packages/` (models, bearing, parse, verify, export, review and ocr) own the schemas, computations and artifact contracts, and `src/metesparser/` provides the orchestrator, CLI and compatibility modules. `mp-ocr` is the only `mp-*` package that calls LLMs; the rest are deterministic.
+The plugin (`plugins/metesparser/`) and standalone chat Skill (`plugins/metesparser-chat/`) supply instructions and workflow routing. Seven `mp-*` packages under `packages/` (models, bearing, parse, verify, export, review and ocr) own the schemas, computations and artifact contracts, and `src/metesparser/` provides the orchestrator, CLI and compatibility facades (`models.py` retains the monolith Pydantic definitions bridged via `package_bridge.py`). `mp-ocr` is the only `mp-*` package that calls LLMs; the rest are deterministic.
 
 See [architecture and data flow](docs/ARCHITECTURE.md) for package dependencies and module ownership.
 
 ## Develop and contribute
 
-Use uv for dependencies and Ruff for linting/formatting. Keep schema, math and rendering logic in their owning packages; keep compatibility implementations synchronized where they exist.
+Use uv for dependencies and Ruff for linting/formatting. Keep schema, math and rendering logic in their owning packages; keep monolith `models.py` synchronized with `mp-models` via `package_bridge.py`.
 
 ```sh
-make check          # Root lint, formatting, mypy and tests
-make quality        # Non-mutating lint and format checks (pair with make test on a dirty tree)
-make test           # Root tests with coverage
-make pre-commit     # MUTATING (lint-fix, format, tests); run only on a clean tree, else use make quality && make test
-make plugin-build   # Build dist/metesparser-plugin.zip and its SHA-256 sidecar
+make quality          # Non-mutating lint and format checks across workspace, scripts, and plugins
+make type             # mypy across src/metesparser, packages/*/src, scripts, and plugins/*/scripts
+make test             # Root tests with 95% coverage floor on src/metesparser
+make test-packages-cov # Package tests with 95% aggregate and per-package floor (requires Node.js)
+make test-plugin      # Claude plugin test suite
+make ci               # Full CI lane: lockfile, quality, type, coverage, plugin, review-corpus
+make check            # Root lint, mutating format, type, and root tests
+make pre-commit       # MUTATING (lint-fix, format, tests); run only on a clean tree, else use make quality && make test
+make plugin-build     # Build dist/metesparser-plugin.zip and its SHA-256 sidecar
 make chat-skill-build # Build dist/metesparser-chat-skill.zip and its SHA-256 sidecar
 ```
 

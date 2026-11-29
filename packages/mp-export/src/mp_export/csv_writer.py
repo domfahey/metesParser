@@ -24,9 +24,10 @@ from mp_models import (
     DeedCall,
     LegalDescription,
     SkippedCourse,
+    StrictModel,
     Tract,
     TractType,
-    _Model,
+    coerce_bool_field,
     is_boundary_tract,
     mark_non_boundary,
     mark_roles_review,
@@ -114,7 +115,7 @@ def _require_supported_header(header: list[str] | None) -> None:
     )
 
 
-class _CSVDeedCallRow(_Model):
+class _CSVDeedCallRow(StrictModel):
     """Validated CSV row shape before building a strict DeedCall."""
 
     course: int
@@ -144,7 +145,7 @@ class _CSVDeedCallRow(_Model):
     @field_validator("is_exception", "is_meander", "is_tie_in", "non_tangent", mode="before")
     @classmethod
     def _normalize_bool_fields(cls, value: object) -> bool:
-        return cls._coerce_bool_field(value)
+        return coerce_bool_field(value)
 
 
 def _call_to_row(call: DeedCall) -> dict[str, str]:

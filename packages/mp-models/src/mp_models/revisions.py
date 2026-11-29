@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from typing import Any, Literal, Self
 
 from pydantic import ConfigDict, Field, field_validator, model_validator
 
 from .base import _Model
+from .canonical import canonical_sha256
 from .comparison import DescriptionComparison
 from .corridor import CorridorRequest, CorridorResult
 from .dashboard import DashboardBundle, DashboardEdit, Digest, Identifier
@@ -217,15 +216,8 @@ class PreparedRevision(_RevisionModel):
 def bind_baseline(bundle: DashboardBundle, baseline_id: str = "baseline") -> RevisionBaseline:
     """Hash the complete validated baseline, never labels or heuristic call matches."""
     validated = DashboardBundle.model_validate(bundle.model_dump(mode="json"))
-    payload = json.dumps(
-        validated.model_dump(mode="json"),
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-        allow_nan=False,
-    )
     return RevisionBaseline(
-        id=baseline_id, bundle_sha256=hashlib.sha256(payload.encode("utf-8")).hexdigest()
+        id=baseline_id, bundle_sha256=canonical_sha256(validated.model_dump(mode="json"))
     )
 
 

@@ -12,8 +12,9 @@ from mp_models.dashboard import DashboardBundle
 
 from .dashboard import _atomic
 from .json_input import parse_json
+from .path_safety import read_safe_bytes, require_safe_output_dir
 from .relative import _invalid_number, _unique_object
-from .revisions import load_revision
+from .revisions import load_revision_with_bytes
 
 
 def _json(value: Any) -> bytes:
@@ -37,16 +38,13 @@ def render_revision_file(
     }
     try:
         source, directory, output = Path(bundle_path), Path(revision_dir), Path(output_dir)
-        if source.is_symlink() or not source.is_file():
-            raise ValueError("Bundle must be a regular source file")
-        if output.is_symlink() or output.exists():
+        if output.is_symlink() or output.exists() or ".." in output.parts:
             raise ValueError("Output must be a new directory")
-        raw = source.read_bytes()
+        raw = read_safe_bytes(source, label="Bundle")
         bundle = DashboardBundle.model_validate(
             parse_json(raw, object_pairs_hook=_unique_object, parse_constant=_invalid_number)
         )
-        prepared = load_revision(bundle, directory)
-        draft = (directory / "revision.json").read_bytes()
+        prepared, draft, manifest_bytes = load_revision_with_bytes(bundle, directory)
         # The validated store bytes are retained for the download and offline audit.
         files = {
             "revision.json": draft,
@@ -64,9 +62,7 @@ def render_revision_file(
             "baseline": prepared.revision.baseline.model_dump(mode="json"),
             "bundle_sha256": hashlib.sha256(raw).hexdigest(),
             "revision_sha256": hashlib.sha256(draft).hexdigest(),
-            "source_manifest_sha256": hashlib.sha256(
-                (directory / "manifest.json").read_bytes()
-            ).hexdigest(),
+            "source_manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
             "current_geometry": [
                 {
                     "revision_id": g.revision_id,
@@ -87,7 +83,7 @@ def render_revision_file(
             "engine_verified": False,
             "verified_export_eligible": False,
         }
-        output.mkdir(parents=True, exist_ok=False)
+        require_safe_output_dir(output, exist_ok=False)
         for name, data in files.items():
             _atomic(output / name, data)
             response["artifacts"][name] = str(output / name)

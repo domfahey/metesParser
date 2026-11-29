@@ -11,13 +11,18 @@ from pathlib import Path
 from typing import Any
 
 from mp_export.raster_guard import require_upright_raster
+from mp_models import canonical_sha256
 from mp_models.plot import XY, PlotScene
 from mp_models.raster import RasterLayer
 from mp_models.webmap import WebMapOptions, WebMapProjectionRecord, WebMapRaster
-from mp_verify.dashboard import _hash
 
 from .raster_registration import SUPPORTED_RASTER_FORMATS, transform_pixel, validate_raster_layer
-from .webmap_projection import WebMapProjection, WebMapUnavailable, build_web_map_projection
+from .webmap_projection import (
+    WebMapProjection,
+    WebMapUnavailable,
+    build_web_map_projection,
+    proj_database_sha256,
+)
 
 
 @dataclass(frozen=True)
@@ -153,52 +158,63 @@ def prepare_web_map_raster(
     except ValueError as exc:
         # Legacy layers saved before orientation was enforced: omit with a reason, never warp.
         raise WebMapUnavailable("raster_orientation", str(exc)) from exc
-    validate_raster_layer(layer, scene)
-    xmin, ymin, xmax, ymax = _bounds(layer, projection, options)
-    resolution = options.raster_pixel_size_m
-    if not all(math.isfinite(v) for v in (xmin, ymin, xmax, ymax)) or xmin >= xmax or ymin >= ymax:
-        raise WebMapUnavailable(
-            "projection_domain", "Raster extent is outside the supported domain."
-        )
-    width_float, height_float = (xmax - xmin) / resolution, (ymax - ymin) / resolution
-    if not math.isfinite(width_float) or not math.isfinite(height_float):
-        raise WebMapUnavailable(
-            "raster_limit", "Requested raster resolution exceeds the output budget."
-        )
-    width, height = max(1, math.ceil(width_float)), max(1, math.ceil(height_float))
-    if (
-        width > options.max_raster_dimension
-        or height > options.max_raster_dimension
-        or width * height > options.max_raster_pixels
-    ):
-        raise WebMapUnavailable(
-            "raster_limit", "Requested raster resolution exceeds the output budget."
-        )
-    affine = Affine(resolution, 0, xmin, 0, -resolution, ymax)
-    outer = (
-        (xmin, ymax),
-        (xmin + width * resolution, ymax),
-        (xmin + width * resolution, ymax - height * resolution),
-        (xmin, ymax - height * resolution),
-    )
-    corners = (
-        projection.from_mercator(outer[0]),
-        projection.from_mercator(outer[1]),
-        projection.from_mercator(outer[2]),
-        projection.from_mercator(outer[3]),
-    )
-    if any(
-        abs(p[0] - q[0]) > 180 for p, q in zip(corners, (*corners[1:], corners[0]), strict=True)
-    ):
-        raise WebMapUnavailable(
-            "projection_domain", "Antimeridian-spanning rasters are unsupported."
-        )
-    a, b, c, d, e, f = layer.registration.matrix
-    source_affine = Affine(a, b, c - 0.5 * a - 0.5 * b, d, e, f - 0.5 * d - 0.5 * e)
-    data = base64.b64decode(layer.data_base64, validate=True)
+    validated_image = validate_raster_layer(layer, scene, return_image=True)
     try:
-        with Image.open(BytesIO(data), formats=SUPPORTED_RASTER_FORMATS) as image:
-            rgba = np.asarray(image.convert("RGBA"), dtype="float32") / 255.0
+        xmin, ymin, xmax, ymax = _bounds(layer, projection, options)
+        resolution = options.raster_pixel_size_m
+        if (
+            not all(math.isfinite(v) for v in (xmin, ymin, xmax, ymax))
+            or xmin >= xmax
+            or ymin >= ymax
+        ):
+            raise WebMapUnavailable(
+                "projection_domain", "Raster extent is outside the supported domain."
+            )
+        width_float, height_float = (xmax - xmin) / resolution, (ymax - ymin) / resolution
+        if not math.isfinite(width_float) or not math.isfinite(height_float):
+            raise WebMapUnavailable(
+                "raster_limit", "Requested raster resolution exceeds the output budget."
+            )
+        width, height = max(1, math.ceil(width_float)), max(1, math.ceil(height_float))
+        if (
+            width > options.max_raster_dimension
+            or height > options.max_raster_dimension
+            or width * height > options.max_raster_pixels
+        ):
+            raise WebMapUnavailable(
+                "raster_limit", "Requested raster resolution exceeds the output budget."
+            )
+        affine = Affine(resolution, 0, xmin, 0, -resolution, ymax)
+        outer = (
+            (xmin, ymax),
+            (xmin + width * resolution, ymax),
+            (xmin + width * resolution, ymax - height * resolution),
+            (xmin, ymax - height * resolution),
+        )
+        corners = (
+            projection.from_mercator(outer[0]),
+            projection.from_mercator(outer[1]),
+            projection.from_mercator(outer[2]),
+            projection.from_mercator(outer[3]),
+        )
+        if any(
+            abs(p[0] - q[0]) > 180 for p, q in zip(corners, (*corners[1:], corners[0]), strict=True)
+        ):
+            raise WebMapUnavailable(
+                "projection_domain", "Antimeridian-spanning rasters are unsupported."
+            )
+        a, b, c, d, e, f = layer.registration.matrix
+        source_affine = Affine(a, b, c - 0.5 * a - 0.5 * b, d, e, f - 0.5 * d - 0.5 * e)
+        if validated_image is not None:
+            try:
+                rgba = np.asarray(validated_image.convert("RGBA"), dtype="float32") / 255.0
+            finally:
+                validated_image.close()
+                validated_image = None
+        else:
+            data = base64.b64decode(layer.data_base64, validate=True)
+            with Image.open(BytesIO(data), formats=SUPPORTED_RASTER_FORMATS) as image:
+                rgba = np.asarray(image.convert("RGBA"), dtype="float32") / 255.0
         # Interpolate premultiplied colors and opacity independently. Hidden RGB
         # in transparent source pixels cannot create dark or colored fringes.
         rgba[:, :, :3] *= rgba[:, :, 3:4]
@@ -240,14 +256,17 @@ def prepare_web_map_raster(
         for directory in get_proj_data_search_paths():
             database = Path(directory) / "proj.db"
             if database.is_file():
-                versions.append(
-                    ("proj_database_sha256", hashlib.sha256(database.read_bytes()).hexdigest())
-                )
+                versions.append(("proj_database_sha256", proj_database_sha256(database)))
                 break
+    except WebMapUnavailable:
+        raise
     except Exception as exc:
         raise WebMapUnavailable(
             "operation_unavailable", "The exact raster coordinate operation could not be applied."
         ) from exc
+    finally:
+        if validated_image is not None:
+            validated_image.close()
     projection_record = WebMapProjectionRecord(
         source_crs_wkt=projection.source_crs_wkt,
         pipeline=projection.pipeline,
@@ -259,8 +278,8 @@ def prepare_web_map_raster(
         id=layer.id,
         source_id=layer.source_id,
         source_sha256=layer.sha256,
-        registration_sha256=_hash(layer.registration.model_dump(mode="json")),
-        projection_sha256=_hash(projection_record.model_dump(mode="json")),
+        registration_sha256=canonical_sha256(layer.registration.model_dump(mode="json")),
+        projection_sha256=canonical_sha256(projection_record.model_dump(mode="json")),
         path=f"web-map-assets/{safe_name}.png",
         sha256=hashlib.sha256(encoded).hexdigest(),
         width=width,

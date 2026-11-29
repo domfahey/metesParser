@@ -1702,3 +1702,271 @@ def test_cached_client_write_failure_is_non_fatal_and_cleans_temp_file(
 
     monkeypatch.setattr(Path, "unlink", fail_tmp_unlink)
     assert cached.generate_text("prompt-2") == "fresh response"
+
+
+def test_read_pdf_enforces_regular_file_non_empty_and_max_size(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import io
+    import os
+
+    import mp_ocr.clients as clients_mod
+    from mp_ocr.clients import _read_pdf
+
+    assert getattr(clients_mod, "_MAX_PDF_BYTES", None) == 50 * 1024 * 1024
+
+    # Missing file -> FileNotFoundError
+    with pytest.raises(FileNotFoundError, match="PDF not found"):
+        _read_pdf(str(tmp_path / "missing.pdf"))
+
+    # Directory -> ValueError (not a regular file)
+    pdf_dir = tmp_path / "not_a_file.pdf"
+    pdf_dir.mkdir()
+    with pytest.raises(ValueError, match="PDF path is not a regular file"):
+        _read_pdf(str(pdf_dir))
+
+    # FIFO (non-regular file) -> ValueError without blocking
+    fifo_pdf = tmp_path / "pipe.pdf"
+    os.mkfifo(fifo_pdf)
+    with pytest.raises(ValueError, match="PDF path is not a regular file"):
+        _read_pdf(str(fifo_pdf))
+
+    # Empty 0-byte PDF -> ValueError
+    empty_pdf = tmp_path / "empty.pdf"
+    empty_pdf.write_bytes(b"")
+    with pytest.raises(ValueError, match="PDF file is empty: empty.pdf"):
+        _read_pdf(str(empty_pdf))
+
+    # Oversized PDF -> ValueError at fstat before os.fdopen reads bytes into memory
+    big_pdf = tmp_path / "big.pdf"
+    big_pdf.write_bytes(b"%PDF-1.4\n" + b"x" * 32)
+    monkeypatch.setattr(clients_mod, "_MAX_PDF_BYTES", 16)
+    fdopen_called = False
+    orig_fdopen = os.fdopen
+
+    def _guard_fdopen(fd: int, *args: object, **kwargs: object) -> object:
+        nonlocal fdopen_called
+        fdopen_called = True
+        return orig_fdopen(fd, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(clients_mod.os, "fdopen", _guard_fdopen)
+    with pytest.raises(
+        ValueError, match=r"PDF file big\.pdf \(\d+ bytes\) exceeds maximum size of 16 bytes"
+    ):
+        _read_pdf(str(big_pdf))
+    assert fdopen_called is False
+
+    # Boundary: size == _MAX_PDF_BYTES is accepted; TOCTOU empty or oversized read is rejected
+    monkeypatch.setattr(clients_mod, "_MAX_PDF_BYTES", big_pdf.stat().st_size)
+    monkeypatch.setattr(clients_mod.os, "fdopen", orig_fdopen)
+    name, data = _read_pdf(str(big_pdf))
+    assert name == "big.pdf"
+    assert len(data) == big_pdf.stat().st_size
+
+    def _fake_empty_fdopen(fd: int, *_args: object, **_kwargs: object) -> io.BytesIO:
+        os.close(fd)
+        return io.BytesIO(b"")
+
+    monkeypatch.setattr(clients_mod.os, "fdopen", _fake_empty_fdopen)
+    with pytest.raises(ValueError, match="PDF file is empty: big.pdf"):
+        _read_pdf(str(big_pdf))
+
+    # TOCTOU growth past _MAX_PDF_BYTES after fstat is bounded by read(limit + 1)
+    seen_read_sizes: list[int] = []
+
+    class _GrowingStream(io.BytesIO):
+        def read(self, size: int | None = -1) -> bytes:  # type: ignore[override]
+            seen_read_sizes.append(-1 if size is None else size)
+            return super().read(size)
+
+    def _fake_growing_fdopen(fd: int, *_args: object, **_kwargs: object) -> _GrowingStream:
+        os.close(fd)
+        return _GrowingStream(b"x" * (big_pdf.stat().st_size + 10))
+
+    monkeypatch.setattr(clients_mod.os, "fdopen", _fake_growing_fdopen)
+    with pytest.raises(
+        ValueError,
+        match=rf"PDF file big\.pdf \(\d+ bytes\) exceeds maximum size of {big_pdf.stat().st_size} bytes",
+    ):
+        _read_pdf(str(big_pdf))
+    assert seen_read_sizes == [big_pdf.stat().st_size + 1]
+
+
+def test_read_image_enforces_regular_file_non_empty_and_max_size(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import io
+    import os
+
+    import mp_ocr.clients as clients_mod
+    from mp_ocr.clients import _read_image
+
+    assert getattr(clients_mod, "_MAX_IMAGE_BYTES", None) == 20 * 1024 * 1024
+
+    with pytest.raises(FileNotFoundError, match="Image not found"):
+        _read_image(str(tmp_path / "missing.png"))
+
+    img_dir = tmp_path / "dir.png"
+    img_dir.mkdir()
+    with pytest.raises(ValueError, match="Image path is not a regular file"):
+        _read_image(str(img_dir))
+
+    fifo_img = tmp_path / "pipe.png"
+    os.mkfifo(fifo_img)
+    with pytest.raises(ValueError, match="Image path is not a regular file"):
+        _read_image(str(fifo_img))
+
+    bad_ext = tmp_path / "scan.bmp"
+    bad_ext.write_bytes(b"BM1234")
+    with pytest.raises(ValueError, match="Unsupported image format '.bmp'"):
+        _read_image(str(bad_ext))
+
+    empty_img = tmp_path / "empty.png"
+    empty_img.write_bytes(b"")
+    with pytest.raises(ValueError, match="Image file is empty: empty.png"):
+        _read_image(str(empty_img))
+
+    big_img = tmp_path / "big.png"
+    big_img.write_bytes(b"\x89PNG\r\n\x1a\n" + b"x" * 32)
+    monkeypatch.setattr(clients_mod, "_MAX_IMAGE_BYTES", 16)
+    fdopen_called = False
+    orig_fdopen = os.fdopen
+
+    def _guard_fdopen(fd: int, *args: object, **kwargs: object) -> object:
+        nonlocal fdopen_called
+        fdopen_called = True
+        return orig_fdopen(fd, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(clients_mod.os, "fdopen", _guard_fdopen)
+    with pytest.raises(
+        ValueError, match=r"Image file big\.png \(\d+ bytes\) exceeds maximum size of 16 bytes"
+    ):
+        _read_image(str(big_img))
+    assert fdopen_called is False
+
+    # Boundary and bounded read(limit + 1) TOCTOU guard
+    monkeypatch.setattr(clients_mod, "_MAX_IMAGE_BYTES", big_img.stat().st_size)
+    monkeypatch.setattr(clients_mod.os, "fdopen", orig_fdopen)
+    name, mime, data = _read_image(str(big_img))
+    assert (name, mime) == ("big.png", "image/png")
+    assert len(data) == big_img.stat().st_size
+
+    seen_read_sizes: list[int] = []
+
+    class _GrowingStream(io.BytesIO):
+        def read(self, size: int | None = -1) -> bytes:  # type: ignore[override]
+            seen_read_sizes.append(-1 if size is None else size)
+            return super().read(size)
+
+    def _fake_growing_fdopen(fd: int, *_args: object, **_kwargs: object) -> _GrowingStream:
+        os.close(fd)
+        return _GrowingStream(b"x" * (big_img.stat().st_size + 5))
+
+    monkeypatch.setattr(clients_mod.os, "fdopen", _fake_growing_fdopen)
+    with pytest.raises(
+        ValueError,
+        match=rf"Image file big\.png \(\d+ bytes\) exceeds maximum size of {big_img.stat().st_size} bytes",
+    ):
+        _read_image(str(big_img))
+    assert seen_read_sizes == [big_img.stat().st_size + 1]
+
+
+def test_clients_and_cache_reject_invalid_pdf_paths(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import mp_ocr.clients as clients_mod
+
+    _install_fake_openai(monkeypatch)
+    client = OpenAIClient(api_key="sk-secret")
+
+    empty_pdf = tmp_path / "empty.pdf"
+    empty_pdf.write_bytes(b"")
+    with pytest.raises(ValueError, match="PDF file is empty"):
+        client.generate_text_with_pdf("read", str(empty_pdf))
+
+    pdf_dir = tmp_path / "dir.pdf"
+    pdf_dir.mkdir()
+    with pytest.raises(ValueError, match="not a regular file"):
+        client.generate_text_with_pdf("read", str(pdf_dir))
+
+    normal_pdf = tmp_path / "normal.pdf"
+    normal_pdf.write_bytes(b"%PDF-1.4\n1234567890")
+    cached = CachedLLMClient(client, cache_dir=tmp_path / "cache")
+    monkeypatch.setattr(clients_mod, "_MAX_PDF_BYTES", 8)
+    with pytest.raises(ValueError, match="exceeds maximum size"):
+        cached.generate_text_with_pdf("read", str(normal_pdf))
+
+
+def test_read_pdf_passes_o_binary_and_normalizes_non_regular_oserrors(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import errno
+    import os
+    import socket
+
+    from mp_ocr.clients import _read_pdf
+
+    # Unix domain socket -> ValueError (not raw OSError)
+    if hasattr(socket, "AF_UNIX"):
+        sock_path = tmp_path / "s.sock"
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            monkeypatch.chdir(tmp_path)
+            sock.bind("s.sock")
+            with pytest.raises(ValueError, match="PDF path is not a regular file"):
+                _read_pdf(str(sock_path))
+        finally:
+            sock.close()
+            monkeypatch.undo()
+
+    # Simulated Windows PermissionError on a directory -> ValueError
+    pdf_dir = tmp_path / "dir.pdf"
+    pdf_dir.mkdir()
+    monkeypatch.setattr(
+        os,
+        "open",
+        lambda *_a, **_kw: (_ for _ in ()).throw(PermissionError(errno.EACCES, "denied")),
+    )
+    with pytest.raises(ValueError, match="PDF path is not a regular file"):
+        _read_pdf(str(pdf_dir))
+    monkeypatch.undo()
+
+    # PermissionError on a non-directory regular file still propagates PermissionError
+    real_pdf = tmp_path / "real.pdf"
+    real_pdf.write_bytes(b"%PDF-1.4\x1a")
+    monkeypatch.setattr(
+        os,
+        "open",
+        lambda *_a, **_kw: (_ for _ in ()).throw(PermissionError(errno.EACCES, "denied")),
+    )
+    with pytest.raises(PermissionError, match="denied"):
+        _read_pdf(str(real_pdf))
+    monkeypatch.undo()
+
+    # Unexpected OSError (e.g., EIO) still propagates OSError
+    monkeypatch.setattr(
+        os,
+        "open",
+        lambda *_a, **_kw: (_ for _ in ()).throw(OSError(errno.EIO, "io failure")),
+    )
+    with pytest.raises(OSError, match="io failure"):
+        _read_pdf(str(real_pdf))
+    monkeypatch.undo()
+
+    # O_BINARY flag is included when present on os
+    had_o_binary = hasattr(os, "O_BINARY")
+    binary_flag = getattr(os, "O_BINARY", 0x8000)
+    monkeypatch.setattr(os, "O_BINARY", binary_flag, raising=False)
+    seen_flags: list[int] = []
+    orig_open = os.open
+
+    def spy_open(path, flags, *args, **kwargs):
+        seen_flags.append(flags)
+        actual_flags = flags if had_o_binary else (flags & ~binary_flag)
+        return orig_open(path, actual_flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", spy_open)
+    name, data = _read_pdf(str(real_pdf))
+    assert (name, data) == ("real.pdf", b"%PDF-1.4\x1a")
+    assert len(seen_flags) == 1
+    assert seen_flags[0] & binary_flag == binary_flag

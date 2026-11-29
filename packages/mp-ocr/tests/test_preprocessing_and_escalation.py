@@ -42,6 +42,19 @@ _TINY_PNG_B = base64.b64decode(
 )
 
 
+_REAL_WHICH = shutil.which
+
+
+def _patch_pdftoppm(resolved: str | None = "/usr/bin/pdftoppm") -> Any:
+    """Override ``shutil.which('pdftoppm')`` without intercepting unrelated lookups (e.g. pypdf)."""
+    return patch(
+        "mp_ocr.preprocessing.shutil.which",
+        side_effect=lambda cmd, *args, **kwargs: (
+            resolved if cmd == "pdftoppm" else _REAL_WHICH(cmd, *args, **kwargs)
+        ),
+    )
+
+
 def _write_tiny_png(path: Path, *, alt: bool = False) -> Path:
     path.write_bytes(_TINY_PNG_B if alt else _TINY_PNG_A)
     return path
@@ -280,7 +293,7 @@ class TestPreprocessing:
             render_pdf_pages_to_pngs(pdf, tmp_path / "out", pages=[True])
         with pytest.raises(ValueError, match="out of range"):
             render_pdf_pages_to_pngs(pdf, tmp_path / "out", pages=[3])
-        with patch("mp_ocr.preprocessing.shutil.which", return_value=None):
+        with _patch_pdftoppm(None):
             with pytest.raises(RuntimeError, match="pdftoppm"):
                 render_pdf_pages_to_pngs(pdf, tmp_path / "out")
 
@@ -302,7 +315,7 @@ class TestPreprocessing:
             return SimpleNamespace(returncode=0)
 
         with (
-            patch("mp_ocr.preprocessing.shutil.which", return_value="/usr/bin/pdftoppm"),
+            _patch_pdftoppm(),
             patch("mp_ocr.preprocessing.subprocess.run", side_effect=_fake_run),
         ):
             pngs = render_pdf_pages_to_pngs(
@@ -325,7 +338,7 @@ class TestPreprocessing:
     def test_render_pdf_wraps_timeout_and_nonzero_exit(self, tmp_path: Path) -> None:
         pdf = _write_blank_pdf(tmp_path / "one.pdf", 1)
         with (
-            patch("mp_ocr.preprocessing.shutil.which", return_value="/usr/bin/pdftoppm"),
+            _patch_pdftoppm(),
             patch(
                 "mp_ocr.preprocessing.subprocess.run",
                 side_effect=subprocess.TimeoutExpired(cmd=["pdftoppm"], timeout=5.0),
@@ -335,7 +348,7 @@ class TestPreprocessing:
                 render_pdf_pages_to_pngs(pdf, tmp_path / "out", timeout_s=5.0)
 
         with (
-            patch("mp_ocr.preprocessing.shutil.which", return_value="/usr/bin/pdftoppm"),
+            _patch_pdftoppm(),
             patch(
                 "mp_ocr.preprocessing.subprocess.run",
                 side_effect=subprocess.CalledProcessError(
@@ -353,7 +366,7 @@ class TestPreprocessing:
 
         pdf = _write_blank_pdf(tmp_path / "one.pdf", 1)
         with (
-            patch("mp_ocr.preprocessing.shutil.which", return_value="/usr/bin/pdftoppm"),
+            _patch_pdftoppm(),
             patch("mp_ocr.preprocessing.subprocess.run"),
         ):
             with pytest.raises(RuntimeError, match="produced 0 PNG"):
@@ -380,7 +393,7 @@ class TestPreprocessing:
     ) -> None:
         # Giant MediaBox (100000 x 100000 pt) exceeds max_render_pixels even at 1 DPI -> fails closed
         giant = _write_blank_pdf(tmp_path / "giant.pdf", 1, width=100_000, height=100_000)
-        with patch("mp_ocr.preprocessing.shutil.which", return_value="/usr/bin/pdftoppm"):
+        with _patch_pdftoppm():
             with pytest.raises(ValueError, match="even at 1 DPI"):
                 render_pdf_pages_to_pngs(
                     giant, tmp_path / "out", dpi=300, max_render_pixels=1_000_000
@@ -413,7 +426,7 @@ class TestPreprocessing:
             return SimpleNamespace(returncode=0)
 
         with (
-            patch("mp_ocr.preprocessing.shutil.which", return_value="/usr/bin/pdftoppm"),
+            _patch_pdftoppm(),
             patch("mp_ocr.preprocessing.subprocess.run", side_effect=_fake_run),
         ):
             render_pdf_pages_to_pngs(
@@ -430,7 +443,7 @@ class TestPreprocessing:
         bad_pdf = tmp_path / "bad_uu.pdf"
         with bad_pdf.open("wb") as handle:
             bad_writer.write(handle)
-        with patch("mp_ocr.preprocessing.shutil.which", return_value="/usr/bin/pdftoppm"):
+        with _patch_pdftoppm():
             with pytest.raises(ValueError, match="UserUnit"):
                 render_pdf_pages_to_pngs(bad_pdf, tmp_path / "out_bad")
 
@@ -471,7 +484,7 @@ class TestPreprocessing:
             return SimpleNamespace(returncode=0)
 
         with (
-            patch("mp_ocr.preprocessing.shutil.which", return_value="/usr/bin/pdftoppm"),
+            _patch_pdftoppm(),
             patch("mp_ocr.preprocessing.subprocess.run", side_effect=_fake_run),
         ):
             render_pdf_pages_to_pngs(pdf, tmp_path / "out_gray", grayscale=True)
@@ -481,7 +494,7 @@ class TestPreprocessing:
         three_pdf = _write_blank_pdf(tmp_path / "three.pdf", 3)
         clock = iter([100.0, 100.0, 800.0])  # start -> run 1 ok -> run 2 expired past 600s ceiling
         with (
-            patch("mp_ocr.preprocessing.shutil.which", return_value="/usr/bin/pdftoppm"),
+            _patch_pdftoppm(),
             patch("mp_ocr.preprocessing.subprocess.run", side_effect=_fake_run),
             patch("mp_ocr.preprocessing.time.monotonic", side_effect=lambda: next(clock)),
         ):
@@ -511,7 +524,7 @@ class TestPreprocessing:
         huge_default_pdf = tmp_path / "huge_default.pdf"
         with huge_default_pdf.open("wb") as handle:
             huge_default_writer.write(handle)
-        with patch("mp_ocr.preprocessing.shutil.which", return_value="/usr/bin/pdftoppm"):
+        with _patch_pdftoppm():
             with pytest.raises(ValueError, match="exceeds max_render_pixels"):
                 render_pdf_pages_to_pngs(huge_default_pdf, tmp_path / "out_huge_default")
 
@@ -521,7 +534,7 @@ class TestPreprocessing:
         huge_pdf = tmp_path / "huge.pdf"
         with huge_pdf.open("wb") as handle:
             huge_writer.write(handle)
-        with patch("mp_ocr.preprocessing.shutil.which", return_value="/usr/bin/pdftoppm"):
+        with _patch_pdftoppm():
             with pytest.raises(LimitReachedError):
                 render_pdf_pages_to_pngs(huge_pdf, tmp_path / "out_huge")
 
@@ -531,7 +544,7 @@ class TestPreprocessing:
         zero_pdf = tmp_path / "zero.pdf"
         with zero_pdf.open("wb") as handle:
             zero_writer.write(handle)
-        with patch("mp_ocr.preprocessing.shutil.which", return_value="/usr/bin/pdftoppm"):
+        with _patch_pdftoppm():
             with pytest.raises(ValueError, match="Invalid PDF mediabox"):
                 render_pdf_pages_to_pngs(zero_pdf, tmp_path / "out_zero")
 

@@ -6,15 +6,20 @@ This guide describes the current test lanes and the commands that run them. Coun
 
 ```sh
 make test              # root tests/ suite, with the configured coverage report
-make check             # lint + format + mypy on src/metesparser + root tests
-make test-fast         # root tests; stop on the first failure
-make test-cov          # root tests and HTML/terminal coverage report (95% floor)
-make test-packages-cov # workspace package tests and coverage report (95% aggregate + per-package floor)
+make check             # lint + mutating format + mypy + root tests
+make quality           # non-mutating ruff lint + format check across workspace, scripts, and plugins
+make type              # strict mypy across src/metesparser, packages/*/src, scripts, and plugins/*/scripts
+make test-fast         # fast root tests (-x -m "not slow" --no-cov -n auto)
+make test-cov          # root tests (-n auto) and HTML/terminal coverage report (95% floor)
+make test-packages-cov # workspace package tests (-n auto) and coverage report (95% aggregate + per-package floor)
+make test-plugin       # Claude plugin test suite (plugins/metesparser/tests)
+make review-corpus     # reviewed deterministic pipeline fixtures without OCR
+make ci                # full local CI lane: check-tools, lockfile-check, install-frozen, quality, type, test-cov, test-packages-cov, test-plugin, review-corpus
 ```
 
-`make check` runs lint, `format` (which can modify files), mypy on `src/metesparser/`, and the root test suite. `make quality` uses the non-mutating format check. `make pre-commit` runs `lint-fix`, `format`, and `test`; it does not run mypy. `make ci` runs `check-tools`, `install`, `quality`, `test-cov`, and `test-packages-cov` (without `clean`); it does not run mypy.
+`make check` runs `lint`, `format` (which can modify files), `type`, and the root test suite. `make quality` uses the non-mutating format check (`ruff check` and `ruff format --check` across `src/metesparser`, `tests`, `packages`, `scripts`, and `plugins`). `make pre-commit` runs `lint-fix`, `format`, and `test`; it does not run `mypy`. `make test-fast` runs `pytest -x -m "not slow" --no-cov -n auto` using `pytest-xdist` to skip `@pytest.mark.slow` cases and fail fast. `make ci` runs `check-tools`, `lockfile-check`, `install-frozen`, `quality`, `type`, `test-cov`, `test-packages-cov`, `test-plugin`, and `review-corpus` (without `clean`).
 
-The root pytest configuration discovers `tests/` and measures `src/metesparser/` with an enforced 95% coverage floor (`--cov-fail-under=95`, `precision = 2`, `core = "sysmon"`). Use `make test-packages-cov` to measure all workspace packages (`packages/*/src/`) with an enforced **95% aggregate and per-package floor** (`PKG_COV_FLOOR ?= 95`, provisioned with the `dev`, `delivery`, `geo`, `web-map`, `gemini`, and `vision` extras; requires `node` on `PATH` for `mp-export` JS parity checks, which also applies to `make ci`); disable root coverage (`--no-cov`) for ad-hoc package-only or subset runs that do not override `addopts`.
+The root pytest configuration discovers `tests/` and measures `src/metesparser/` with an enforced **95% coverage floor** (`--cov-fail-under=95`, `precision = 2`, `core = "sysmon"`). Use `make test-packages-cov` to measure all 7 workspace packages (`mp-bearing`, `mp-export`, `mp-models`, `mp-ocr`, `mp-parse`, `mp-review`, and `mp-verify` under `packages/*/src/`) with an enforced **95% aggregate and per-package floor** (`PKG_COV_FLOOR ?= 95`, provisioned with the `dev`, `delivery`, `geo`, `web-map`, `gemini`, and `vision` extras; runs with `-n auto` and requires `node` on `PATH` for `mp-export` JS unit/parity checks, which also applies to `make ci`). Disable root coverage (`--no-cov`) for ad-hoc package-only or subset runs that do not override `addopts`.
 
 ### Root suite
 
@@ -37,10 +42,20 @@ The default root run also collects `tests/browser/`, where browser tests skip un
 uv run pytest packages/*/tests/ --no-cov --import-mode=importlib
 uv run pytest packages/mp-review/tests/test_source_handoff.py --no-cov --import-mode=importlib
 
+# Node.js unit and Python-to-JS parity tests (require node on PATH)
+uv run pytest packages/mp-export/tests/test_structured_editor_js.py \
+  packages/mp-export/tests/test_plot_js.py \
+  packages/mp-export/tests/test_dashboard_arc_js_parity.py --no-cov --import-mode=importlib
+
 # Plugin runtime/packaging tests
 uv run pytest plugins/metesparser/tests/ tests/unit/test_plugin_build.py \
   --no-cov --import-mode=importlib
 ```
+
+The `mp-export` Node.js tests execute browser assets directly under `node` without Chromium:
+- `test_structured_editor_js.py` verifies `structured_editor.js` and `revisions.js` with a lightweight DOM shim and `RevisionDraftStore`.
+- `test_plot_js.py` verifies `plot_assets/plot.js` interactive plot selection/DOM behavior.
+- `test_dashboard_arc_js_parity.py` verifies complete straight and circular-arc preview math parity (and fail-closed behavior on unsupported geometry) between `dashboard.js` and the canonical Python verifier.
 
 For revision, corridor, derived-source and delivery changes, these focused suites exercise the saved-data boundaries before running the full `mp-review` suite:
 
@@ -103,7 +118,22 @@ Root markers are `slow`, `integration`, `e2e`, `regression`, `curve`, and `valid
 
 ## Test workflow
 
-For a behavior change, add a focused regression for the expected behavior, run it first, then run the affected suite and the broader check when appropriate. Keep fixtures deterministic and synthetic unless a test explicitly documents a real source; ordinary tests should not make provider calls. Root coverage is measured against `metesparser` (`src/metesparser/`, 95% floor in [pyproject.toml](../pyproject.toml)); workspace package coverage is measured across every package under `packages/*/src/` via `make test-packages-cov` (95% aggregate and per-package floor).
+For a behavior change, add a focused regression for the expected behavior, run it first, then run the affected suite and the broader check when appropriate. Keep fixtures deterministic and synthetic unless a test explicitly documents a real source; ordinary tests should not make provider calls. Root coverage is measured against `metesparser` (`src/metesparser/`, 95% floor in [pyproject.toml](../pyproject.toml)); workspace package coverage is measured across every package under `packages/*/src/` via `make test-packages-cov` (95% aggregate and per-package floor across all 7 packages).
+
+## CI jobs and security audit
+
+GitHub Actions (`.github/workflows/ci.yml`) runs five parallel jobs on pushes to `main` and pull requests:
+
+1. `quality-and-type` — `uv lock --check`, `make quality`, `make type`
+2. `root-tests` — `make test-cov` (95% root floor)
+3. `package-tests` — `make test-packages-cov` (95% aggregate and per-package floor, with Node.js)
+4. `plugin-and-corpus` — `make test-plugin` and `make review-corpus`
+5. `security-audit` — exports locked dependencies and runs `pip-audit` for known vulnerabilities:
+
+```sh
+uv export --frozen --no-emit-workspace --no-hashes --all-extras --dev -o /tmp/req.txt
+uvx pip-audit -r /tmp/req.txt --no-deps --disable-pip
+```
 
 ## Skill and provider acceptance
 

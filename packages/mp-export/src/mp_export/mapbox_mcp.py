@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from typing import Any
 
+from mp_models import canonical_json, canonical_sha256
 from mp_models.dashboard import PreparedDashboard
 from mp_models.webmap import StandaloneWebMapInput, WebMapArtifact
 from mp_verify.webmap import validate_web_map_artifact
@@ -63,16 +63,6 @@ _LAYERS = (
 )
 
 
-def _compact(value: Any) -> bytes:
-    return json.dumps(
-        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
-    ).encode("utf-8")
-
-
-def _digest(value: Any) -> str:
-    return hashlib.sha256(_compact(value)).hexdigest()
-
-
 def build_mapbox_mcp_handoff(
     prepared: PreparedDashboard | StandaloneWebMapInput,
     artifact: WebMapArtifact,
@@ -121,7 +111,7 @@ def build_mapbox_mcp_handoff(
                     "id": layer_id,
                     "type": layer_type,
                     "data": {"type": "FeatureCollection", "features": features},
-                    "paint": json.loads(_compact(paint)),
+                    "paint": json.loads(canonical_json(paint)),
                 }
             )
             legend.append({"label": label, "color": color, "opacity": 1})
@@ -142,7 +132,10 @@ def build_mapbox_mcp_handoff(
         if layers
         else None
     )
-    if arguments is not None and len(_compact({**arguments, "markers": []})) > MAX_PAYLOAD_BYTES:
+    if (
+        arguments is not None
+        and len(canonical_json({**arguments, "markers": []}).encode("utf-8")) > MAX_PAYLOAD_BYTES
+    ):
         omissions.append(
             {
                 "item_id": artifact.scene_id,
@@ -162,11 +155,11 @@ def build_mapbox_mcp_handoff(
         "summary": summary,
         "tool_name": "render_map_tool",
         "arguments": arguments,
-        "arguments_sha256": _digest(arguments) if arguments is not None else None,
+        "arguments_sha256": canonical_sha256(arguments) if arguments is not None else None,
         "omissions": omissions,
         "provenance": {
             "input_hashes": dict(artifact.input_hashes),
-            "artifact_sha256": _digest(artifact.model_dump(mode="json")),
+            "artifact_sha256": canonical_sha256(artifact.model_dump(mode="json")),
             "upstream_contract_sha": UPSTREAM_CONTRACT_SHA,
             "adapter_version": ADAPTER_VERSION,
             "scene_id": artifact.scene_id,

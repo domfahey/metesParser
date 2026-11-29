@@ -56,7 +56,7 @@ def test_assessor_description_with_offset_preamble(parse):
     assert [call.distance_ft for call in calls] == pytest.approx([175, 61.23, 175, 61.26])
 
 
-@pytest.mark.parametrize(("parse", "mark"), zip(PARSERS, TIE_MARKERS, strict=True))
+@pytest.mark.parametrize(("parse", "mark"), list(zip(PARSERS, TIE_MARKERS, strict=True)))
 def test_commencement_course_ending_for_the_point_of_beginning_is_a_tie(parse, mark):
     """Deed 50837-00216: the closing course is not a tie line."""
     text = (

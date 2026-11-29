@@ -125,7 +125,7 @@ def _rings_intersect(a: Ring, b: Ring) -> bool:
     )
 
 
-def _ring_candidate_pairs(ring: Ring, eps: float = 0.0) -> Iterator[tuple[XY, XY, XY, XY]]:
+def ring_candidate_pairs(ring: Ring, eps: float = 0.0) -> Iterator[tuple[XY, XY, XY, XY]]:
     """Yield non-adjacent ring edge pairs whose expanded AABBs overlap."""
     if not math.isfinite(eps) or eps < 0:
         raise ValueError("sweep tolerance must be finite and non-negative")
@@ -152,6 +152,9 @@ def _ring_candidate_pairs(ring: Ring, eps: float = 0.0) -> Iterator[tuple[XY, XY
             yield (a, b, c, d) if i < j else (c, d, a, b)
 
 
+_ring_candidate_pairs = ring_candidate_pairs
+
+
 def validate_polygon(polygon: Polygon) -> None:
     """Reject unsupported topology instead of silently repairing supplied evidence."""
     if not polygon:
@@ -166,7 +169,7 @@ def validate_polygon(polygon: Polygon) -> None:
         area = sum(_cross(origin, a, b) for a, b in zip(ring, ring[1:], strict=False))
         if area == 0:
             raise ValueError("degenerate ring has zero area")
-        for a, b, c, d in _ring_candidate_pairs(ring):
+        for a, b, c, d in ring_candidate_pairs(ring):
             if _intersects(a, b, c, d):
                 raise ValueError("self-intersecting ring")
     exterior, *holes = polygon

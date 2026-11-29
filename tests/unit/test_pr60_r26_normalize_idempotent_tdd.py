@@ -24,6 +24,7 @@ def test_corpus_is_nonempty():
     assert len(SAMPLES) > 10 and len(CALL_TEXTS) > 100
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("group", ["samples", "calls"])
 def test_normalize_is_idempotent_over_corpus(group):
     texts = SAMPLES if group == "samples" else CALL_TEXTS

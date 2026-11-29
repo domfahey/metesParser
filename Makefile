@@ -20,7 +20,7 @@ PY_PACKAGES := packages
 PY_SCRIPTS := scripts
 PY_PLUGINS := plugins
 PY_RUFF_PATHS := $(PY_SRC) $(PY_TESTS) $(PY_PACKAGES) $(PY_SCRIPTS) $(PY_PLUGINS)
-PY_MYPY_PATHS := $(PY_SRC) packages/*/src
+PY_MYPY_PATHS := $(PY_SRC) packages/*/src $(PY_SCRIPTS) plugins/*/scripts
 PKG_COV_MODULES := $(sort $(notdir $(patsubst %/__init__.py,%,$(wildcard packages/*/src/*/__init__.py))))
 PKG_COV_ARGS := $(addprefix --cov=,$(PKG_COV_MODULES))
 PKG_COV_EXTRAS ?= --extra dev --extra delivery --extra geo --extra web-map --extra gemini --extra vision
@@ -282,7 +282,7 @@ test-packages-cov: ## Run composable package tests with per-package and aggregat
 	@test -n "$(strip $(PKG_COV_FLOOR))" || { echo "ERROR: PKG_COV_FLOOR must be set."; exit 1; }
 	@mkdir -p htmlcov/packages
 	@rm -f htmlcov/packages/packages.coverage htmlcov/packages/packages.coverage.* htmlcov/packages/coverage.json
-	COVERAGE_FILE=htmlcov/packages/packages.coverage $(UV_RUN) $(PKG_COV_EXTRAS) pytest -o addopts="-v --strict-markers" packages/*/tests --import-mode=importlib $(PKG_COV_ARGS) --cov-report=html:htmlcov/packages --cov-report=term-missing --cov-report=json:htmlcov/packages/coverage.json --cov-fail-under="$(PKG_COV_FLOOR)"
+	COVERAGE_FILE=htmlcov/packages/packages.coverage $(UV_RUN) $(PKG_COV_EXTRAS) pytest -n auto -o addopts="-v --strict-markers" packages/*/tests --import-mode=importlib $(PKG_COV_ARGS) --cov-report=html:htmlcov/packages --cov-report=term-missing --cov-report=json:htmlcov/packages/coverage.json --cov-fail-under="$(PKG_COV_FLOOR)"
 	@UV_NO_SYNC=1 $(UV_RUN) python -c 'import json, pathlib, re, sys; from coverage.results import display_covered, should_fail_under; data = json.loads(pathlib.Path("htmlcov/packages/coverage.json").read_text(encoding="utf-8")); floor = float(sys.argv[1]); mods = sys.argv[2:]; mod_set = set(mods); totals = {m: [0, 0] for m in mods}; unmatched = []; rx_sp = re.compile(r"(?:^|/)site-packages/([^/]+)/"); rx_pkg = re.compile(r"(?:^|/)packages/[^/]+/src/([^/]+)/"); resolve = lambda raw: (m1[-1] if (m1 := rx_sp.findall(raw)) else (m2[-1] if (m2 := rx_pkg.findall(raw)) else raw.split("/", 1)[0])); [totals.__setitem__(m, [totals[m][0] + info["summary"]["covered_lines"], totals[m][1] + info["summary"]["num_statements"]]) if (m := resolve(f.replace("\\", "/"))) in mod_set else unmatched.append((f, m)) for f, info in data["files"].items()]; unmatched and sys.exit(f"FAIL: coverage files did not map to a workspace package: {unmatched}"); failed = []; [print(f"  {m:12s} {c}/{t} ({display_covered(pct, 2)}%)") or ((not t or should_fail_under(pct, floor, 2)) and failed.append((m, c, t))) for m, (c, t) in totals.items() for pct in [100.0 * c / t if t else 0.0]]; sys.exit(f"FAIL: per-package coverage below {floor:.2f}%: {failed}") if failed else print(f"OK: all {len(mods)} workspace packages met >= {floor:.2f}% floor")' "$(PKG_COV_FLOOR)" $(PKG_COV_MODULES)
 	@echo "✓ Package coverage report generated in htmlcov/packages/"
 
@@ -292,8 +292,8 @@ test-plugin: ## Run Claude plugin test suite.
 	@echo "✓ Plugin tests complete"
 
 test-fast: ## Run tests with fail-fast behavior.
-	@echo "Running tests with fail-fast..."
-	$(UV_RUN) pytest -x --maxfail=1
+	@echo "Running fast tests with fail-fast..."
+	$(UV_RUN) pytest -x -m "not slow" --no-cov -n auto
 	@echo "✓ Fast tests complete"
 
 .PHONY: test-dashboard-browser
@@ -314,7 +314,7 @@ test-cov: ## Run tests with HTML and terminal coverage reports.
 	@echo "Running tests with coverage..."
 	@mkdir -p htmlcov
 	@rm -f htmlcov/root.coverage htmlcov/root.coverage.*
-	COVERAGE_FILE=htmlcov/root.coverage $(UV_RUN) pytest
+	COVERAGE_FILE=htmlcov/root.coverage $(UV_RUN) pytest -n auto
 	@echo "✓ Coverage report generated in htmlcov/"
 
 ci: check-tools lockfile-check install-frozen quality type test-cov test-packages-cov test-plugin review-corpus ## CI-oriented end-to-end validation lane.

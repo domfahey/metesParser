@@ -9,7 +9,7 @@ from typing import Any
 from mp_models.raster import image_header
 
 _HTML = r"""<!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <title>Raster control picker</title>
 <style>
 body{font:16px/1.4 system-ui,sans-serif;margin:24px;color:#17202a;background:#f6f8fa}main{max-width:1280px;margin:auto}h1{font-size:1.5rem}button,input,select{font:inherit}button{padding:.35rem .7rem;margin:.2rem}button:focus,input:focus,select:focus{outline:3px solid #1769aa;outline-offset:2px}.note{background:#fff;padding:12px;border-left:4px solid #1769aa}.toolbar{display:flex;gap:12px;flex-wrap:wrap;align-items:center}.viewport{height:55vh;min-height:240px;overflow:auto;background:#d8dee5;border:1px solid #607080;margin:12px 0;position:relative}.canvas{position:relative;width:max-content;line-height:0}#scan{display:block;max-width:none;image-orientation:none}#markers{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}table{border-collapse:collapse;width:100%;background:white}th,td{padding:6px;text-align:left;border:1px solid #ccd3da}input.coordinate{width:7rem}input.name{width:10rem}.table-wrap{overflow:auto}#message{min-height:1.5em;white-space:pre-wrap;color:#8a2200}details pre{white-space:pre-wrap}small{display:block}#scene{font-size:.85rem}
