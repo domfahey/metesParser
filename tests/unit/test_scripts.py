@@ -1173,7 +1173,7 @@ class TestRepoConfigAndMakefile:
         assert "PY_SCRIPTS := scripts" in content
         assert "PY_PLUGINS := plugins" in content
         assert re.search(
-            r"^PY_MYPY_PATHS\s*:=\s*\$\(PY_SRC\)\s+packages/\*/src\b",
+            r"^PY_MYPY_PATHS\s*:=\s*\$\(PY_SRC\)\s+packages/\*/src\s+\$\(PY_SCRIPTS\)\s+plugins/\*/scripts\b",
             content,
             re.MULTILINE,
         )

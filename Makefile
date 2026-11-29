@@ -20,7 +20,7 @@ PY_PACKAGES := packages
 PY_SCRIPTS := scripts
 PY_PLUGINS := plugins
 PY_RUFF_PATHS := $(PY_SRC) $(PY_TESTS) $(PY_PACKAGES) $(PY_SCRIPTS) $(PY_PLUGINS)
-PY_MYPY_PATHS := $(PY_SRC) packages/*/src
+PY_MYPY_PATHS := $(PY_SRC) packages/*/src $(PY_SCRIPTS) plugins/*/scripts
 PKG_COV_MODULES := $(sort $(notdir $(patsubst %/__init__.py,%,$(wildcard packages/*/src/*/__init__.py))))
 PKG_COV_ARGS := $(addprefix --cov=,$(PKG_COV_MODULES))
 PKG_COV_EXTRAS ?= --extra dev --extra delivery --extra geo --extra web-map --extra gemini --extra vision
