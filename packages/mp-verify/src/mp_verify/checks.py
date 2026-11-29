@@ -5,6 +5,24 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Literal
 
+from mp_bearing import (
+    arc_length_tolerance_ft as arc_length_tolerance_ft,
+)
+from mp_bearing import (
+    bearing_difference_uncertainty_rad as bearing_difference_uncertainty_rad,
+)
+from mp_bearing import (
+    chord_length_tolerance_ft as chord_length_tolerance_ft,
+)
+from mp_bearing import (
+    deflection_chord_tolerance_ft as deflection_chord_tolerance_ft,
+)
+from mp_bearing import (
+    tangent_chord_deflection as tangent_chord_deflection,
+)
+from mp_bearing import (
+    tangent_chord_tolerance_deg as tangent_chord_tolerance_deg,
+)
 from mp_models import (
     DESCRIPTION_ROLES_CHECK,
     NON_BOUNDARY_CHECK,
@@ -68,6 +86,12 @@ from .intersection_checks import (
     check_straight_boundary_intersections as check_straight_boundary_intersections,
 )
 from .tangents import (
+    chord_is_feasible as chord_is_feasible,
+)
+from .tangents import (
+    curve_sweep as curve_sweep,
+)
+from .tangents import (
     entry_azimuth,
     exit_azimuth,
     has_determined_direction,
@@ -76,6 +100,12 @@ from .tangents import (
     parse_chord,
     radial_tangent_in,
     stated_tangent,
+)
+from .tangents import (
+    radial_implied_tangent as radial_implied_tangent,
+)
+from .tangents import (
+    stated_sweep_with_error as stated_sweep_with_error,
 )
 from .topology import (
     CLOSURE_TOLERANCE_FT as CLOSURE_TOLERANCE_FT,
