@@ -110,11 +110,13 @@ def test_corpus_is_broad():
     assert len(calls) >= 800
 
 
+@pytest.mark.slow
 def test_sample_deeds_match_package_field_by_field():
     samples, _ = corpus()
     assert _mismatches(samples, call_text=False) == []
 
 
+@pytest.mark.slow
 def test_regression_table_calls_match_package_field_by_field():
     _, calls = corpus()
     assert _mismatches(calls, call_text=True) == []

@@ -14,31 +14,26 @@ permissions:
   contents: read
 
 jobs:
-  ci:
-    name: Workspace Quality, Typing & Tests
+  quality-and-type:
+    name: Lockfile, Quality & Type Check
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up uv and Python
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: "3.12"
           enable-cache: true
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
 
       - name: Verify uv.lock is in sync
         run: uv lock --check
 
       - name: Install workspace dependencies
-        run: uv sync --all-extras --dev --frozen
+        run: uv sync --frozen --extra dev --extra delivery --extra geo --extra web-map --extra gemini --extra vision
 
       - name: Lint and format check (ruff)
         env:
@@ -50,15 +45,74 @@ jobs:
           UV_NO_SYNC: "1"
         run: make type
 
+  root-tests:
+    name: Root Tests (95% Coverage Floor)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up uv and Python
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Install workspace dependencies
+        run: uv sync --frozen --extra dev --extra delivery --extra geo --extra web-map --extra gemini --extra vision
+
       - name: Root test suite (95% coverage floor)
         env:
           UV_NO_SYNC: "1"
         run: make test-cov
 
+  package-tests:
+    name: Package Tests (95% Per-Package Floor)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up uv and Python
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+
+      - name: Install workspace dependencies
+        run: uv sync --frozen --extra dev --extra delivery --extra geo --extra web-map --extra gemini --extra vision
+
       - name: Workspace package test suites (95% per-package floor)
         env:
           UV_NO_SYNC: "1"
         run: make test-packages-cov
+
+  plugin-and-corpus:
+    name: Plugin Tests & Review Corpus
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up uv and Python
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Install workspace dependencies
+        run: uv sync --frozen --extra dev --extra delivery --extra geo --extra web-map --extra gemini --extra vision
 
       - name: Claude plugin test suite
         env:
@@ -69,3 +123,23 @@ jobs:
         env:
           UV_NO_SYNC: "1"
         run: make review-corpus
+
+  security-audit:
+    name: Dependency Security Audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up uv and Python
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Audit locked dependencies for known vulnerabilities
+        run: |
+          uv export --frozen --no-emit-workspace --no-hashes --all-extras --dev -o /tmp/req.txt
+          uvx pip-audit -r /tmp/req.txt --no-deps --disable-pip

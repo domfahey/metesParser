@@ -1312,6 +1312,7 @@ def _setup_parse_script_env(
     return script_copy, sample_dir, parse_cache, env
 
 
+@pytest.mark.slow
 def test_parse_pdfs_rejects_unrecognized_flag(tmp_path: Path) -> None:
     script, _, _, env = _setup_parse_script_env(tmp_path, "exit 0\n")
     proc = subprocess.run(
@@ -1325,6 +1326,7 @@ def test_parse_pdfs_rejects_unrecognized_flag(tmp_path: Path) -> None:
     assert "--bad-flag" in proc.stderr
 
 
+@pytest.mark.slow
 def test_parse_pdfs_missing_explicit_file_exits_nonzero_without_misleading_message(
     tmp_path: Path,
 ) -> None:
@@ -1341,6 +1343,7 @@ def test_parse_pdfs_missing_explicit_file_exits_nonzero_without_misleading_messa
     assert "does_not_exist.pdf" in proc.stderr
 
 
+@pytest.mark.slow
 def test_parse_pdfs_uppercase_pdf_extension_produces_clean_md(tmp_path: Path) -> None:
     script, sample_dir, _, env = _setup_parse_script_env(
         tmp_path,
@@ -1361,6 +1364,7 @@ def test_parse_pdfs_uppercase_pdf_extension_produces_clean_md(tmp_path: Path) ->
     assert not (sample_dir / "UPPER_DEED.PDF.md").exists()
 
 
+@pytest.mark.slow
 def test_parse_pdfs_detects_duplicate_basenames_before_invoking_parse(tmp_path: Path) -> None:
     invoked_marker = tmp_path / "parse_was_invoked"
     script, _, _, env = _setup_parse_script_env(
@@ -1388,6 +1392,7 @@ def test_parse_pdfs_detects_duplicate_basenames_before_invoking_parse(tmp_path: 
     assert not invoked_marker.exists()
 
 
+@pytest.mark.slow
 def test_parse_pdfs_handles_leading_dash_filename_with_double_dash(tmp_path: Path) -> None:
     script, sample_dir, _, env = _setup_parse_script_env(
         tmp_path,
@@ -1408,6 +1413,7 @@ def test_parse_pdfs_handles_leading_dash_filename_with_double_dash(tmp_path: Pat
     assert (sample_dir / "-dash.md").read_text(encoding="utf-8") == "dash ok\n"
 
 
+@pytest.mark.slow
 def test_parse_pdfs_copies_partial_successes_when_parse_exits_nonzero(tmp_path: Path) -> None:
     script, sample_dir, _, env = _setup_parse_script_env(
         tmp_path,
@@ -1431,6 +1437,7 @@ def test_parse_pdfs_copies_partial_successes_when_parse_exits_nonzero(tmp_path: 
     assert "Done: 1 parsed, 1 failed." in proc.stdout
 
 
+@pytest.mark.slow
 def test_parse_pdfs_exits_nonzero_when_parse_fails_even_if_all_outputs_exist(
     tmp_path: Path,
 ) -> None:
@@ -1452,6 +1459,7 @@ def test_parse_pdfs_exits_nonzero_when_parse_fails_even_if_all_outputs_exist(
     assert (sample_dir / "ok.md").read_text(encoding="utf-8") == "ok content\n"
 
 
+@pytest.mark.slow
 def test_parse_pdfs_missing_arg_alongside_valid_exits_before_invoking_parse(
     tmp_path: Path,
 ) -> None:
@@ -1477,6 +1485,7 @@ def test_parse_pdfs_missing_arg_alongside_valid_exits_before_invoking_parse(
     assert not (sample_dir / "good.md").exists()
 
 
+@pytest.mark.slow
 def test_parse_pdfs_clears_stale_cache_before_parse_without_force(tmp_path: Path) -> None:
     script, sample_dir, parse_cache, env = _setup_parse_script_env(
         tmp_path,
@@ -1502,6 +1511,7 @@ def test_parse_pdfs_clears_stale_cache_before_parse_without_force(tmp_path: Path
     assert "Done: 0 parsed, 1 failed." in proc.stdout
 
 
+@pytest.mark.slow
 def test_parse_pdfs_no_arg_discovery_uppercase_pdf_creates_and_skips_second_run(
     tmp_path: Path,
 ) -> None:
@@ -1538,6 +1548,7 @@ def test_parse_pdfs_no_arg_discovery_uppercase_pdf_creates_and_skips_second_run(
     assert invocations.read_text(encoding="utf-8").splitlines() == ["run"]
 
 
+@pytest.mark.slow
 def test_parse_pdfs_rejects_case_insensitive_cache_collision_across_dirs(tmp_path: Path) -> None:
     invoked_marker = tmp_path / "parse_was_invoked"
     script, _, _, env = _setup_parse_script_env(
@@ -1565,6 +1576,7 @@ def test_parse_pdfs_rejects_case_insensitive_cache_collision_across_dirs(tmp_pat
     assert not invoked_marker.exists()
 
 
+@pytest.mark.slow
 def test_parse_pdfs_rejects_same_dir_output_path_collisions(tmp_path: Path) -> None:
     invoked_marker = tmp_path / "parse_was_invoked"
     script, sample_dir, _, env = _setup_parse_script_env(
@@ -1617,6 +1629,7 @@ def test_parse_pdfs_rejects_same_dir_output_path_collisions(tmp_path: Path) -> N
     assert not invoked_marker.exists()
 
 
+@pytest.mark.slow
 def test_parse_pdfs_cleans_up_temp_config_on_sigint_during_parse(tmp_path: Path) -> None:
     cfg_path_file = tmp_path / "cfg_path.txt"
     ready_marker = tmp_path / "parse_ready"
@@ -1672,6 +1685,7 @@ def test_parse_pdfs_cleans_up_temp_config_on_sigint_during_parse(tmp_path: Path)
     assert proc.returncode == 130
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("bad_api_key", [None, "", "   ", 123, True])
 def test_parse_pdfs_rejects_null_blank_or_non_string_semtools_api_key(
     tmp_path: Path, bad_api_key: object

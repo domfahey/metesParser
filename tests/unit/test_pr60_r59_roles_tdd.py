@@ -744,6 +744,7 @@ CORPUS_CANDIDATES = {
 }
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize(("position", "recital"), _recital_params())
 def test_harmless_recital_keeps_every_plain_parcel_exported(
     position: str, recital: str, tmp_path: Path

@@ -15,7 +15,7 @@ dependencies = [
     "python-dotenv>=1.0.0",
     "structlog>=24.4.0",
     "openai>=2.3.0",
-    "pypdf>=6.9.2",
+    "pypdf>=7.2.0",
     "mp-ocr>=1.0.1",
     "mp-bearing>=1.1.0",
     "mp-parse>=2.0.0",
@@ -35,8 +35,9 @@ dev = [
     "pytest-cov>=6.0.0",
     "pytest-asyncio>=0.24.0",
     "pytest-watcher>=0.4.0",
+    "pytest-xdist>=3.6.0",
     "ruff>=0.8.0",
-    "mypy>=1.13.0",
+    "mypy>=1.14.0",
     "types-pyyaml>=6.0.12",
 ]
 gemini = [
@@ -69,6 +70,7 @@ ignore = [
 ]
 
 [tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 python_files = ["test_*.py"]
 python_classes = ["Test*"]
@@ -144,7 +146,7 @@ ignore_missing_imports = true
 
 [tool.uv]
 constraint-dependencies = [
-    "urllib3>=2.6.0",
+    "urllib3>=2.8.0",
 ]
 
 [tool.uv.sources]

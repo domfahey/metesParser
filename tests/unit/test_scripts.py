@@ -1206,6 +1206,20 @@ class TestRepoConfigAndMakefile:
             assert gate in ci_prereqs, gate
         assert ci_prereqs.index("lockfile-check") < ci_prereqs.index("install-frozen")
 
+    def test_makefile_test_fast_uses_not_slow_no_cov_and_xdist(self) -> None:
+        content = (self.REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+        match = re.search(
+            r"^test-fast:.*?\n(?:\t.*\n)*?\t\$\(UV_RUN\)\s+([^\n]+)",
+            content,
+            re.MULTILINE,
+        )
+        assert match is not None
+        cmd = match.group(1)
+        assert "pytest" in cmd
+        assert '-m "not slow"' in cmd
+        assert "--no-cov" in cmd
+        assert "-n auto" in cmd
+
     def test_github_ci_workflow_gates_workspace(self) -> None:
         workflow_path = self.REPO_ROOT / ".github" / "workflows" / "ci.yml"
         data = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
@@ -1214,24 +1228,75 @@ class TestRepoConfigAndMakefile:
         assert "pull_request" in triggers
         assert data["concurrency"]["cancel-in-progress"] != True  # noqa: E712
         assert "pull_request" in str(data["concurrency"]["cancel-in-progress"])
+        assert data.get("permissions") == {"contents": "read"}
 
-        steps = data["jobs"]["ci"]["steps"]
-        uses_list = [step.get("uses", "") for step in steps]
-        assert any(u.startswith("astral-sh/setup-uv@") for u in uses_list)
-        assert any(u.startswith("actions/setup-node@") for u in uses_list)
+        jobs = data["jobs"]
+        assert {
+            "quality-and-type",
+            "root-tests",
+            "package-tests",
+            "plugin-and-corpus",
+            "security-audit",
+        }.issubset(jobs.keys())
 
-        runs = [step.get("run", "").strip() for step in steps if "run" in step]
+        sha_pin_re = re.compile(r"^[^@]+@[0-9a-f]{40}$")
+        all_runs: list[str] = []
+        all_uses: list[str] = []
+        for job_name, job in jobs.items():
+            assert job["runs-on"] == "ubuntu-latest", job_name
+            for step in job["steps"]:
+                if "uses" in step:
+                    uses = step["uses"]
+                    all_uses.append(uses)
+                    assert sha_pin_re.match(uses), f"{job_name}: unpinned action {uses!r}"
+                if "run" in step:
+                    run_cmd = step["run"].strip()
+                    all_runs.append(run_cmd)
+                    if "uv sync" in run_cmd:
+                        assert "--all-extras" not in run_cmd, (
+                            f"{job_name}: must not sync --all-extras (avoids unused browser-test)"
+                        )
+
+        assert any(u.startswith("actions/checkout@") for u in all_uses)
+        assert any(u.startswith("astral-sh/setup-uv@") for u in all_uses)
+        assert any(u.startswith("actions/setup-node@") for u in all_uses)
+
+        joined_runs = "\n".join(all_runs)
         for cmd in (
             "uv lock --check",
-            "uv sync --all-extras --dev --frozen",
             "make quality",
             "make type",
             "make test-cov",
             "make test-packages-cov",
             "make test-plugin",
             "make review-corpus",
+            "pip-audit",
         ):
-            assert cmd in runs, cmd
+            assert cmd in joined_runs, cmd
+
+    def test_pyproject_manifest_bounds_and_mypy_alignment(self) -> None:
+        import tomllib
+
+        root_data = tomllib.loads((self.REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        ocr_data = tomllib.loads(
+            (self.REPO_ROOT / "packages/mp-ocr/pyproject.toml").read_text(encoding="utf-8")
+        )
+        models_data = tomllib.loads(
+            (self.REPO_ROOT / "packages/mp-models/pyproject.toml").read_text(encoding="utf-8")
+        )
+        review_data = tomllib.loads(
+            (self.REPO_ROOT / "packages/mp-review/pyproject.toml").read_text(encoding="utf-8")
+        )
+
+        assert "pypdf>=7.2.0" in root_data["project"]["dependencies"]
+        assert "pypdf>=7.2.0" in ocr_data["project"]["dependencies"]
+        assert "urllib3>=2.8.0" in root_data["tool"]["uv"]["constraint-dependencies"]
+
+        dev_deps = root_data["project"]["optional-dependencies"]["dev"]
+        assert any(dep.startswith("pytest-xdist>=") for dep in dev_deps)
+        assert "mypy>=1.14.0" in dev_deps
+        assert "mypy>=1.14.0" in models_data["project"]["optional-dependencies"]["dev"]
+        assert "mypy>=1.14.0" in review_data["project"]["optional-dependencies"]["dev"]
 
     def test_pyproject_and_makefile_enforce_95_percent_coverage_floors(self) -> None:
         pyproject = (self.REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
