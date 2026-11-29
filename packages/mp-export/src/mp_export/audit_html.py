@@ -298,6 +298,11 @@ def generate_html(ctx: AuditContext) -> str:
     parts.append("<head>")
     parts.append("<meta charset='utf-8'>")
     parts.append("<meta name='viewport' content='width=device-width, initial-scale=1'>")
+    parts.append(
+        '<meta http-equiv="Content-Security-Policy" '
+        "content=\"default-src 'none'; style-src 'unsafe-inline'; "
+        "script-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'\">"
+    )
     parts.append(f"<title>Audit Report &mdash; {html.escape(ctx.run_metadata.source_pdf)}</title>")
     parts.append("<style>")
     parts.append(_css())

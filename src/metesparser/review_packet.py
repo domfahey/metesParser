@@ -686,6 +686,11 @@ def generate_review_html(gt: GroundTruth, source_pdf: str) -> str:
     parts.append("<head>")
     parts.append("<meta charset='utf-8'>")
     parts.append("<meta name='viewport' content='width=device-width, initial-scale=1'>")
+    parts.append(
+        '<meta http-equiv="Content-Security-Policy" '
+        "content=\"default-src 'none'; style-src 'unsafe-inline'; "
+        "script-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'\">"
+    )
     parts.append(f"<title>Review Packet &mdash; {_esc(address)}</title>")
     parts.append("<style>")
     parts.append(_review_css())

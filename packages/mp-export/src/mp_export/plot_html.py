@@ -141,8 +141,12 @@ def render_plot(prepared: PreparedPlot) -> str:
     )
     css = (_ASSETS / "plot.css").read_text(encoding="utf-8")
     script = (_ASSETS / "plot.js").read_text(encoding="utf-8")
+    csp = (
+        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
+        "base-uri 'none'; form-action 'none'; object-src 'none'"
+    )
     return f'''<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{_escape(request.title)}</title><style>{css}</style></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="{csp}"><title>{_escape(request.title)}</title><style>{css}</style></head>
 <body><main><h1>{_escape(request.title)}</h1>
 <p>Boundary plot · {_escape(geometry.completeness)} · native local frame</p>
 <div class="toolbar" aria-label="Plot controls"><button type="button" id="plot-zoom-in">Zoom in</button><button type="button" id="plot-zoom-out">Zoom out</button><button type="button" id="plot-fit">Fit</button><button type="button" id="plot-reset">Reset view</button><label><input type="checkbox" id="plot-labels" checked> Course labels</label></div>
