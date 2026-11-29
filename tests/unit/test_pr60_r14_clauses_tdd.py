@@ -176,16 +176,16 @@ def _bearing_heavy_text(tokens: int) -> str:
 def test_normalization_is_fast_and_linear_in_text_length(normalize):
     text = _bearing_heavy_text(500)
     assert len(text) >= 20_000
-    start = time.perf_counter()
+    start = time.process_time()
     normalize(text)
-    assert time.perf_counter() - start < 0.5
+    assert time.process_time() - start < 0.5
 
     def timed(value: str) -> float:
         best = float("inf")
         for _ in range(3):
-            start = time.perf_counter()
+            start = time.process_time()
             normalize(value)
-            best = min(best, time.perf_counter() - start)
+            best = min(best, time.process_time() - start)
         return best
 
     # Doubling the text roughly doubles the time (quadratic would quadruple it).
