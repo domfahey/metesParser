@@ -45,6 +45,65 @@ def _segments_intersect(a: Point, b: Point, c: Point, d: Point, tolerance_ft: fl
     )
 
 
+def _are_collinear(
+    a: Point, b: Point, c: Point, d: Point, tolerance_ft: float
+) -> tuple[bool, float, float]:
+    ab_len = math.hypot(b.x - a.x, b.y - a.y)
+    cd_len = math.hypot(d.x - c.x, d.y - c.y)
+    collinear = (
+        ab_len > 0.0 and _side(a, b, c, tolerance_ft) == 0 and _side(a, b, d, tolerance_ft) == 0
+    ) or (cd_len > 0.0 and _side(c, d, a, tolerance_ft) == 0 and _side(c, d, b, tolerance_ft) == 0)
+    return collinear, ab_len, cd_len
+
+
+def _collinear_overlap_endpoints(
+    a: Point,
+    b: Point,
+    c: Point,
+    d: Point,
+    ab_len: float,
+    cd_len: float,
+    tolerance_ft: float,
+) -> tuple[Point, Point] | None:
+    if ab_len >= cd_len:
+        ux = (b.x - a.x) / ab_len
+        uy = (b.y - a.y) / ab_len
+    else:
+        ux = (d.x - c.x) / cd_len
+        uy = (d.y - c.y) / cd_len
+    ta = (0.0, (b.x - a.x) * ux + (b.y - a.y) * uy)
+    tc = ((c.x - a.x) * ux + (c.y - a.y) * uy, (d.x - a.x) * ux + (d.y - a.y) * uy)
+    lo = max(min(ta), min(tc))
+    hi = min(max(ta), max(tc))
+    if lo > hi + tolerance_ft:
+        return None
+    if lo > hi:
+        lo = hi = 0.5 * (lo + hi)
+    return Point(x=a.x + lo * ux, y=a.y + lo * uy), Point(x=a.x + hi * ux, y=a.y + hi * uy)
+
+
+def _has_open_two_course_backtrack(
+    a: Point,
+    b: Point,
+    c: Point,
+    d: Point,
+    *,
+    junction: Point,
+    tolerance_ft: float,
+) -> bool:
+    """Detect collinear backtracking on an open two-course straight traverse."""
+    is_collinear, ab_len, cd_len = _are_collinear(a, b, c, d, tolerance_ft)
+    if not is_collinear or ab_len <= tolerance_ft or cd_len <= tolerance_ft:
+        return False
+    overlap = _collinear_overlap_endpoints(a, b, c, d, ab_len, cd_len, tolerance_ft)
+    if overlap is None:
+        return False
+    p_lo, p_hi = overlap
+    return any(
+        math.hypot(pt.x - junction.x, pt.y - junction.y) > tolerance_ft for pt in (p_lo, p_hi)
+    )
+
+
 def _has_invalid_closing_intersection(
     a: Point,
     b: Point,
@@ -64,28 +123,12 @@ def _has_invalid_closing_intersection(
     def in_closing_neighborhood(p: Point) -> bool:
         return _is_closing_junction_contact((p.x, p.y), pob, end, closing_tol)
 
-    ab_len = math.hypot(b.x - a.x, b.y - a.y)
-    cd_len = math.hypot(d.x - c.x, d.y - c.y)
-    is_collinear = (
-        ab_len > 0.0 and _side(a, b, c, tolerance_ft) == 0 and _side(a, b, d, tolerance_ft) == 0
-    ) or (cd_len > 0.0 and _side(c, d, a, tolerance_ft) == 0 and _side(c, d, b, tolerance_ft) == 0)
+    is_collinear, ab_len, cd_len = _are_collinear(a, b, c, d, tolerance_ft)
     if is_collinear:
-        if ab_len >= cd_len:
-            ux = (b.x - a.x) / ab_len
-            uy = (b.y - a.y) / ab_len
-        else:
-            ux = (d.x - c.x) / cd_len
-            uy = (d.y - c.y) / cd_len
-        ta = (0.0, (b.x - a.x) * ux + (b.y - a.y) * uy)
-        tc = ((c.x - a.x) * ux + (c.y - a.y) * uy, (d.x - a.x) * ux + (d.y - a.y) * uy)
-        lo = max(min(ta), min(tc))
-        hi = min(max(ta), max(tc))
-        if lo > hi + tolerance_ft:
+        overlap = _collinear_overlap_endpoints(a, b, c, d, ab_len, cd_len, tolerance_ft)
+        if overlap is None:
             return False
-        if lo > hi:
-            lo = hi = 0.5 * (lo + hi)
-        p_lo = Point(x=a.x + lo * ux, y=a.y + lo * uy)
-        p_hi = Point(x=a.x + hi * ux, y=a.y + hi * uy)
+        p_lo, p_hi = overlap
         return not (in_closing_neighborhood(p_lo) and in_closing_neighborhood(p_hi))
 
     proper_crossing = (
@@ -152,7 +195,8 @@ def check_straight_boundary_intersections(
             if is_curved_course(second):
                 continue
             is_closing = closed and i == 0 and j == len(calls) - 1
-            if j == i + 1 and not is_closing:
+            is_open_two_course = not closed and len(calls) == 2 and i == 0 and j == 1
+            if j == i + 1 and not is_closing and not is_open_two_course:
                 continue
             c, d = coordinates[j], coordinates[j + 1]
             if is_closing:
@@ -165,6 +209,15 @@ def check_straight_boundary_intersections(
                     pob=pob,
                     end=end,
                     closing_tol=closing_tol,
+                    tolerance_ft=tolerance_ft,
+                )
+            elif is_open_two_course:
+                intersects = _has_open_two_course_backtrack(
+                    a,
+                    b,
+                    c,
+                    d,
+                    junction=coordinates[1],
                     tolerance_ft=tolerance_ft,
                 )
             else:

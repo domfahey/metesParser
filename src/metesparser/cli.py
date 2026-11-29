@@ -6,6 +6,7 @@ import json
 import math
 import os
 import sys
+import tempfile
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -116,6 +117,29 @@ def _validate_stated_area(stated_area: float | None) -> None:
         sys.exit(1)
 
 
+def _atomic_write_text(path: Path, text: str) -> None:
+    """Atomically write UTF-8 text to ``path``, refusing symlink targets or parents."""
+    if path.is_symlink():
+        raise ValueError(f"Refusing symlink output: {path}")
+    if path.parent.is_symlink():
+        raise ValueError(f"Refusing symlink output directory: {path.parent}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent, delete=False
+        ) as stream:
+            temporary = Path(stream.name)
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    except BaseException:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+        raise
+
+
 def _write_unverified_audit(
     audit_ctx: PkgAuditContext,
     output_csv: str,
@@ -128,11 +152,12 @@ def _write_unverified_audit(
         raw_stem = raw_stem.removesuffix("_verified")
     stem = raw_stem or "unverified"
     audit_json_path = output_file.with_name(f"{stem}.audit.json")
-    audit_json_path.parent.mkdir(parents=True, exist_ok=True)
-    audit_json_path.write_text(audit_ctx.model_dump_json(indent=2), encoding="utf-8")
+    _atomic_write_text(audit_json_path, audit_ctx.model_dump_json(indent=2))
     command_logger.info("Audit trail written", path=str(audit_json_path))
 
     audit_html_path = output_file.with_name(f"{stem}.audit.html")
+    if audit_html_path.is_symlink():
+        raise ValueError(f"Refusing symlink output: {audit_html_path}")
     write_report(audit_ctx, audit_html_path)
     command_logger.info("Audit HTML report written", path=str(audit_html_path))
 
@@ -674,6 +699,7 @@ def _build_geojson_payload(
             and len(geometry.chains) == 1
             and len(boundary_coords) >= 3
         )
+        ring: list[list[float]] = []
         if is_closed_polygon:
             dx = boundary_coords[-1][0] - boundary_coords[0][0]
             dy = boundary_coords[-1][1] - boundary_coords[0][1]
@@ -681,6 +707,13 @@ def _build_geojson_payload(
                 ring = [*boundary_coords[:-1], list(boundary_coords[0])]
             else:
                 ring = [*boundary_coords, list(boundary_coords[0])]
+        if len(ring) >= 4:
+            # RFC 7946 §3.1.6 requires counter-clockwise exterior ring winding order.
+            signed_area_2x = sum(
+                x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(ring, ring[1:], strict=False)
+            )
+            if signed_area_2x < 0:
+                ring = ring[::-1]
             boundary_geom: dict[str, Any] = {"type": "Polygon", "coordinates": [ring]}
         else:
             boundary_geom = {"type": "LineString", "coordinates": boundary_coords}
@@ -764,7 +797,7 @@ def export_command(
         output: Output file path (default: derived from input CSV)
         stated_area: Optional stated area in sq ft for verification check
     """
-    from mp_models import roles_need_review
+    from mp_models import non_boundary_marks, roles_need_review
     from mp_verify.plot import prepare_plot
 
     from .closure_checker import ClosureChecker
@@ -783,7 +816,7 @@ def export_command(
     _validate_stated_area(stated_area)
 
     csv_file = Path(csv_path)
-    if not csv_file.exists():
+    if not csv_file.is_file():
         logger.error("CSV file not found", path=csv_path)
         sys.exit(1)
 
@@ -793,6 +826,10 @@ def export_command(
         out_file = csv_file.with_suffix(".geojson")
     else:
         out_file = csv_file.with_name(f"{csv_file.stem}.review-handoff.json")
+
+    if out_file.is_symlink() or out_file.parent.is_symlink():
+        logger.error("Refusing symlink output path", path=str(out_file))
+        sys.exit(1)
 
     command_logger = logger.bind(
         command="export", input_csv=csv_path, format=normalized_fmt, output=str(out_file)
@@ -809,8 +846,12 @@ def export_command(
             calls,
             stated_area_sq_ft=stated_area or 0.0,
         )
-        role_review = roles_need_review((), package_calls(calls))
-        geometry_verified = closure_result.is_fully_verified() and not role_review
+        pkg_calls = package_calls(calls)
+        role_review = roles_need_review((), pkg_calls)
+        non_boundary = non_boundary_marks(pkg_calls)
+        geometry_verified = (
+            closure_result.is_fully_verified() and not role_review and not non_boundary
+        )
 
         plot_request = _build_plot_request(calls, csv_file)
         prepared = prepare_plot(plot_request)
@@ -831,11 +872,7 @@ def export_command(
                 geometry_verified=geometry_verified,
             )
 
-        out_file.parent.mkdir(parents=True, exist_ok=True)
-        out_file.write_text(
-            json.dumps(payload, indent=2, allow_nan=False) + "\n",
-            encoding="utf-8",
-        )
+        _atomic_write_text(out_file, json.dumps(payload, indent=2, allow_nan=False) + "\n")
         command_logger.info(
             "Export written",
             path=str(out_file),
@@ -864,6 +901,9 @@ def _discover_batch_pdfs(inputs: list[str]) -> list[Path]:
                 key=lambda p: str(p),
             )
         else:
+            if not candidate.is_file() or candidate.suffix.lower() != ".pdf":
+                logger.error("Batch input must be a .pdf file or directory", path=raw)
+                sys.exit(1)
             items = [candidate]
         for item in items:
             resolved = item.resolve()
@@ -890,12 +930,19 @@ def _assign_batch_csv_names(pdf_files: list[Path]) -> list[tuple[Path, str]]:
         else:
             parent_label = pdf_file.parent.name or "root"
             base = f"{parent_label}_{pdf_file.stem}"
-        candidate = f"{base}.csv"
+        candidate_stem = base
+        canonical = candidate_stem.removesuffix("_verified") or candidate_stem
+        candidate = f"{candidate_stem}.csv"
+        verified_candidate = f"{canonical}_verified.csv"
         counter = 2
-        while candidate in used:
-            candidate = f"{base}_{counter}.csv"
+        while candidate in used or verified_candidate in used:
+            candidate_stem = f"{base}_{counter}"
+            canonical = candidate_stem.removesuffix("_verified") or candidate_stem
+            candidate = f"{candidate_stem}.csv"
+            verified_candidate = f"{canonical}_verified.csv"
             counter += 1
         used.add(candidate)
+        used.add(verified_candidate)
         assigned.append((pdf_file, candidate))
     return assigned
 
@@ -939,8 +986,14 @@ def batch_command(
     assigned_pairs = _assign_batch_csv_names(pdf_files)
 
     out_dir = Path(output_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
+    if out_dir.is_symlink() or out_dir.parent.is_symlink():
+        logger.error("Refusing symlink output directory", path=output_dir)
+        sys.exit(1)
     summary_path = Path(summary_json) if summary_json else out_dir / "batch-summary.json"
+    if summary_path.is_symlink() or summary_path.parent.is_symlink():
+        logger.error("Refusing symlink batch summary path", path=str(summary_path))
+        sys.exit(1)
+    out_dir.mkdir(parents=True, exist_ok=True)
 
     entries: list[dict[str, Any]] = []
     stopped_early = False
@@ -1024,10 +1077,9 @@ def batch_command(
         "source_review_status": "unreviewed",
         "items": entries,
     }
-    summary_path.parent.mkdir(parents=True, exist_ok=True)
-    summary_path.write_text(
+    _atomic_write_text(
+        summary_path,
         json.dumps(summary_payload, indent=2, allow_nan=False) + "\n",
-        encoding="utf-8",
     )
     logger.info(
         "Batch summary written",

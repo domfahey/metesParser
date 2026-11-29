@@ -153,6 +153,36 @@ def test_two_course_back_and_forth_degenerate_traverse_flags() -> None:
     assert any("Courses 1-2" in w for w in near_warnings)
 
 
+def test_open_two_course_collinear_backtrack_flags_and_non_backtrack_passes() -> None:
+    open_backtrack = _calls_from_vertices([(0, 0), (0, 100), (0, 50)])
+    backtrack_warnings = check_straight_boundary_intersections(
+        open_backtrack, compute_traverse(open_backtrack)
+    )
+    assert any(
+        "Courses 1-2" in w and "straight boundary self-intersection" in w
+        for w in backtrack_warnings
+    )
+
+    open_l_shape = _calls_from_vertices([(0, 0), (0, 100), (100, 100)])
+    assert check_straight_boundary_intersections(open_l_shape, compute_traverse(open_l_shape)) == []
+
+    open_collinear_forward = _calls_from_vertices([(0, 0), (0, 100), (0, 200)])
+    assert (
+        check_straight_boundary_intersections(
+            open_collinear_forward, compute_traverse(open_collinear_forward)
+        )
+        == []
+    )
+
+    zero_second_calls = _calls_from_vertices([(0, 0), (0, 100), (0, 50)])
+    zero_second_coords = [
+        Point(x=0.0, y=0.0),
+        Point(x=0.0, y=100.0),
+        Point(x=0.0, y=100.0),
+    ]
+    assert check_straight_boundary_intersections(zero_second_calls, zero_second_coords) == []
+
+
 def test_valid_closed_straight_parcels_with_sub_tolerance_misclosure_pass() -> None:
     # 1. Overshooting crossing within 2 * misclosure + 1e-7 (~0.0028 ft misclosure, crosses at (0, 0.002))
     crossing_ok = _calls_from_vertices(

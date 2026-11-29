@@ -146,9 +146,13 @@ class TestExportCommand:
         assert ring[0] == [0.0, 0.0]
         assert ring[-1] == [0.0, 0.0]
         assert len(ring) == 5
-        assert ring[1] == pytest.approx([0.0, 100.0], abs=1e-6)
+        signed_area_2x = sum(
+            x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(ring, ring[1:], strict=False)
+        )
+        assert signed_area_2x > 0.0
+        assert ring[1] == pytest.approx([100.0, 0.0], abs=1e-6)
         assert ring[2] == pytest.approx([100.0, 100.0], abs=1e-6)
-        assert ring[3] == pytest.approx([100.0, 0.0], abs=1e-6)
+        assert ring[3] == pytest.approx([0.0, 100.0], abs=1e-6)
 
         course_features = [
             f for f in data["features"] if f["properties"].get("feature_kind") == "course"
@@ -284,6 +288,101 @@ class TestExportCommand:
         with pytest.raises(SystemExit) as exc:
             cli.export_command(str(empty_csv))
         assert exc.value.code == 1
+
+    def test_build_geojson_payload_two_segment_closed_geometry_falls_back_to_linestring(
+        self, tmp_path: Path
+    ) -> None:
+        from mp_models.plot import PlotGeometry, PlotPrimitive
+
+        from metesparser.models import ClosureResult
+
+        calls = [
+            DeedCall(
+                course=1,
+                direction_text="N 0°00'00\" E",
+                bearing_quadrant="N 0°00'00\" E",
+                bearing_azimuth_deg_from_north=0.0,
+                distance_ft=100.0,
+            ),
+            DeedCall(
+                course=2,
+                direction_text="S 0°00'00\" W",
+                bearing_quadrant="S 0°00'00\" W",
+                bearing_azimuth_deg_from_north=180.0,
+                distance_ft=100.0,
+            ),
+        ]
+        geometry = PlotGeometry(
+            id="geom-2seg",
+            calculation_id="export",
+            frame_id="frame-local",
+            geometry_hash="0" * 64,
+            primitives=(
+                PlotPrimitive(
+                    kind="line",
+                    call_id="call-1",
+                    start=(0.0, 0.0),
+                    end=(0.0, 100.0),
+                    length_ft=100.0,
+                ),
+                PlotPrimitive(
+                    kind="line",
+                    call_id="call-2",
+                    start=(0.0, 100.0),
+                    end=(0.0, 0.0),
+                    length_ft=100.0,
+                ),
+            ),
+            chains=(("call-1", "call-2"),),
+            completeness="complete",
+        )
+        closure = ClosureResult(
+            misclosure_x_ft=0.0,
+            misclosure_y_ft=0.0,
+            misclosure_ft=0.0,
+            area_sq_ft=0.0,
+            area_acres=0.0,
+            perimeter_ft=200.0,
+            closure_passed=True,
+            angle_check_passed=True,
+            curve_consistency_passed=True,
+        )
+        payload = cli._build_geojson_payload(
+            str(tmp_path / "two_seg.csv"),
+            calls,
+            closure,
+            geometry,
+            geometry_verified=True,
+        )
+        boundary = [
+            f for f in payload["features"] if f["properties"].get("feature_kind") == "boundary"
+        ]
+        assert len(boundary) == 1
+        assert boundary[0]["geometry"]["type"] == "LineString"
+
+    def test_export_command_rejects_directory_csv_and_symlink_output(self, tmp_path: Path) -> None:
+        with pytest.raises(SystemExit) as exc:
+            cli.export_command(str(tmp_path))
+        assert exc.value.code == 1
+
+        csv_path = _write_calls_csv(tmp_path / "ok.csv", _closed_square_calls())
+        real_target = tmp_path / "target.geojson"
+        real_target.write_text("keep", encoding="utf-8")
+        symlink_out = tmp_path / "link.geojson"
+        symlink_out.symlink_to(real_target)
+        with pytest.raises(SystemExit) as exc:
+            cli.export_command(str(csv_path), output=str(symlink_out))
+        assert exc.value.code == 1
+        assert real_target.read_text(encoding="utf-8") == "keep"
+
+        real_dir = tmp_path / "real_dir"
+        real_dir.mkdir()
+        symlink_dir = tmp_path / "sym_dir"
+        symlink_dir.symlink_to(real_dir)
+        with pytest.raises(SystemExit) as exc:
+            cli.export_command(str(csv_path), output=str(symlink_dir / "out.geojson"))
+        assert exc.value.code == 1
+        assert not (real_dir / "out.geojson").exists()
 
 
 class TestBatchCommand:
@@ -474,6 +573,136 @@ class TestBatchCommand:
         with pytest.raises(SystemExit) as exc:
             cli.batch_command([str(pdf)], str(tmp_path / "out"), escalate_policy="always")  # type: ignore[arg-type]
         assert exc.value.code == 1
+
+    def test_discover_batch_pdfs_rejects_non_pdf_file(self, tmp_path: Path) -> None:
+        notes = tmp_path / "notes.txt"
+        notes.write_text("not a pdf", encoding="utf-8")
+        with pytest.raises(SystemExit) as exc:
+            cli._discover_batch_pdfs([str(notes)])
+        assert exc.value.code == 1
+
+    def test_assign_batch_csv_names_prevents_verified_suffix_collision(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        dir_a = tmp_path / "a"
+        dir_b = tmp_path / "b"
+        dir_a.mkdir()
+        dir_b.mkdir()
+        deed_pdf = dir_a / "deed.pdf"
+        verified_pdf = dir_b / "deed_verified.pdf"
+        deed_pdf.write_bytes(b"%PDF-1.4\n")
+        verified_pdf.write_bytes(b"%PDF-1.4\n")
+
+        for pair in ([deed_pdf, verified_pdf], [verified_pdf, deed_pdf]):
+            assigned = cli._assign_batch_csv_names(pair)
+            unverified_names = [name for _, name in assigned]
+            verified_names = [
+                name if Path(name).stem.endswith("_verified") else f"{Path(name).stem}_verified.csv"
+                for name in unverified_names
+            ]
+            assert len(set(unverified_names)) == 2
+            assert len(set(verified_names)) == 2
+            assert set(unverified_names).isdisjoint(set(verified_names) - set(unverified_names))
+            # Specifically, deed.pdf's verified output must not equal deed_verified.pdf's output
+            by_path = dict(assigned)
+            deed_stem = Path(by_path[deed_pdf]).stem
+            deed_verified_out = (
+                f"{deed_stem}.csv"
+                if deed_stem.endswith("_verified")
+                else f"{deed_stem}_verified.csv"
+            )
+            ver_stem = Path(by_path[verified_pdf]).stem
+            ver_verified_out = (
+                f"{ver_stem}.csv" if ver_stem.endswith("_verified") else f"{ver_stem}_verified.csv"
+            )
+            assert deed_verified_out != by_path[verified_pdf]
+            assert deed_verified_out != ver_verified_out
+
+        class _FakeProcessor:
+            def __init__(self, **_kw: object) -> None:
+                self.model_name = "gpt-test"
+
+            def process_deed_pdf(self, pdf_path: str) -> LegalDescription:
+                return LegalDescription(
+                    calls=_closed_square_calls(), source_doc=Path(pdf_path).name
+                )
+
+        monkeypatch.setattr("metesparser.pdf_processor.PDFProcessor", _FakeProcessor)
+        out_dir = tmp_path / "batch_out"
+        cli.batch_command([str(deed_pdf), str(verified_pdf)], str(out_dir))
+        summary = json.loads((out_dir / "batch-summary.json").read_text(encoding="utf-8"))
+        assert summary["counts"] == {"verified": 2, "unverified": 0, "error": 0}
+        output_csvs = [item["output_csv"] for item in summary["items"]]
+        assert len(set(output_csvs)) == 2
+        assert all(Path(p).exists() for p in output_csvs)
+
+    def test_batch_command_rejects_symlink_output_dir_and_summary_json(
+        self, tmp_path: Path
+    ) -> None:
+        pdf = tmp_path / "sample.pdf"
+        pdf.write_bytes(b"%PDF-1.4\n")
+        real_dir = tmp_path / "real_out"
+        real_dir.mkdir()
+        sym_dir = tmp_path / "sym_out"
+        sym_dir.symlink_to(real_dir)
+        with pytest.raises(SystemExit) as exc:
+            cli.batch_command([str(pdf)], str(sym_dir))
+        assert exc.value.code == 1
+
+        real_summary = tmp_path / "real-summary.json"
+        real_summary.write_text("preserve", encoding="utf-8")
+        sym_summary = tmp_path / "sym-summary.json"
+        sym_summary.symlink_to(real_summary)
+        with pytest.raises(SystemExit) as exc:
+            cli.batch_command([str(pdf)], str(tmp_path / "out_ok"), summary_json=str(sym_summary))
+        assert exc.value.code == 1
+        assert real_summary.read_text(encoding="utf-8") == "preserve"
+
+    def test_atomic_write_text_and_unverified_audit_reject_symlinks_and_clean_up_temp(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        from datetime import UTC, datetime
+
+        from mp_models import AuditContext, RunMetadata
+
+        target = tmp_path / "real.txt"
+        target.write_text("orig", encoding="utf-8")
+        sym = tmp_path / "sym.txt"
+        sym.symlink_to(target)
+        with pytest.raises(ValueError, match="Refusing symlink output"):
+            cli._atomic_write_text(sym, "new")
+        assert target.read_text(encoding="utf-8") == "orig"
+
+        # Clean up temporary file if os.replace fails
+        out_file = tmp_path / "atomic.txt"
+        monkeypatch.setattr(
+            cli.os, "replace", lambda _src, _dst: (_ for _ in ()).throw(OSError("disk full"))
+        )
+        with pytest.raises(OSError, match="disk full"):
+            cli._atomic_write_text(out_file, "payload")
+        leftover_temps = [p for p in tmp_path.iterdir() if p.name.startswith("tmp")]
+        assert leftover_temps == []
+        monkeypatch.undo()
+
+        # _write_unverified_audit refuses symlink HTML target
+        audit_ctx = AuditContext(
+            run_metadata=RunMetadata(
+                parser_version="0.7.1",
+                llm_provider="openai",
+                llm_model="gpt-test",
+                prompt_hash="0" * 64,
+                timestamp_utc=datetime.now(UTC),
+                source_pdf="sample.pdf",
+                cache_enabled=False,
+            )
+        )
+        csv_out = tmp_path / "deed.csv"
+        html_real = tmp_path / "html_real.html"
+        html_real.write_text("keep", encoding="utf-8")
+        (tmp_path / "deed.audit.html").symlink_to(html_real)
+        with pytest.raises(ValueError, match="Refusing symlink output"):
+            cli._write_unverified_audit(audit_ctx, str(csv_out), cli.logger.bind())
+        assert html_real.read_text(encoding="utf-8") == "keep"
 
     def test_batch_audit_writes_sidecars(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
