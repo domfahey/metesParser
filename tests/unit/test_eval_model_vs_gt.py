@@ -832,6 +832,54 @@ def test_evaluate_deed_triage_subset_and_truncation_fallback(tmp_path: Path) -> 
     assert rec_fb["triage"]["fallback_triggered"] is True
     assert seen_fb["pdf"] == 1
 
+    # Case 3: Triaged strict subset [1, 3] has 4 courses + skipped malformed course -> falls back
+    gt_skip = _make_4page_pdf("Triage Skip Fallback (1 - 3)")
+    split_square = (
+        "BEGINNING at a pin; "
+        "THENCE North 00°00'00\" East 100.00 feet to a pin; "
+        "THENCE North 90°00'00\" East along Smith; "
+        "THENCE 100.00 feet to a pin; "
+        "THENCE South 00°00'00\" West 100.00 feet to a pin; "
+        "THENCE North 90°00'00\" West 100.00 feet to the point of beginning."
+    )
+    seen_skip = {"pdf": 0, "images": 0, "text": 0}
+
+    class TriageSkipFallbackClient:
+        model = "fake/triage"
+
+        def generate_text_with_pdf(self, *a: Any, **k: Any) -> str:
+            seen_skip["pdf"] += 1
+            return full_square
+
+        def generate_text_with_images(self, prompt: str, imgs: Any, **k: Any) -> str:
+            seen_skip["images"] += 1
+            if seen_skip["images"] == 1:
+                return json.dumps({"pages": [3]})
+            return split_square
+
+        def generate_text(self, *a: Any, **k: Any) -> str:
+            seen_skip["text"] += 1
+            return split_square if seen_skip["text"] == 1 else full_square
+
+    with patch(
+        "mp_ocr.extract.preprocess_pdf_pages_for_ocr",
+        side_effect=lambda _p, _d, *, pages=None, **kw: [png] * len(pages or [1]),
+    ):
+        rec_skip = mod.evaluate_deed(
+            gt_skip,
+            client_factory=lambda: (TriageSkipFallbackClient(), "fake/triage"),
+            results_dir=tmp_path / "res_skip",
+            cache_dir=None,
+            use_cache=False,
+            skip_llm_normalize=True,
+            triage_primary_pages=True,
+        )
+    assert rec_skip["status"] == "ok"
+    assert rec_skip["norm"]["exact"] is True
+    assert rec_skip["triage"]["fallback_triggered"] is True
+    assert rec_skip["triage"]["fallback_reason"] == "skipped_courses_present"
+    assert seen_skip["pdf"] == 1
+
     summary = mod.summarize_results(
         [rec_ok, rec_fb], provider="openrouter", model="fake/triage", wall_s=1.0
     )

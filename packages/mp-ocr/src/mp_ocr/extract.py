@@ -307,18 +307,23 @@ def detect_triage_truncation_reason(
     legal_text: str,
     calls: Sequence[Any],
     tracts: Sequence[Any] = (),
+    skipped_courses: Sequence[Any] = (),
 ) -> str | None:
     """Return a short truncation reason if a triaged page subset appears structurally incomplete.
 
-    Uses structural signals only (zero calls, fewer than three straight boundary calls
-    without curves or width-and-depth phrasing, or a BEGINNING/THENCE description ending
-    without a POB closure phrase) so valid deeds with cardinal-only bearings or historical
-    recorded misclosures do not trigger false-positive full-PDF fallbacks.
+    Uses structural signals only (zero calls, malformed skipped courses, fewer than three
+    straight boundary calls without curves or width-and-depth phrasing, or a BEGINNING/THENCE
+    description ending without a POB closure phrase) so valid deeds with cardinal-only bearings
+    or historical recorded misclosures do not trigger false-positive full-PDF fallbacks.
     """
     if not calls:
         return "no_calls_parsed"
+    if skipped_courses:
+        return "skipped_courses_present"
     if tracts:
         for tract in tracts:
+            if getattr(tract, "skipped_courses", ()):
+                return "skipped_courses_present"
             if not is_boundary_tract(tract.tract_type):
                 continue
             if _has_too_few_straight_boundary_calls(tract.calls):

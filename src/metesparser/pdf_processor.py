@@ -245,11 +245,13 @@ class PDFProcessor(PackagePDFProcessor):
 
         if result is not None:
             parsed_desc = result[0] if isinstance(result, tuple) else result
+            audit_ctx = result[1] if isinstance(result, tuple) else None
             if is_strict_subset:
                 trunc_reason = detect_triage_truncation_reason(
                     normalized_text or legal_desc_text,
                     parsed_desc.all_calls if parsed_desc.tracts else parsed_desc.calls,
                     parsed_desc.tracts,
+                    audit_ctx.skipped_courses if audit_ctx is not None else (),
                 )
                 if trunc_reason is not None:
                     fallback_reason = (

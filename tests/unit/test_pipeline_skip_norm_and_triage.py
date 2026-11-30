@@ -597,3 +597,43 @@ def test_pipeline_triage_does_not_false_fallback_on_complete_cardinal_or_misclos
             detailed = pipe.run_detailed(pdf4)
         assert client.pdf_calls == 0
         assert detailed.legal_description.num_calls() == 4
+
+
+def test_pipeline_triage_falls_back_on_skipped_malformed_course(tmp_path: Path) -> None:
+    pdf4, png = _make_pdf_and_png(tmp_path, n_pages=4)
+    # Malformed OCR split injects a bogus '; thence' between bearing and distance on course 2
+    split_course_deed = (
+        "BEGINNING at an iron pin; "
+        "THENCE (1) North 00 degrees 00 minutes 00 seconds East 100.00 feet to an iron pin; "
+        "THENCE (2) South 90 degrees 00 minutes 00 seconds East along lands of Smith; "
+        "THENCE (3) 100.00 feet to an iron pin; "
+        "THENCE (3) South 00 degrees 00 minutes 00 seconds West 100.00 feet to an iron pin; "
+        "THENCE (4) North 90 degrees 00 minutes 00 seconds West 100.00 feet to the point and place of beginning."
+    )
+
+    class _SplitFallbackClient(_StubClient):
+        def generate_text(self, prompt: str, *, response_mime_type: str | None = None) -> str:
+            self.text_calls += 1
+            self.seen_prompts.append(prompt)
+            return split_course_deed if self.text_calls == 1 else _CLOSED_SQUARE
+
+    client = _SplitFallbackClient(locate_json='{"pages": [3]}')
+    pipe = Pipeline(
+        provider="openrouter",
+        cache=False,
+        audit=True,
+        client=client,
+        skip_llm_normalize=True,
+        triage_primary_pages=True,
+    )
+    with patch(
+        "mp_ocr.extract.preprocess_pdf_pages_for_ocr",
+        side_effect=lambda _p, _d, pages=None, **kw: [png] * len(pages or [1]),
+    ):
+        detailed = pipe.run_detailed(pdf4)
+    assert client.pdf_calls == 1
+    assert detailed.legal_description.num_calls() == 4
+    assert detailed.audit_context is not None
+    assert not detailed.audit_context.skipped_courses
+    assert isinstance(detailed.closure, ClosureResult)
+    assert detailed.closure.is_fully_verified()

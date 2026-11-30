@@ -517,6 +517,23 @@ def test_detect_triage_truncation_reason_structural_checks() -> None:
     )
     assert detect_triage_truncation_reason(width_depth_text, width_depth_calls) is None
 
+    # Non-empty skipped_courses (top-level or on any tract) -> truncated/malformed!
+    assert (
+        detect_triage_truncation_reason(
+            _LEGAL_SQUARE, four_calls, skipped_courses=[SimpleNamespace(course=2)]
+        )
+        == "skipped_courses_present"
+    )
+    tract_with_skip = SimpleNamespace(
+        tract_type="main",
+        calls=four_calls,
+        skipped_courses=[SimpleNamespace(course=3)],
+    )
+    assert (
+        detect_triage_truncation_reason(_LEGAL_SQUARE, four_calls, tracts=[tract_with_skip])
+        == "skipped_courses_present"
+    )
+
 
 def test_triage_bridges_single_page_interior_gap_but_not_cover_gap(tmp_path: Path) -> None:
     pdf6 = _write_blank_pdf(tmp_path / "six.pdf", 6)

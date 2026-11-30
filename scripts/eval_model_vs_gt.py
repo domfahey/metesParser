@@ -576,6 +576,7 @@ def evaluate_deed(
                     norm_text or legal_text,
                     calls_norm,
                     tracts_norm,
+                    skips_norm,
                 )
 
                 if fallback_reason is not None:
