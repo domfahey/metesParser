@@ -1,4 +1,4 @@
-"""RED/GREEN TDD tests for opt-in skip_llm_normalize and triage_primary_pages in Pipeline."""
+"""Tests for skip_llm_normalize (default True) and triage_primary_pages in Pipeline."""
 
 from __future__ import annotations
 
@@ -8,9 +8,11 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+import structlog.testing
 from mp_models import AuditContext, ClosureResult, LegalDescription
 from pypdf import PdfWriter
 
+from metesparser.models import SkippedCourse
 from metesparser.pipeline import Pipeline
 
 _TINY_PNG_BYTES = base64.b64decode(
@@ -96,9 +98,9 @@ class _StubClient:
         return self._img_text
 
 
-def test_pipeline_defaults_flags_false() -> None:
+def test_pipeline_defaults_skip_norm_true_and_triage_false() -> None:
     pipe = Pipeline()
-    assert pipe.skip_llm_normalize is False
+    assert pipe.skip_llm_normalize is True
     assert pipe.triage_primary_pages is False
 
 
@@ -219,12 +221,9 @@ def test_pipeline_triage_falls_back_to_full_pdf_when_triaged_text_parses_to_zero
         def __init__(self) -> None:
             super().__init__(locate_json='{"pages": [4]}')
             self._s2_replies = [triage_text, _CLOSED_SQUARE]
-            self._s3_replies = [triage_text, _CLOSED_SQUARE]
 
         def generate_text(self, prompt: str, *, response_mime_type: str | None = None) -> str:
             self.text_calls += 1
-            if "Normalize the legal description text" in prompt:
-                return self._s3_replies.pop(0)
             return self._s2_replies.pop(0)
 
     client = _ZeroCallTriageClient()
@@ -252,10 +251,8 @@ def test_pipeline_triage_falls_back_to_full_pdf_when_triaged_text_parses_to_zero
         "locate_legal_pages",
         "triage_extract_text_from_images",
         "triage_extract_legal_description",
-        "triage_normalize_text",
         "extract_text_from_pdf",
         "extract_legal_description",
-        "normalize_text",
     ]
 
 
@@ -427,12 +424,9 @@ def test_pipeline_triage_falls_back_on_partial_truncated_subset_and_recovers_all
             def __init__(self, snippet: str) -> None:
                 super().__init__(locate_json='{"pages": [2]}')
                 self._s2_replies = [snippet, _CLOSED_SQUARE]
-                self._s3_replies = [snippet, _CLOSED_SQUARE]
 
             def generate_text(self, prompt: str, *, response_mime_type: str | None = None) -> str:
                 self.text_calls += 1
-                if "Normalize the legal description text" in prompt:
-                    return self._s3_replies.pop(0)
                 return self._s2_replies.pop(0)
 
         client = _PartialTriageClient(partial_text)
@@ -460,10 +454,8 @@ def test_pipeline_triage_falls_back_on_partial_truncated_subset_and_recovers_all
             "locate_legal_pages",
             "triage_extract_text_from_images",
             "triage_extract_legal_description",
-            "triage_normalize_text",
             "extract_text_from_pdf",
             "extract_legal_description",
-            "normalize_text",
         ]
 
 
@@ -524,12 +516,9 @@ def test_pipeline_triage_falls_back_on_multitract_two_course_backtrack_boundary_
         def __init__(self) -> None:
             super().__init__(locate_json='{"pages": [2]}')
             self._s2_replies = [truncated_multitract, full_multitract]
-            self._s3_replies = [truncated_multitract, full_multitract]
 
         def generate_text(self, prompt: str, *, response_mime_type: str | None = None) -> str:
             self.text_calls += 1
-            if "Normalize the legal description text" in prompt:
-                return self._s3_replies.pop(0)
             return self._s2_replies.pop(0)
 
     client = _MultiTractBacktrackTriageClient()
@@ -558,8 +547,224 @@ def test_pipeline_triage_falls_back_on_multitract_two_course_backtrack_boundary_
         "locate_legal_pages",
         "triage_extract_text_from_images",
         "triage_extract_legal_description",
-        "triage_normalize_text",
         "extract_text_from_pdf",
         "extract_legal_description",
-        "normalize_text",
     ]
+
+
+def test_pipeline_triage_does_not_false_fallback_on_complete_cardinal_or_misclosed_deed(
+    tmp_path: Path,
+) -> None:
+    pdf4, png = _make_pdf_and_png(tmp_path, n_pages=4)
+    cardinal_complete = (
+        "BEGINNING at an iron pin; "
+        "THENCE northeasterly 100.00 feet to an iron pin; "
+        "THENCE southeasterly 100.00 feet to an iron pin; "
+        "THENCE southwesterly 100.00 feet to an iron pin; "
+        "THENCE northwesterly 100.00 feet to the point and place of beginning."
+    )
+    for legal_text in (cardinal_complete, _BROKEN_SQUARE):
+        client = _StubClient(
+            legal_text=legal_text,
+            norm_text=legal_text,
+            locate_json='{"pages": [3]}',
+        )
+        pipe = Pipeline(
+            provider="openrouter",
+            cache=False,
+            audit=False,
+            client=client,
+            skip_llm_normalize=True,
+            triage_primary_pages=True,
+        )
+        with patch(
+            "mp_ocr.extract.preprocess_pdf_pages_for_ocr",
+            side_effect=lambda _p, _d, pages=None, **kw: [png] * len(pages or [1]),
+        ):
+            detailed = pipe.run_detailed(pdf4)
+        assert client.pdf_calls == 0
+        assert detailed.legal_description.num_calls() == 4
+
+
+def test_pipeline_triage_falls_back_on_skipped_malformed_course(tmp_path: Path) -> None:
+    pdf4, png = _make_pdf_and_png(tmp_path, n_pages=4)
+    # Malformed OCR split injects a bogus '; thence' between bearing and distance on course 2
+    split_course_deed = (
+        "BEGINNING at an iron pin; "
+        "THENCE (1) North 00 degrees 00 minutes 00 seconds East 100.00 feet to an iron pin; "
+        "THENCE (2) South 90 degrees 00 minutes 00 seconds East along lands of Smith; "
+        "THENCE (3) 100.00 feet to an iron pin; "
+        "THENCE (3) South 00 degrees 00 minutes 00 seconds West 100.00 feet to an iron pin; "
+        "THENCE (4) North 90 degrees 00 minutes 00 seconds West 100.00 feet to the point and place of beginning."
+    )
+
+    class _SplitFallbackClient(_StubClient):
+        def generate_text(self, prompt: str, *, response_mime_type: str | None = None) -> str:
+            self.text_calls += 1
+            self.seen_prompts.append(prompt)
+            return split_course_deed if self.text_calls == 1 else _CLOSED_SQUARE
+
+    client = _SplitFallbackClient(locate_json='{"pages": [3]}')
+    pipe = Pipeline(
+        provider="openrouter",
+        cache=False,
+        audit=True,
+        client=client,
+        skip_llm_normalize=True,
+        triage_primary_pages=True,
+    )
+    with (
+        structlog.testing.capture_logs() as cap_logs,
+        patch(
+            "mp_ocr.extract.preprocess_pdf_pages_for_ocr",
+            side_effect=lambda _p, _d, pages=None, **kw: [png] * len(pages or [1]),
+        ),
+    ):
+        detailed = pipe.run_detailed(pdf4)
+    assert client.pdf_calls == 1
+    assert detailed.legal_description.num_calls() == 4
+    assert detailed.audit_context is not None
+    assert not detailed.audit_context.skipped_courses
+    assert isinstance(detailed.closure, ClosureResult)
+    assert detailed.closure.is_fully_verified()
+    assert any(
+        entry.get("log_level") == "warning"
+        and "Triaged pages failed strict parsing" in str(entry.get("event", ""))
+        for entry in cap_logs
+    )
+
+
+def test_pdf_processor_triage_falls_back_on_skipped_courses_present(tmp_path: Path) -> None:
+    from metesparser.pdf_processor import PDFProcessor as MonolithPDFProcessor
+
+    pdf4, png = _make_pdf_and_png(tmp_path, n_pages=4)
+    client = _StubClient(legal_text=_CLOSED_SQUARE, locate_json='{"pages": [3]}')
+    proc = MonolithPDFProcessor(client=client, cache=False, triage_primary_pages=True)
+    real_process_legal_text = proc.process_legal_text
+    calls = 0
+
+    def _inject_skipped_course_on_triage(*args: Any, **kwargs: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        out = real_process_legal_text(*args, **kwargs)
+        if calls == 1 and isinstance(out, tuple):
+            legal_desc, ctx = out
+            ctx.skipped_courses.append(
+                SkippedCourse(
+                    course=2,
+                    source_course=2,
+                    source_excerpt="THENCE South 90 degrees East along Smith;",
+                    error_type="ValueError",
+                    error="Malformed course 2",
+                )
+            )
+            return legal_desc, ctx
+        return out
+
+    with (
+        structlog.testing.capture_logs() as cap_logs,
+        patch.object(proc, "process_legal_text", side_effect=_inject_skipped_course_on_triage),
+        patch(
+            "mp_ocr.extract.preprocess_pdf_pages_for_ocr",
+            side_effect=lambda _p, _d, pages=None, **kw: [png] * len(pages or [1]),
+        ),
+    ):
+        result = proc.process_deed_pdf(str(pdf4), audit=True)
+
+    assert calls == 2
+    assert client.pdf_calls == 1
+    assert isinstance(result, tuple)
+    legal_desc, ctx = result
+    assert legal_desc.num_calls() == 4
+    assert not ctx.skipped_courses
+    assert any(
+        entry.get("log_level") == "warning"
+        and "Triaged pages appeared structurally truncated (skipped_courses_present)"
+        in str(entry.get("event", ""))
+        for entry in cap_logs
+    )
+
+
+@pytest.mark.parametrize("pob_opener", ["BE-\nGINNING", "BEGINNING"])
+def test_pipeline_skip_llm_normalize_unwraps_hyphenated_metadata_and_triage_text(
+    tmp_path: Path, pob_opener: str
+) -> None:
+    pdf4, png = _make_pdf_and_png(tmp_path, n_pages=4)
+    wrapped_square = (
+        f"{pob_opener} at an iron pin; "
+        "THENCE North 00 degrees 00 minutes 00 seconds East 100.00 feet "
+        "along the Southerly line of Pennbrook Drive to an iron pin; "
+        "THENCE South 90 degrees 00 minutes 00 seconds East 100.00 feet to an iron pin; "
+        "THENCE South 00 degrees 00 minutes 00 seconds West 100.00 feet to an iron pin; "
+        "THENCE North 90 degrees 00 minutes 00 seconds West 100.00 feet to the POINT OF BE-\nGINNING. "
+        "CON-\nTAINING 10,000 square feet."
+    )
+    client = _StubClient(legal_text=wrapped_square, locate_json='{"pages": [3]}')
+    pipe = Pipeline(
+        provider="openrouter",
+        cache=False,
+        audit=True,
+        client=client,
+        triage_primary_pages=True,
+    )
+
+    with patch(
+        "mp_ocr.extract.preprocess_pdf_pages_for_ocr",
+        side_effect=lambda _p, _d, pages=None, **kw: [png] * len(pages or [1]),
+    ):
+        detailed = pipe.run_detailed(pdf4)
+
+    assert client.pdf_calls == 0
+    assert client.text_calls == 1
+    assert detailed.legal_description.pob_description == "an iron pin"
+    assert detailed.legal_description.stated_area_sq_ft == pytest.approx(10000.0)
+    assert detailed.legal_description.num_calls() == 4
+    assert detailed.legal_description.calls[0].along == "the Southerly line of Pennbrook Drive"
+    assert detailed.audit_context is not None
+    assert detailed.audit_context.extraction_record is not None
+    assert detailed.audit_context.extraction_record.normalized_text == wrapped_square
+    assert isinstance(detailed.closure, ClosureResult)
+    assert detailed.closure.closure_passed is True
+
+
+def test_pipeline_skip_llm_normalize_false_runs_stage3_and_escalation_stage3(
+    tmp_path: Path,
+) -> None:
+    pdf, png = _make_pdf_and_png(tmp_path, n_pages=3)
+    primary = _StubClient(
+        model="primary-stub",
+        legal_text=_BROKEN_SQUARE,
+        norm_text=_BROKEN_SQUARE,
+    )
+    escalated = _StubClient(
+        model="esc-stub",
+        legal_text=_CLOSED_SQUARE,
+        norm_text=_CLOSED_SQUARE,
+        locate_json='{"pages": [2]}',
+    )
+    pipe = Pipeline(
+        provider="openrouter",
+        cache=False,
+        audit=True,
+        client=primary,
+        escalation_policy="closure_failed",
+        escalation_client=escalated,
+        skip_llm_normalize=False,
+    )
+
+    with patch(
+        "mp_ocr.extract.preprocess_pdf_pages_for_ocr",
+        side_effect=lambda _p, _d, pages=None, **kw: [png] * len(pages or [1]),
+    ):
+        detailed = pipe.run_detailed(pdf)
+
+    assert isinstance(detailed.closure, ClosureResult)
+    assert detailed.closure.closure_passed is True
+    assert primary.text_calls == 2
+    assert escalated.text_calls == 2
+    assert detailed.audit_context is not None
+    assert detailed.audit_context.run_metadata.config["skip_llm_normalize"] is False
+    assert detailed.audit_context.extraction_record is not None
+    stage_names = [s.stage for s in detailed.audit_context.extraction_record.llm_stages]
+    assert "normalize_text" in stage_names
+    assert "escalation_normalize_text" in stage_names

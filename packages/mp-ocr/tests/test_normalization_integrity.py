@@ -456,7 +456,7 @@ class TestPDFProcessorNormalizationGuard:
             "10) North 32 degrees 36 minutes 00 seconds West, 143.00 feet."
         )
         swapped = "10) N 32°36'00\" W, 143.00 feet;\n(9) S 56°44'06\" W, 101.58 feet."
-        processor = PDFProcessor(client=_StubClient(swapped), cache=False)
+        processor = PDFProcessor(client=_StubClient(swapped), cache=False, skip_llm_normalize=False)
         result = processor.normalize_legal_description(source, audit=True)
 
         assert result == source
@@ -474,5 +474,7 @@ class TestPDFProcessorNormalizationGuard:
     def test_returns_normalized_text_when_measurements_match(self) -> None:
         source = "(1) South 56 degrees 44 minutes 06 seconds West, 101.58 feet."
         normalized = "(1) S 56°44'06\" W, 101.58 feet."
-        processor = PDFProcessor(client=_StubClient(normalized), cache=False)
+        processor = PDFProcessor(
+            client=_StubClient(normalized), cache=False, skip_llm_normalize=False
+        )
         assert processor.normalize_legal_description(source) == normalized

@@ -1823,7 +1823,8 @@ class TestFollowUpAreaSpacedMinusUnreadAndPerf:
         elapsed = time.process_time() - start
         assert info is not None
         assert info["value_sq_ft"] == pytest.approx(43560.0)
-        assert elapsed < 0.05
+        # Coverage tracing + xdist on CI runners took ~65ms vs seconds for quadratic.
+        assert elapsed < 0.5
 
 
 class TestFollowUpSpacedUnaryMinusStraightDistances:

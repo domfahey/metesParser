@@ -6,6 +6,7 @@ import base64
 import builtins
 import shutil
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -727,6 +728,111 @@ class TestClientImages:
         with pytest.raises(ValueError, match="at least one image"):
             client.generate_text_with_images("Read", [])
 
+    def test_multi_image_calls_interleave_ordinal_labels_across_providers(
+        self, tmp_path: Path
+    ) -> None:
+        img1 = _write_tiny_png(tmp_path / "p1.png")
+        img2 = _write_tiny_png(tmp_path / "p2.png", alt=True)
+
+        # OpenAI: default label_images=False omits ordinal headers
+        oa_sdk = MagicMock()
+        oa_sdk.responses.create.return_value = SimpleNamespace(output_text="OA_MULTI")
+        with patch("openai.OpenAI", return_value=oa_sdk):
+            oa = OpenAIClient(api_key="k", model="gpt-5.2")
+        assert oa.generate_text_with_images("Extract", [img1, img2]) == "OA_MULTI"
+        oa_unlabeled = oa_sdk.responses.create.call_args.kwargs["input"][0]["content"]
+        assert [c["type"] for c in oa_unlabeled] == ["input_image", "input_image", "input_text"]
+        assert oa_unlabeled[2]["text"] == "Extract"
+
+        # OpenAI: opt-in label_images=True interleaves ordinal headers for >1 image only
+        assert oa.generate_text_with_images("Locate", [img1, img2], label_images=True) == "OA_MULTI"
+        oa_labeled = oa_sdk.responses.create.call_args.kwargs["input"][0]["content"]
+        assert [c["type"] for c in oa_labeled] == [
+            "input_text",
+            "input_image",
+            "input_text",
+            "input_image",
+            "input_text",
+        ]
+        assert oa_labeled[0]["text"] == "Image 1:"
+        assert oa_labeled[2]["text"] == "Image 2:"
+        assert oa_labeled[4]["text"] == "Locate"
+
+        assert oa.generate_text_with_images("Single", [img1], label_images=True) == "OA_MULTI"
+        oa_single = oa_sdk.responses.create.call_args.kwargs["input"][0]["content"]
+        assert [c["type"] for c in oa_single] == ["input_image", "input_text"]
+        assert oa_single[1]["text"] == "Single"
+
+        # OpenRouter: default label_images=False omits ordinal headers
+        or_sdk = MagicMock()
+        or_sdk.chat.completions.create.return_value = SimpleNamespace(
+            choices=[
+                SimpleNamespace(message=SimpleNamespace(content="OR_MULTI"), finish_reason="stop")
+            ]
+        )
+        with patch("openai.OpenAI", return_value=or_sdk):
+            orc = OpenRouterClient(api_key="k", model="anthropic/claude-haiku-5.5")
+        assert orc.generate_text_with_images("Extract", [img1, img2]) == "OR_MULTI"
+        or_unlabeled = or_sdk.chat.completions.create.call_args.kwargs["messages"][0]["content"]
+        assert [c["type"] for c in or_unlabeled] == ["image_url", "image_url", "text"]
+        assert or_unlabeled[2]["text"] == "Extract"
+
+        # OpenRouter: opt-in label_images=True interleaves ordinal headers for >1 image only
+        assert (
+            orc.generate_text_with_images("Locate", [img1, img2], label_images=True) == "OR_MULTI"
+        )
+        or_labeled = or_sdk.chat.completions.create.call_args.kwargs["messages"][0]["content"]
+        assert [c["type"] for c in or_labeled] == [
+            "text",
+            "image_url",
+            "text",
+            "image_url",
+            "text",
+        ]
+        assert or_labeled[0]["text"] == "Image 1:"
+        assert or_labeled[2]["text"] == "Image 2:"
+        assert or_labeled[4]["text"] == "Locate"
+
+        assert orc.generate_text_with_images("Single", [img1], label_images=True) == "OR_MULTI"
+        or_single = or_sdk.chat.completions.create.call_args.kwargs["messages"][0]["content"]
+        assert [c["type"] for c in or_single] == ["image_url", "text"]
+        assert or_single[1]["text"] == "Single"
+
+        # Gemini: default label_images=False omits ordinal headers
+        gem = object.__new__(GeminiClient)
+        fake_types = SimpleNamespace(
+            Content=lambda role, parts: {"role": role, "parts": parts},
+            Part=SimpleNamespace(
+                from_bytes=lambda data, mime_type: ("bytes", mime_type, len(data)),
+                from_text=lambda text: ("text", text),
+            ),
+        )
+        object.__setattr__(gem, "_types", fake_types)
+        with patch.object(GeminiClient, "_generate", return_value="GEM_MULTI") as gen:
+            assert gem.generate_text_with_images("Extract", [img1, img2]) == "GEM_MULTI"
+        parts_unlabeled = gen.call_args.args[0][0]["parts"]
+        assert [p[0] for p in parts_unlabeled] == ["bytes", "bytes", "text"]
+        assert parts_unlabeled[2] == ("text", "Extract")
+
+        # Gemini: opt-in label_images=True interleaves ordinal headers for >1 image only
+        with patch.object(GeminiClient, "_generate", return_value="GEM_MULTI") as gen:
+            assert (
+                gem.generate_text_with_images("Locate", [img1, img2], label_images=True)
+                == "GEM_MULTI"
+            )
+        parts_labeled = gen.call_args.args[0][0]["parts"]
+        assert parts_labeled[0] == ("text", "Image 1:")
+        assert parts_labeled[1][0] == "bytes"
+        assert parts_labeled[2] == ("text", "Image 2:")
+        assert parts_labeled[3][0] == "bytes"
+        assert parts_labeled[4] == ("text", "Locate")
+
+        with patch.object(GeminiClient, "_generate", return_value="GEM_MULTI") as gen:
+            assert gem.generate_text_with_images("Single", [img1], label_images=True) == "GEM_MULTI"
+        parts_single = gen.call_args.args[0][0]["parts"]
+        assert [p[0] for p in parts_single] == ["bytes", "text"]
+        assert parts_single[1] == ("text", "Single")
+
     def test_cached_client_generate_text_with_images_caches_and_checks_capability_first(
         self, tmp_path: Path
     ) -> None:
@@ -784,6 +890,129 @@ class TestClientImages:
             cached_no_img.generate_text_with_images("P", [img1])
         with pytest.raises(NotImplementedError, match="generate_text_with_images"):
             cached_no_img.generate_text_with_images("P", [tmp_path / "nonexistent.png"])
+
+    def test_cached_client_label_images_separates_multi_image_cache_keys_and_supports_legacy_stubs(
+        self, tmp_path: Path
+    ) -> None:
+        img1 = _write_tiny_png(tmp_path / "p1.png")
+        img2 = _write_tiny_png(tmp_path / "p2.png", alt=True)
+
+        # 1) Client accepting explicit label_images keyword argument
+        explicit_calls: list[dict[str, object]] = []
+
+        class _ExplicitStub:
+            model = "stub-explicit"
+
+            def generate_text(self, prompt: str, *, response_mime_type: str | None = None) -> str:
+                return ""
+
+            def generate_text_with_pdf(
+                self, prompt: str, pdf_path: str, *, response_mime_type: str | None = None
+            ) -> str:
+                return ""
+
+            def generate_text_with_images(
+                self,
+                prompt: str,
+                image_paths: Sequence[str | Path],
+                *,
+                response_mime_type: str | None = None,
+                label_images: bool = False,
+            ) -> str:
+                explicit_calls.append(
+                    {
+                        "count": len(image_paths),
+                        "label_images": label_images,
+                    }
+                )
+                return f"explicit-{len(explicit_calls)}-{label_images}"
+
+        cached = CachedLLMClient(_ExplicitStub(), tmp_path / "cache_explicit")
+        # Multi-image: label_images=False vs label_images=True produce distinct cache keys
+        assert cached._cache_key(
+            "P", None, image_sha256s=["a", "b"], label_images=False
+        ) != cached._cache_key("P", None, image_sha256s=["a", "b"], label_images=True)
+        # Single-image: cache key is identical regardless of label_images
+        assert cached._cache_key(
+            "P", None, image_sha256s=["a"], label_images=False
+        ) == cached._cache_key("P", None, image_sha256s=["a"], label_images=True)
+
+        out_unlabeled = cached.generate_text_with_images("P", [img1, img2])
+        out_labeled = cached.generate_text_with_images("P", [img1, img2], label_images=True)
+        assert out_unlabeled != out_labeled
+        assert cached.generate_text_with_images("P", [img1, img2]) == out_unlabeled
+        assert cached.generate_text_with_images("P", [img1, img2], label_images=True) == out_labeled
+        assert explicit_calls == [
+            {"count": 2, "label_images": False},
+            {"count": 2, "label_images": True},
+        ]
+
+        # Single-image calls share the same cache entry across label_images=False and True
+        single_out = cached.generate_text_with_images("S", [img1], label_images=False)
+        assert cached.generate_text_with_images("S", [img1], label_images=True) == single_out
+        assert len(explicit_calls) == 3
+
+        # 2) Legacy stub without label_images remains compatible (does not receive label_images)
+        legacy_calls: list[int] = []
+
+        class _LegacyStub:
+            model = "stub-legacy"
+
+            def generate_text(self, prompt: str, *, response_mime_type: str | None = None) -> str:
+                return ""
+
+            def generate_text_with_pdf(
+                self, prompt: str, pdf_path: str, *, response_mime_type: str | None = None
+            ) -> str:
+                return ""
+
+            def generate_text_with_images(
+                self,
+                prompt: str,
+                image_paths: Sequence[str | Path],
+                *,
+                response_mime_type: str | None = None,
+            ) -> str:
+                legacy_calls.append(len(image_paths))
+                return f"legacy-{len(legacy_calls)}"
+
+        cached_legacy = CachedLLMClient(_LegacyStub(), tmp_path / "cache_legacy")
+        assert cached_legacy.generate_text_with_images("P", [img1, img2]) == "legacy-1"
+        assert (
+            cached_legacy.generate_text_with_images("P", [img1, img2], label_images=True)
+            == "legacy-2"
+        )
+        assert legacy_calls == [2, 2]
+
+        # 3) **kwargs stub receives label_images=True only when label_images=True
+        kwargs_seen: list[dict[str, object]] = []
+
+        class _KwargsStub:
+            model = "stub-kwargs"
+
+            def generate_text(self, prompt: str, *, response_mime_type: str | None = None) -> str:
+                return ""
+
+            def generate_text_with_pdf(
+                self, prompt: str, pdf_path: str, *, response_mime_type: str | None = None
+            ) -> str:
+                return ""
+
+            def generate_text_with_images(
+                self,
+                prompt: str,
+                image_paths: Sequence[str | Path],
+                *,
+                response_mime_type: str | None = None,
+                **kwargs: object,
+            ) -> str:
+                kwargs_seen.append(dict(kwargs))
+                return f"kw-{len(kwargs_seen)}"
+
+        cached_kw = CachedLLMClient(_KwargsStub(), tmp_path / "cache_kwargs")
+        assert cached_kw.generate_text_with_images("P", [img1, img2]) == "kw-1"
+        assert cached_kw.generate_text_with_images("P", [img1, img2], label_images=True) == "kw-2"
+        assert kwargs_seen == [{}, {"label_images": True}]
 
 
 # ---------------------------------------------------------------------------
@@ -964,7 +1193,30 @@ class TestPageLocatorAndImageExtraction:
             model="haiku-locator",
         )
         locator._audit_stage_records = [existing_stage]
-        esc_proc = PDFProcessor(client=_EscStub(s3_swapped), cache=False)
+
+        # Default (skip_llm_normalize=True) skips Stage 3 and preserves locator audit records
+        default_esc_proc = PDFProcessor(client=_EscStub(s3_swapped), cache=False)
+        with patch(
+            "mp_ocr.extract.preprocess_pdf_pages_for_ocr",
+            side_effect=lambda _p, _d, pages=None, **kw: [fake_png] * len(pages or [1]),
+        ):
+            legal_def, norm_def, pages_def = default_esc_proc.extract_legal_description_from_images(
+                str(pdf), audit=True, locator_processor=locator
+            )
+
+        assert pages_def == [5]
+        assert legal_def == s2_text
+        assert norm_def == s2_text
+        assert locator._audit_stage_records == [existing_stage]
+        default_stages = default_esc_proc.pop_audit_stage_records()
+        assert [s.stage for s in default_stages] == [
+            "locate_legal_pages",
+            "escalation_extract_text_from_images",
+            "escalation_extract_legal_description",
+        ]
+
+        # Explicit opt-in (skip_llm_normalize=False) runs Stage 3 and falls back on integrity swap
+        esc_proc = PDFProcessor(client=_EscStub(s3_swapped), cache=False, skip_llm_normalize=False)
 
         with patch(
             "mp_ocr.extract.preprocess_pdf_pages_for_ocr",
@@ -988,9 +1240,9 @@ class TestPageLocatorAndImageExtraction:
         ]
         assert esc_proc.pop_audit_stage_records() == []
 
-        # Clean normalization path succeeds and preserves normalized text
+        # Clean normalization path succeeds when opt-in Stage 3 is enabled
         s3_clean = "(1) N 32°36'00\" W, 143.00 feet."
-        esc_clean = PDFProcessor(client=_EscStub(s3_clean), cache=False)
+        esc_clean = PDFProcessor(client=_EscStub(s3_clean), cache=False, skip_llm_normalize=False)
         with patch(
             "mp_ocr.extract.preprocess_pdf_pages_for_ocr",
             side_effect=lambda _p, _d, pages=None, **kw: [fake_png] * len(pages or [1]),
@@ -1026,7 +1278,6 @@ class TestPageLocatorAndImageExtraction:
         pdf = _write_blank_pdf(tmp_path / "seven.pdf", 7)
         fake_png = _write_tiny_png(tmp_path / "p.png")
         good_legal = "(1) North 32 degrees 36 minutes 00 seconds West, 143.00 feet."
-        good_norm = "(1) N 32°36'00\" W, 143.00 feet."
 
         class _RetryStub:
             model = "retry-stub"
@@ -1034,10 +1285,9 @@ class TestPageLocatorAndImageExtraction:
             def __init__(self) -> None:
                 self.image_calls = 0
                 self.text_replies = [
-                    # Stage 2 on subset [1, 2, 7] has no legal signals -> Stage 3 skipped!
+                    # Stage 2 on subset [1, 2, 7] has no legal signals; default skips Stage 3.
                     "No legal description found on these pages.",
                     good_legal,
-                    good_norm,
                 ]
 
             def generate_text(self, prompt: str, *, response_mime_type: str | None = None) -> str:
@@ -1074,12 +1324,13 @@ class TestPageLocatorAndImageExtraction:
 
         assert resolved_pages == [1, 2, 3, 4, 5, 6, 7]
         assert legal == good_legal
-        assert norm == good_norm
+        assert norm == good_legal
         # Reuses rendered pages [1, 2, 7] and renders only missing pages [3, 4, 5, 6] on fallback!
         assert seen_page_lists == [[1, 2, 3, 4, 5, 6, 7], [1, 2, 7], [3, 4, 5, 6]]
         stages = proc.pop_audit_stage_records()
         assert "escalation_fallback_extract_text_from_images" in [s.stage for s in stages]
         assert "escalation_normalize_text" not in [s.stage for s in stages]
+        assert "escalation_fallback_normalize_text" not in [s.stage for s in stages]
 
     def test_locate_legal_pages_multi_batch_does_not_expand_empty_batch(
         self, tmp_path: Path

@@ -149,9 +149,10 @@ uv run metesparser extract deed.pdf
 # Select provider, write .audit.json/.audit.html sidecars, or disable cache:
 uv run metesparser extract deed.pdf --llm-provider gemini --audit
 uv run metesparser extract deed.pdf --llm-provider openrouter --no-cache
-# Blind high-DPI OCR escalation and opt-in primary-OCR flags:
+# Blind high-DPI OCR escalation and primary-OCR flags (Stage 3 skip is default; --no-skip-llm-normalize opts in):
 uv run metesparser extract deed.pdf --escalate-policy closure_failed --escalate-provider openrouter --escalate-dpi 300
-uv run metesparser extract deed.pdf --skip-llm-normalize --triage-primary-pages
+uv run metesparser extract deed.pdf --triage-primary-pages
+uv run metesparser extract deed.pdf --no-skip-llm-normalize
 
 # Deterministic verification, export, batching, and run comparison:
 uv run metesparser verify deed.csv --area 7500

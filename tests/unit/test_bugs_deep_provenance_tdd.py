@@ -186,8 +186,9 @@ class PipelineFakeClient(FakeClient):
 
 
 @pytest.mark.parametrize("processor_type", ["monolith", "package"])
+@pytest.mark.parametrize("skip_llm_normalize", [True, False])
 def test_audited_pipeline_retains_each_rendered_llm_exchange(
-    tmp_path: Path, processor_type: str
+    tmp_path: Path, processor_type: str, skip_llm_normalize: bool
 ) -> None:
     from mp_ocr.extract import PDFProcessor as PackageProcessor
 
@@ -195,14 +196,20 @@ def test_audited_pipeline_retains_each_rendered_llm_exchange(
 
     processor_cls = MonolithProcessor if processor_type == "monolith" else PackageProcessor
     client = PipelineFakeClient()
-    processor = processor_cls(client=client, cache=False)
+    processor = (
+        processor_cls(client=client, cache=False)
+        if skip_llm_normalize
+        else processor_cls(client=client, cache=False, skip_llm_normalize=False)
+    )
     if processor_type == "monolith":
         _, context = processor.process_deed_pdf(str(tmp_path / "deed.pdf"), audit=True)
     else:
         # mp-ocr intentionally exposes standalone extraction methods; the orchestrator
         # owns when audited collection starts and passes that evidence into the builder.
         legal_text = processor.extract_legal_description(str(tmp_path / "deed.pdf"), audit=True)
-        normalized = processor.normalize_legal_description(legal_text, audit=True)
+        normalized = processor.normalize_legal_description(
+            legal_text, audit=True, skip_llm_normalize=skip_llm_normalize
+        )
         context = processor._build_audit_context(
             pdf_path=str(tmp_path / "deed.pdf"),
             legal_desc_text=legal_text,
@@ -217,14 +224,16 @@ def test_audited_pipeline_retains_each_rendered_llm_exchange(
         == "BEGINNING at an iron pin; thence North 10 degrees East 100 feet;"
     )
     stages = record.llm_stages
-    assert [stage.stage for stage in stages] == [
-        "extract_text_from_pdf",
-        "extract_legal_description",
-        "normalize_text",
-    ]
+    expected_stages = (
+        ["extract_text_from_pdf", "extract_legal_description"]
+        if skip_llm_normalize
+        else ["extract_text_from_pdf", "extract_legal_description", "normalize_text"]
+    )
+    assert [stage.stage for stage in stages] == expected_stages
     assert stages[0].response == "ORIGINAL OCR RESPONSE"
     assert "ORIGINAL OCR RESPONSE" in stages[1].prompt
-    assert "BEGINNING at an iron pin" in stages[2].prompt
+    if not skip_llm_normalize:
+        assert "BEGINNING at an iron pin" in stages[2].prompt
     for stage in stages:
         assert stage.prompt_sha256 == hashlib.sha256(stage.prompt.encode()).hexdigest(), stage.stage
         assert stage.response_sha256 == hashlib.sha256(stage.response.encode()).hexdigest(), (
@@ -243,7 +252,6 @@ def test_reused_processor_starts_a_fresh_audit_stage_list(tmp_path: Path) -> Non
         [
             "SECOND OCR RESPONSE",
             "SECOND LEGAL DESCRIPTION",
-            "SECOND NORMALIZED DESCRIPTION",
         ]
     )
     _, second = processor.process_deed_pdf(str(tmp_path / "second.pdf"), audit=True)
@@ -252,7 +260,10 @@ def test_reused_processor_starts_a_fresh_audit_stage_list(tmp_path: Path) -> Non
     assert second.extraction_record is not None
     assert first.extraction_record.llm_stages[0].response == "ORIGINAL OCR RESPONSE"
     assert second.extraction_record.llm_stages[0].response == "SECOND OCR RESPONSE"
-    assert len(second.extraction_record.llm_stages) == 3
+    assert [s.stage for s in second.extraction_record.llm_stages] == [
+        "extract_text_from_pdf",
+        "extract_legal_description",
+    ]
     assert processor._audit_stage_records is None
 
 
@@ -268,7 +279,7 @@ def test_failed_audit_cannot_leak_into_later_non_audited_calls(monkeypatch: Any)
     )
 
     with pytest.raises(FileNotFoundError, match="missing prompt"):
-        processor.normalize_legal_description("input", audit=True)
+        processor.normalize_legal_description("input", audit=True, skip_llm_normalize=False)
 
     processor._load_prompt = lambda _name: {
         "user_prompt_template": "OCR",

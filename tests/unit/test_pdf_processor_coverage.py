@@ -57,7 +57,7 @@ def test_normalize_legal_description_uses_prompt_template(tmp_path: Path) -> Non
     processor = PDFProcessor(client=client, cache=False)
     processor.prompts_dir = tmp_path
 
-    assert processor.normalize_legal_description("line 1") == "normalized"
+    assert processor.normalize_legal_description("line 1", skip_llm_normalize=False) == "normalized"
     assert client.calls == 1
 
 
@@ -101,7 +101,7 @@ def test_normalize_legal_description_raises_on_non_mapping_prompt_yaml(tmp_path:
     (tmp_path / "normalize_text.yaml").write_text("[]", encoding="utf-8")
 
     with pytest.raises(ValueError, match="did not contain a mapping"):
-        processor.normalize_legal_description("BEGINNING at a point.")
+        processor.normalize_legal_description("BEGINNING at a point.", skip_llm_normalize=False)
 
 
 def test_extract_calls_ai_raises_for_non_list_calls() -> None:
@@ -199,7 +199,6 @@ def test_process_deed_pdf_logs_progress_without_print(
     info_events = [e for e in logs if e.get("log_level") == "info"]
     assert [e["event"] for e in info_events] == [
         "Extracting legal description from PDF",
-        "Normalizing text",
         "Extracting PLSS metadata",
         "Extracting Point of Commencement and Point of Beginning",
         "Extracting area statement",

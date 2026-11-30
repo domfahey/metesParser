@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import inspect
-import re
 from collections.abc import Callable, Sequence
 from importlib import resources
 from pathlib import Path
@@ -12,7 +11,7 @@ from typing import Any, cast
 import mp_models
 import structlog
 from mp_ocr.extract import PDFProcessor as PackagePDFProcessor
-from mp_ocr.extract import compute_llm_confidence
+from mp_ocr.extract import compute_llm_confidence, detect_triage_truncation_reason
 from mp_ocr.preprocessing import count_pdf_pages
 
 from .llm_cache import CachedLLMClient
@@ -25,7 +24,6 @@ from .llm_clients import (
     _validate_image_paths,
 )
 from .models import (
-    PRIOR_CONVEYANCE_SIGNALS,
     AuditContext,
     ConversionFactors,
     DistanceUnit,
@@ -35,13 +33,9 @@ from .models import (
     TractType,
     stated_areas_match,
 )
-from .package_bridge import monolith_audit_context, package_legal_description
+from .package_bridge import monolith_audit_context
 
 logger = structlog.get_logger(__name__)
-
-_PRIOR_CONVEYANCE_PATTERNS: list[re.Pattern[str]] = [
-    re.compile(signal, re.IGNORECASE) for signal in PRIOR_CONVEYANCE_SIGNALS
-]
 
 __all__ = [
     "BaseLLMClient",
@@ -53,14 +47,6 @@ __all__ = [
     "PDFProcessor",
     "_validate_image_paths",
 ]
-
-
-def _has_too_few_straight_boundary_calls(calls: Sequence[Any]) -> list[Any] | None:
-    """Return non-tie-in calls when fewer than 3 straight calls exist without curves."""
-    boundary_calls = [c for c in calls if not c.is_tie_in]
-    if len(boundary_calls) < 3 and not any(c.curve_dir or c.radius_ft for c in boundary_calls):
-        return boundary_calls
-    return None
 
 
 def _call_with_optional_audit(
@@ -94,7 +80,7 @@ class PDFProcessor(PackagePDFProcessor):
         client: BaseLLMClient | None = None,
         cache: bool | None = None,
         cache_dir: Path | None = None,
-        skip_llm_normalize: bool = False,
+        skip_llm_normalize: bool = True,
         triage_primary_pages: bool = False,
     ) -> None:
         super().__init__(
@@ -217,6 +203,7 @@ class PDFProcessor(PackagePDFProcessor):
                     normalized_text=normalized_text,
                     llm_stage_records=llm_stage_records,
                     audit=audit,
+                    skip_llm_normalize=effective_skip_norm,
                 )
             )
 
@@ -243,6 +230,7 @@ class PDFProcessor(PackagePDFProcessor):
                 normalized_text=normalized_text,
                 llm_stage_records=triage_stage_records,
                 audit=audit,
+                skip_llm_normalize=effective_skip_norm,
             )
         except ValueError as exc:
             if not is_strict_subset:
@@ -253,63 +241,27 @@ class PDFProcessor(PackagePDFProcessor):
 
         if result is not None:
             parsed_desc = result[0] if isinstance(result, tuple) else result
+            audit_ctx = result[1] if isinstance(result, tuple) else None
             if is_strict_subset:
-                if parsed_desc.num_calls() == 0:
+                from .text_parser import TextParser
+
+                raw_triage_text = normalized_text or legal_desc_text
+                triage_text = (
+                    TextParser.normalize_legal_description(raw_triage_text)
+                    if raw_triage_text
+                    else raw_triage_text
+                )
+                trunc_reason = detect_triage_truncation_reason(
+                    triage_text,
+                    parsed_desc.all_calls if parsed_desc.tracts else parsed_desc.calls,
+                    parsed_desc.tracts,
+                    audit_ctx.skipped_courses if audit_ctx is not None else (),
+                )
+                if trunc_reason is not None:
                     fallback_reason = (
-                        "Triaged pages parsed to 0 calls; falling back to full-PDF extraction"
+                        f"Triaged pages appeared structurally truncated ({trunc_reason}); "
+                        "falling back to full-PDF extraction"
                     )
-                elif not parsed_desc.tracts:
-                    if (
-                        few_calls := _has_too_few_straight_boundary_calls(parsed_desc.calls)
-                    ) is not None:
-                        fallback_reason = (
-                            f"Triaged pages yielded only {len(few_calls)} boundary call(s) "
-                            "without curves; falling back to full-PDF extraction"
-                        )
-                else:
-                    from mp_models import is_boundary_tract
-
-                    for tract in parsed_desc.tracts:
-                        if not is_boundary_tract(tract.tract_type):
-                            continue
-                        if (
-                            few_calls := _has_too_few_straight_boundary_calls(tract.calls)
-                        ) is not None:
-                            fallback_reason = (
-                                f"Triaged pages yielded boundary tract {tract.label!r} with only "
-                                f"{len(few_calls)} boundary call(s) without curves; "
-                                "falling back to full-PDF extraction"
-                            )
-                            break
-                if fallback_reason is None:
-                    from mp_verify import verify_closure
-
-                    pkg_desc = package_legal_description(parsed_desc)
-                    if pkg_desc.tracts:
-                        stated_area = getattr(pkg_desc, "stated_area_sq_ft", None)
-                        if stated_area is not None:
-                            verify_res = verify_closure(
-                                pkg_desc.all_calls,
-                                tracts=pkg_desc.tracts,
-                                stated_area_sq_ft=stated_area,
-                            )
-                        else:
-                            verify_res = verify_closure(
-                                pkg_desc.all_calls,
-                                tracts=pkg_desc.tracts,
-                            )
-                        closure_passed = all(r.closure_passed for r in verify_res)
-                    else:
-                        single_res = verify_closure(
-                            pkg_desc.calls,
-                            stated_area_sq_ft=pkg_desc.stated_area_sq_ft or 0.0,
-                        )
-                        closure_passed = single_res.closure_passed
-                    if not closure_passed:
-                        fallback_reason = (
-                            "Triaged pages failed closure verification; "
-                            "falling back to full-PDF extraction"
-                        )
             if fallback_reason is None:
                 return _sync_override_metadata(result)
 
@@ -326,6 +278,7 @@ class PDFProcessor(PackagePDFProcessor):
                 normalized_text=fb_norm_text,
                 llm_stage_records=combined_stages,
                 audit=audit,
+                skip_llm_normalize=effective_skip_norm,
             )
         )
 
@@ -337,14 +290,18 @@ class PDFProcessor(PackagePDFProcessor):
         normalized_text: str,
         llm_stage_records: Sequence[LLMStageRecord | mp_models.LLMStageRecord] | None = None,
         audit: bool = False,
+        skip_llm_normalize: bool | None = None,
     ) -> LegalDescription | tuple[LegalDescription, AuditContext]:
         """Parse already-extracted legal description text into structured output."""
         from .call_extractor import CallExtractor
         from .text_parser import TextParser
 
         processing_logger = logger.bind(pdf_path=pdf_path)
+        # Unwrap line-wrapped/hyphenated OCR text for non-call metadata extractors while
+        # preserving unmodified ``normalized_text`` for CallExtractor verbatim source mapping.
+        metadata_text = TextParser.normalize_legal_description(normalized_text)
 
-        matched = [p.pattern for p in _PRIOR_CONVEYANCE_PATTERNS if p.search(legal_desc_text)]
+        matched = self.check_prior_conveyance(metadata_text)
         if matched:
             processing_logger.warning(
                 "Extracted text may contain prior conveyance language",
@@ -352,16 +309,16 @@ class PDFProcessor(PackagePDFProcessor):
             )
 
         processing_logger.info("Extracting PLSS metadata")
-        plss_data = TextParser.extract_plss_metadata(normalized_text)
+        plss_data = TextParser.extract_plss_metadata(metadata_text)
 
         processing_logger.info("Extracting Point of Commencement and Point of Beginning")
-        poc, pob = TextParser.extract_poc_and_pob(normalized_text)
+        poc, pob = TextParser.extract_poc_and_pob(metadata_text)
 
         processing_logger.info("Extracting area statement")
-        stated_area = TextParser.extract_area_statement(normalized_text)
+        stated_area = TextParser.extract_area_statement(metadata_text)
 
         processing_logger.info("Inferring distance unit")
-        inferred_unit = TextParser.infer_distance_unit(normalized_text)
+        inferred_unit = TextParser.infer_distance_unit(metadata_text)
         distance_unit: DistanceUnit = "feet"
         if inferred_unit is not None:
             try:
@@ -382,6 +339,7 @@ class PDFProcessor(PackagePDFProcessor):
                 normalized_text=normalized_text,
                 distance_unit=distance_unit,
                 llm_stages=llm_stage_records,
+                skip_llm_normalize=skip_llm_normalize,
             )
 
         from mp_models import invalid_stated_area_notes, is_boundary_tract
@@ -469,16 +427,16 @@ class PDFProcessor(PackagePDFProcessor):
                 )
 
         processing_logger.info("Extracting deed clauses")
-        clauses = TextParser.extract_deed_clauses(normalized_text)
+        clauses = TextParser.extract_deed_clauses(metadata_text)
 
         processing_logger.info("Extracting subdivision reference")
-        subdivision_ref = TextParser.extract_subdivision_reference(normalized_text)
+        subdivision_ref = TextParser.extract_subdivision_reference(metadata_text)
 
         processing_logger.info("Extracting witness trees")
-        witness_trees = TextParser.extract_witness_trees(normalized_text)
+        witness_trees = TextParser.extract_witness_trees(metadata_text)
 
         processing_logger.info("Extracting coordinate system")
-        coordinate_system, fips_code = TextParser.extract_coordinate_system(normalized_text)
+        coordinate_system, fips_code = TextParser.extract_coordinate_system(metadata_text)
 
         valid_stated_area = stated_area if stated_area and stated_area["value_sq_ft"] > 0 else None
         boundary_tracts = [tract for tract in tracts if is_boundary_tract(tract.tract_type)]
@@ -518,7 +476,7 @@ class PDFProcessor(PackagePDFProcessor):
             exhibit=None,
             page=None,
             survey_date=None,
-            basis_of_bearing=TextParser.extract_basis_of_bearing(normalized_text),
+            basis_of_bearing=TextParser.extract_basis_of_bearing(metadata_text),
             datum=None,
             distance_unit=distance_unit,
             section=plss_data.get("section"),
@@ -526,8 +484,8 @@ class PDFProcessor(PackagePDFProcessor):
             range=plss_data.get("range"),
             principal_meridian=plss_data.get("principal_meridian"),
             aliquot=plss_data.get("aliquot"),
-            surveyor_certification=TextParser.extract_surveyor_certification(normalized_text),
-            prior_conveyance=TextParser.extract_prior_conveyance(normalized_text),
+            surveyor_certification=TextParser.extract_surveyor_certification(metadata_text),
+            prior_conveyance=TextParser.extract_prior_conveyance(metadata_text),
             clauses=clauses,
             subdivision_ref=subdivision_ref,
             witness_trees=witness_trees,
@@ -554,6 +512,7 @@ class PDFProcessor(PackagePDFProcessor):
         distance_unit: str,
         parser_version: str = "unknown",
         llm_stages: Sequence[LLMStageRecord | mp_models.LLMStageRecord] | None = None,
+        skip_llm_normalize: bool | None = None,
     ) -> AuditContext:
         """Build a monolith ``AuditContext`` via ``mp_ocr.extract.PDFProcessor``."""
         import metesparser  # noqa: PLW0406 – local import to read __version__
@@ -578,5 +537,6 @@ class PDFProcessor(PackagePDFProcessor):
             distance_unit=distance_unit,
             parser_version=resolved_version,
             llm_stages=pkg_stages,
+            skip_llm_normalize=skip_llm_normalize,
         )
         return monolith_audit_context(pkg_ctx)

@@ -24,6 +24,7 @@ from .escalation import (
 from .extract import (
     PDFProcessor,
     compute_llm_confidence,
+    detect_triage_truncation_reason,
     has_legal_measurement_signals,
     parse_located_pages,
     verify_normalization_integrity,
@@ -59,6 +60,7 @@ __all__ = [
     "compare_call_readings",
     "compute_llm_confidence",
     "count_pdf_pages",
+    "detect_triage_truncation_reason",
     "has_legal_measurement_signals",
     "is_escalated_subset_truncated",
     "parse_located_pages",

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Evaluate a single LLM model across all sample deeds and compare against ground truths.
 
-Runs the production 3-stage OCR pipeline (`extract_text_from_pdf` ->
-`extract_legal_description` -> `normalize_legal_description`) followed by
+Runs the production 2-stage OCR pipeline (`extract_text_from_pdf` ->
+`extract_legal_description`, with optional Stage 3 via `--no-skip-llm-normalize`) followed by
 deterministic `mp_parse.extract_calls`, then compares extracted courses
 verbatim against each deed's `sample_deeds/*.ground_truth.json`.
 
@@ -46,6 +46,7 @@ from mp_ocr import (
     PDFProcessor,
     compare_call_readings,
     count_pdf_pages,
+    detect_triage_truncation_reason,
     is_escalated_subset_truncated,
     select_escalation_outcome,
     should_escalate_closure,
@@ -358,9 +359,15 @@ def _default_output_slug(
     escalation_policy: EscalationPolicy = "never",
     escalation_model: str | None = None,
     escalation_dpi: int = 300,
+    skip_llm_normalize: bool = True,
+    triage_primary_pages: bool = False,
 ) -> str:
-    """Build a collision-free output slug reflecting primary and escalation config."""
+    """Build a collision-free output slug reflecting primary, D1/D4, and escalation config."""
     base = f"{provider}_{sanitize_slug(model)}"
+    if skip_llm_normalize:
+        base = f"{base}__skip_norm"
+    if triage_primary_pages:
+        base = f"{base}__triage"
     if escalation_policy == "never":
         return base
     esc_slug = sanitize_slug(escalation_model or model)
@@ -385,9 +392,15 @@ def _checkpoint_matches_escalation(
     escalation_model: str | None,
     escalation_dpi: int,
     primary_model: str | None = None,
+    skip_llm_normalize: bool = True,
+    triage_primary_pages: bool = False,
 ) -> bool:
-    """Return True only when a cached deed checkpoint matches the current model & escalation config."""
+    """Return True only when a cached deed checkpoint matches the current model, D1/D4, & escalation config."""
     if primary_model is not None and cached.get("model") != primary_model:
+        return False
+    if bool(cached.get("skip_llm_normalize", False)) != bool(skip_llm_normalize):
+        return False
+    if bool(cached.get("triage_primary_pages", False)) != bool(triage_primary_pages):
         return False
     cached_esc = cached.get("escalation")
     if not isinstance(cached_esc, dict):
@@ -403,6 +416,18 @@ def _checkpoint_matches_escalation(
     if expected_model is not None and cached_model != expected_model:
         return False
     return True
+
+
+def _extract_raw_text_from_stages(stage_records: list[Any]) -> str:
+    raw_stages = [
+        s
+        for s in stage_records
+        if s.stage.endswith("extract_text_from_images") or s.stage.endswith("extract_text_from_pdf")
+    ]
+    if not raw_stages:
+        return stage_records[0].response if stage_records else ""
+    final_stage_name = raw_stages[-1].stage
+    return "\n\n".join(s.response for s in raw_stages if s.stage == final_stage_name and s.response)
 
 
 def _extract_positive_stated_area_sq_ft(text: str, tracts: list[Any]) -> float | None:
@@ -454,8 +479,10 @@ def evaluate_deed(
     escalation_model: str | None = None,
     escalation_dpi: int = 300,
     expected_primary_model: str | None = None,
+    skip_llm_normalize: bool = True,
+    triage_primary_pages: bool = False,
 ) -> dict[str, Any]:
-    """Run one deed PDF through the 3-stage OCR pipeline + parser and compare to ground truth."""
+    """Run one deed PDF through the OCR pipeline + parser and compare to ground truth."""
     validated_policy = validate_escalation_policy(escalation_policy)
     validated_dpi = validate_render_dpi(escalation_dpi, name="escalation_dpi")
 
@@ -481,6 +508,8 @@ def evaluate_deed(
                 escalation_model=escalation_model,
                 escalation_dpi=validated_dpi,
                 primary_model=expected_primary_model,
+                skip_llm_normalize=skip_llm_normalize,
+                triage_primary_pages=triage_primary_pages,
             )
         ):
             return cached
@@ -498,25 +527,99 @@ def evaluate_deed(
     }
     _instrument_usage(client, usage_totals)
 
-    processor = PDFProcessor(client=client, cache=use_cache, cache_dir=cache_dir)
+    processor = PDFProcessor(
+        client=client,
+        cache=use_cache,
+        cache_dir=cache_dir,
+        skip_llm_normalize=skip_llm_normalize,
+        triage_primary_pages=triage_primary_pages,
+    )
     requested_esc_model = (
         (escalation_model or resolved_model) if validated_policy != "never" else None
     )
 
     t0 = time.monotonic()
     try:
-        # Stage 1 + Stage 2 (extract_legal_description calls extract_text_from_pdf internally)
-        legal_text = processor.extract_legal_description(str(pdf_path), audit=True)
-        # Retrieve Stage 1 raw text via public audit helper without repeating Stage 1
-        stage_records = processor.pop_audit_stage_records()
-        raw_text = stage_records[0].response if stage_records else ""
-        # Stage 3
-        norm_text = processor.normalize_legal_description(legal_text, audit=True)
-        processor.pop_audit_stage_records()
+        triage_meta: dict[str, Any] = {
+            "enabled": bool(triage_primary_pages),
+            "strict_subset": False,
+            "fallback_triggered": False,
+            "fallback_reason": None,
+            "selected_pages": None,
+            "total_pages": None,
+        }
+        if triage_primary_pages:
+            total_pages = count_pdf_pages(str(pdf_path))
+            legal_text, norm_text, selected_pages = (
+                processor.extract_primary_legal_text_with_triage(
+                    str(pdf_path),
+                    audit=True,
+                    skip_llm_normalize=skip_llm_normalize,
+                )
+            )
+            stage_records = processor.pop_audit_stage_records()
+            raw_text = _extract_raw_text_from_stages(stage_records)
+            is_strict_subset = 0 < len(selected_pages) < total_pages
+            stage_names = [s.stage for s in stage_records]
+            internal_signalless_fallback = (
+                "triage_extract_legal_description" in stage_names
+                and "extract_text_from_pdf" in stage_names
+            )
+            triage_meta.update(
+                {
+                    "selected_pages": list(selected_pages),
+                    "total_pages": total_pages,
+                    "strict_subset": is_strict_subset,
+                    "fallback_triggered": internal_signalless_fallback,
+                    "fallback_reason": (
+                        "no_legal_measurement_signals" if internal_signalless_fallback else None
+                    ),
+                }
+            )
+            calls_norm, tracts_norm, skips_norm = extract_all_calls(norm_text)
+            calls_legal, _tracts_legal, _skips_legal = extract_all_calls(legal_text)
+            pri_stated_area = _extract_positive_stated_area_sq_ft(norm_text, tracts_norm)
 
-        calls_norm, tracts_norm, skips_norm = extract_all_calls(norm_text)
-        calls_legal, _tracts_legal, _skips_legal = extract_all_calls(legal_text)
-        pri_stated_area = _extract_positive_stated_area_sq_ft(norm_text, tracts_norm)
+            if is_strict_subset:
+                fallback_reason = detect_triage_truncation_reason(
+                    norm_text or legal_text,
+                    calls_norm,
+                    tracts_norm,
+                    skips_norm,
+                )
+
+                if fallback_reason is not None:
+                    triage_meta["fallback_triggered"] = True
+                    triage_meta["fallback_reason"] = fallback_reason
+                    legal_text = processor.extract_legal_description(str(pdf_path), audit=True)
+                    fb_records = processor.pop_audit_stage_records()
+                    raw_text = _extract_raw_text_from_stages(fb_records)
+                    norm_text = processor.normalize_legal_description(
+                        legal_text,
+                        audit=True,
+                        skip_llm_normalize=skip_llm_normalize,
+                    )
+                    processor.pop_audit_stage_records()
+                    calls_norm, tracts_norm, skips_norm = extract_all_calls(norm_text)
+                    calls_legal, _tracts_legal, _skips_legal = extract_all_calls(legal_text)
+                    pri_stated_area = _extract_positive_stated_area_sq_ft(norm_text, tracts_norm)
+        else:
+            # Stage 1 + Stage 2 (extract_legal_description calls extract_text_from_pdf internally)
+            legal_text = processor.extract_legal_description(str(pdf_path), audit=True)
+            # Retrieve Stage 1 raw text via public audit helper without repeating Stage 1
+            stage_records = processor.pop_audit_stage_records()
+            raw_text = stage_records[0].response if stage_records else ""
+            # Stage 3 (bypassed cleanly when skip_llm_normalize=True)
+            norm_text = processor.normalize_legal_description(
+                legal_text,
+                audit=True,
+                skip_llm_normalize=skip_llm_normalize,
+            )
+            processor.pop_audit_stage_records()
+
+            calls_norm, tracts_norm, skips_norm = extract_all_calls(norm_text)
+            calls_legal, _tracts_legal, _skips_legal = extract_all_calls(legal_text)
+            pri_stated_area = _extract_positive_stated_area_sq_ft(norm_text, tracts_norm)
 
         escalation_meta: dict[str, Any] = {
             "policy": validated_policy,
@@ -550,7 +653,12 @@ def evaluate_deed(
                 if escalation_client_factory is not None:
                     esc_client, esc_model = escalation_client_factory()
                     _instrument_usage(esc_client, usage_totals)
-                    esc_proc = PDFProcessor(client=esc_client, cache=use_cache, cache_dir=cache_dir)
+                    esc_proc = PDFProcessor(
+                        client=esc_client,
+                        cache=use_cache,
+                        cache_dir=cache_dir,
+                        skip_llm_normalize=skip_llm_normalize,
+                    )
                 else:
                     esc_model = resolved_model
                     esc_proc = processor
@@ -695,6 +803,9 @@ def evaluate_deed(
         rec: dict[str, Any] = {
             "deed": stem,
             "model": resolved_model,
+            "skip_llm_normalize": bool(skip_llm_normalize),
+            "triage_primary_pages": bool(triage_primary_pages),
+            "triage": triage_meta,
             "status": "ok",
             "elapsed_s": elapsed_s,
             "usage": usage_totals,
@@ -768,6 +879,8 @@ def summarize_results(
     escalation_selected = sum(
         1 for r in escalated_runs if r.get("escalation", {}).get("selected") == "escalated"
     )
+    triage_subset_deeds = sum(1 for r in ok if r.get("triage", {}).get("strict_subset"))
+    triage_fallback_deeds = sum(1 for r in ok if r.get("triage", {}).get("fallback_triggered"))
 
     return {
         "provider": provider,
@@ -789,6 +902,9 @@ def summarize_results(
         "escalation_agreed": escalation_agreed,
         "escalation_disagreed": len(escalated_runs) - escalation_agreed,
         "escalation_selected_escalated": escalation_selected,
+        "triage_subset_deeds": triage_subset_deeds,
+        "triage_fallback_deeds": triage_fallback_deeds,
+        "api_calls": sum(r.get("usage", {}).get("api_calls", 0) for r in results),
         "classifications": buckets,
         "prompt_tokens": sum(r.get("usage", {}).get("prompt_tokens", 0) for r in results),
         "completion_tokens": sum(r.get("usage", {}).get("completion_tokens", 0) for r in results),
@@ -820,8 +936,14 @@ def render_markdown_report(summary: dict[str, Any], results: list[dict[str, Any]
             f"{summary['escalation_triggered']} / {summary['escalation_agreed']} / "
             f"{summary['escalation_selected_escalated']} |"
         )
+    if summary.get("triage_subset_deeds", 0) > 0 or summary.get("triage_fallback_deeds", 0) > 0:
+        lines.append(
+            "| Triage (strict subset / full-PDF fallback) | "
+            f"{summary['triage_subset_deeds']} / {summary['triage_fallback_deeds']} |"
+        )
     lines.extend(
         [
+            f"| API calls | {summary.get('api_calls', 0)} |",
             f"| Tokens (in / out) | {summary['prompt_tokens']:,} / {summary['completion_tokens']:,} |",
             f"| Reported cost | ${summary['cost_usd']:.4f} |",
             f"| Wall time | {summary['wall_s']}s |",
@@ -966,6 +1088,21 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Render DPI for cropped legal-page escalation images (default: 300)",
     )
     parser.add_argument(
+        "--skip-llm-normalize",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help=(
+            "Bypass Stage 3 LLM normalization and rely on deterministic normalizer "
+            "(default: enabled; pass --no-skip-llm-normalize to run Stage 3)"
+        ),
+    )
+    parser.add_argument(
+        "--triage-primary-pages",
+        action="store_true",
+        default=False,
+        help="Opt-in (D4): locate legal pages before primary OCR (always retains page 1 with full-PDF fallback)",
+    )
+    parser.add_argument(
         "--self-check",
         action="store_true",
         help="Offline self-check: score ground truths against themselves (0 API calls)",
@@ -998,6 +1135,8 @@ def main(argv: list[str] | None = None) -> int:
         escalation_policy=args.escalate_policy,
         escalation_model=esc_model,
         escalation_dpi=args.escalate_dpi,
+        skip_llm_normalize=args.skip_llm_normalize,
+        triage_primary_pages=args.triage_primary_pages,
     )
     output_dir = args.output_dir or (DEFAULT_OUTPUT_ROOT / slug)
     results_dir = output_dir / "results"
@@ -1063,6 +1202,8 @@ def main(argv: list[str] | None = None) -> int:
                 escalation_model=(esc_model if args.escalate_policy != "never" else None),
                 escalation_dpi=args.escalate_dpi,
                 expected_primary_model=resolved_model,
+                skip_llm_normalize=args.skip_llm_normalize,
+                triage_primary_pages=args.triage_primary_pages,
             ): gt_path
             for gt_path in gts
         }

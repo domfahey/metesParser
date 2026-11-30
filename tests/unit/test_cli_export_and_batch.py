@@ -1082,3 +1082,43 @@ class TestMainDispatchExportAndBatch:
         assert len(seen_processor_kwargs) == 2
         assert seen_processor_kwargs[1]["skip_llm_normalize"] is True
         assert seen_processor_kwargs[1]["triage_primary_pages"] is True
+
+        # Default (no flag) skips Stage 3; --no-skip-llm-normalize explicitly opts back into Stage 3.
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            ["metesparser", "extract", str(pdf), "-o", str(tmp_path / "default.csv")],
+        )
+        cli.main()
+        assert seen_processor_kwargs[2]["skip_llm_normalize"] is True
+        assert seen_processor_kwargs[2]["triage_primary_pages"] is False
+
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "metesparser",
+                "extract",
+                str(pdf),
+                "-o",
+                str(tmp_path / "optin.csv"),
+                "--no-skip-llm-normalize",
+            ],
+        )
+        cli.main()
+        assert seen_processor_kwargs[3]["skip_llm_normalize"] is False
+
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "metesparser",
+                "batch",
+                str(pdf),
+                "-o",
+                str(tmp_path / "batch_optin"),
+                "--no-skip-llm-normalize",
+            ],
+        )
+        cli.main()
+        assert seen_processor_kwargs[4]["skip_llm_normalize"] is False
