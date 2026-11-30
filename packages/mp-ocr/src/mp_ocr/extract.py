@@ -24,7 +24,7 @@ from typing import Any, cast
 
 import structlog
 import yaml
-from mp_models import LLMStageRecord, is_boundary_tract
+from mp_models import LLMStageRecord, is_boundary_tract, tract_kind
 
 from .cache import CachedLLMClient, _unwrap_client_chain
 from .clients import (
@@ -67,6 +67,20 @@ def _resolve_preprocess_pdf_pages() -> Any:
     return mp_ocr.preprocess_pdf_pages_for_ocr
 
 
+_HYPHEN_LINEBREAK_RE = re.compile(r"-\s*\r?\n\s*")
+_NEWLINE_WS_RE = re.compile(r"[ \t]*\r?\n[ \t]*")
+
+
+def _dehyphenate_linebreaks(text: str) -> str:
+    """Remove hyphenated line wraps while preserving non-hyphenated line breaks."""
+    return _HYPHEN_LINEBREAK_RE.sub("", text)
+
+
+def _unwrap_linebreaks(text: str) -> str:
+    """De-hyphenate and collapse internal line breaks to spaces for regex matching."""
+    return _NEWLINE_WS_RE.sub(" ", _dehyphenate_linebreaks(text))
+
+
 # ---------------------------------------------------------------------------
 # Module-level confidence scorer (was PDFProcessor._compute_llm_confidence)
 # ---------------------------------------------------------------------------
@@ -87,13 +101,14 @@ def compute_llm_confidence(text: str) -> tuple[float, dict[str, bool]]:
     - has_plss (+0.10)
     - no_garbled_chars (+0.10)
     """
+    match_text = _unwrap_linebreaks(text)
     has_pob = bool(
-        re.search(r"(?:POINT\s+OF\s+BEGINNING|BEGINNING\s+at|POB)\b", text, re.IGNORECASE)
+        re.search(r"(?:POINT\s+OF\s+BEGINNING|BEGINNING\s+at|POB)\b", match_text, re.IGNORECASE)
     )
 
     bearing_matches = re.findall(
         r"\b(?:North|South|[NS])\s*\d{1,2}\s*(?:°|º|degrees?|deg\.?)",
-        text,
+        match_text,
         re.IGNORECASE,
     )
     has_bearing_calls = len(bearing_matches) >= 3
@@ -101,7 +116,7 @@ def compute_llm_confidence(text: str) -> tuple[float, dict[str, bool]]:
     has_closure_language = bool(
         re.search(
             r"(?:POINT\s+OF\s+BEGINNING|place\s+of\s+beginning)\s*(?:[.;]|\s*$)",
-            text,
+            match_text,
             re.IGNORECASE,
         )
     )
@@ -109,14 +124,14 @@ def compute_llm_confidence(text: str) -> tuple[float, dict[str, bool]]:
     has_distances = bool(
         re.search(
             r"\b\d+(?:\.\d+)?\s*(?:feet|foot|ft\.?|poles?|rods?|perch(?:es)?|chains?|links?|varas?|arpents?|toises?|furlongs?|meters?|miles?)\b",
-            text,
+            match_text,
             re.IGNORECASE,
         )
     )
 
     text_length_reasonable = 50 < len(text) < 50_000
 
-    has_plss = bool(re.search(r"\b(?:Section|Township|Range)\b", text, re.IGNORECASE))
+    has_plss = bool(re.search(r"\b(?:Section|Township|Range)\b", match_text, re.IGNORECASE))
 
     # Non-ASCII ratio excluding common surveying symbols
     allowed_non_ascii = set("\u00b0\u2032\u2033\u2018\u2019\u201c\u201d\u2013\u2014")
@@ -269,38 +284,178 @@ _NORM_GUARD_CARDINAL_ONLY_RE = re.compile(
 )
 
 _LEGAL_COURSE_CUE_RE = re.compile(r"\b(?:BEGINNING|COMMENCING|THENCE)\b", re.IGNORECASE)
-_TRIAGE_BEGIN_RE = re.compile(r"\b(?:BEGINNING|COMMENCING)\b", re.IGNORECASE)
-_TRIAGE_THENCE_RE = re.compile(r"\bTHENCE\b", re.IGNORECASE)
-_TRIAGE_POB_CLOSURE_RE = re.compile(
-    r"(?:point\s+(?:and\s+place\s+)?of\s+beginning|place\s+of\s+beginning|"
-    r"point\s+of\s+commencement|\bP\.?\s*O\.?\s*B\.?\b)",
+_TRIAGE_BEGIN_RE = re.compile(r"\b(?:BEGINNING|COMMENCING|STARTING)\b", re.IGNORECASE)
+_TRIAGE_COURSE_START_RE = re.compile(
+    r"\bTHENCE\b|(?:^|[\n;:])\s*(?:\(\d+\)|\d+[.)])\s+",
     re.IGNORECASE,
 )
-_WIDTH_DEPTH_WIDTH_RE = re.compile(r"\b(?:width|breadth|front(?:age)?)\b", re.IGNORECASE)
+_TRIAGE_POB_CLOSURE_RE = re.compile(
+    r"(?:"
+    r"point\s+(?:and|or)\s+place\s+of\s+beginning|"
+    r"point\s+of\s+beginning|"
+    r"place\s+of\s+beginning|"
+    r"(?:back\s+)?to\s+(?:the\s+)?(?:said\s+)?(?:first\s+mentioned\s+|true\s+|remote\s+)?beginning\b|"
+    r"(?:returning\s+|back\s+)?to\s+(?:the\s+)?(?:said\s+)?point\s+of\s+commencement\b|"
+    r"\b(?:[TR]\.?\s*)?P\.?\s*O\.?\s*B\.?\b"
+    r")",
+    re.IGNORECASE,
+)
+_TRIAGE_TRAILING_RECITAL_RE = re.compile(
+    r"(?:^|(?<=[.;:\n]))\s*"
+    r"(?:UNDER\s+AND\s+SUBJECT\s+TO|TOGETHER\s+WITH|SUBJECT\s+TO|"
+    r"BEING\s+(?:THE\s+SAME|KNOWN\s+AS|SHOWN\s+AND\s+DESIGNATED)|"
+    r"(?:LESS\s+AND\s+|SAVING\s+AND\s+|ALSO\s+)?EXCEPT(?:ING)?(?:\s+THEREOUT|\s+THEREFROM|\s+HEREFROM)?|"
+    r"FOR\s+INFORMATION(?:AL)?\s+PURPOSES\s+ONLY)\b",
+    re.IGNORECASE,
+)
+_TRIAGE_NON_OPENER_PREV_RE = re.compile(
+    r"\b(?:of|to|from|at|said|the|which|mentioned|true|remote|a|an)\s+$",
+    re.IGNORECASE,
+)
+_TRIAGE_NON_OPENER_NEXT_RE = re.compile(r"\s+point\b", re.IGNORECASE)
+_TRIAGE_TRACT_LABEL_RE = re.compile(
+    r"^(Tract|Parcel|Lot|Schedule|Exhibit)\s+([A-Za-z0-9-]+)$",
+    re.IGNORECASE,
+)
+_WIDTH_DEPTH_WIDTH_RE = re.compile(
+    r"\b(?:in\s+width|width\s+or\s+breadth|front(?:age)?\s+(?:of|along|on))\b",
+    re.IGNORECASE,
+)
 _WIDTH_DEPTH_DEPTH_RE = re.compile(
-    r"\b(?:depth|length\s+or\s+depth|between\s+parallel\s+lines)\b", re.IGNORECASE
+    r"\b(?:in\s+(?:length\s+(?:or|of)\s+)?depth|between\s+parallel\s+lines)\b",
+    re.IGNORECASE,
 )
 
 
-def _is_width_and_depth_pair(boundary_calls: Sequence[Any]) -> bool:
+def _is_width_and_depth_pair(boundary_calls: Sequence[Any], text: str = "") -> bool:
     """Return True when two straight calls express a complete width-and-depth rectangular lot."""
     if len(boundary_calls) != 2:
         return False
-    combined = " ".join(
+    if any(getattr(c, "curve_dir", None) or getattr(c, "radius_ft", None) for c in boundary_calls):
+        return False
+    call_text = " ".join(
         str(getattr(c, field, None) or "")
         for c in boundary_calls
         for field in ("along", "to", "notes")
     )
+    combined = _unwrap_linebreaks(f"{call_text} {text}" if text else call_text)
     return bool(_WIDTH_DEPTH_WIDTH_RE.search(combined) and _WIDTH_DEPTH_DEPTH_RE.search(combined))
 
 
-def _has_too_few_straight_boundary_calls(calls: Sequence[Any]) -> bool:
+def _has_too_few_straight_boundary_calls(calls: Sequence[Any], text: str = "") -> bool:
     boundary = [c for c in calls if not getattr(c, "is_tie_in", False)]
-    if _is_width_and_depth_pair(boundary):
+    if _is_width_and_depth_pair(boundary, text=text):
         return False
     return len(boundary) < 3 and not any(
         getattr(c, "curve_dir", None) or getattr(c, "radius_ft", None) for c in boundary
     )
+
+
+def _call_to_closes_at_pob(to_value: str | None) -> bool:
+    """Return True when a call's parsed ``to`` field indicates closure back to POB."""
+    if not to_value:
+        return False
+    unwrapped = _unwrap_linebreaks(to_value).strip()
+    if not unwrapped:
+        return False
+    # mp_parse strips leading "to " from call.to (e.g. "the beginning",
+    # "the point of commencement"), so check both raw and "to "-prefixed forms.
+    return bool(
+        _TRIAGE_POB_CLOSURE_RE.search(unwrapped) or _TRIAGE_POB_CLOSURE_RE.search(f"to {unwrapped}")
+    )
+
+
+def _find_description_openers(text: str) -> list[int]:
+    """Return character offsets where a BEGINNING/COMMENCING/STARTING description opens."""
+    openers: list[int] = []
+    for match in _TRIAGE_BEGIN_RE.finditer(text):
+        prev = text[max(0, match.start() - 24) : match.start()]
+        after = text[match.end() : match.end() + 16]
+        if _TRIAGE_NON_OPENER_PREV_RE.search(prev) or _TRIAGE_NON_OPENER_NEXT_RE.match(after):
+            continue
+        openers.append(match.start())
+    return openers
+
+
+def _tract_label_pattern(label: str) -> re.Pattern[str] | None:
+    match = _TRIAGE_TRACT_LABEL_RE.match(label.strip())
+    if match is None:
+        return None
+    kind, ident = match.group(1), match.group(2)
+    core = rf"{re.escape(kind)}(?:\s*(?:NO\.?|#|NUMBER))?\s*{re.escape(ident)}\b"
+    not_recital = r"(?![ \t]*[:\-–—]?[ \t]*BEING\s+THE\s+SAME\b)"
+    return re.compile(
+        rf"(?:(?:^|(?<=[.\n;:]))[ \t*_#>]*{core}{not_recital}"
+        rf"|\b{core}{not_recital}(?=[ \t]*[:\n]|[ \t]+(?:BEGINNING|COMMENCING|STARTING)\b))",
+        re.IGNORECASE,
+    )
+
+
+def _split_tract_segments(dehyph: str, tracts: Sequence[Any]) -> list[str]:
+    """Split de-hyphenated *dehyph* into one text segment per tract in *tracts*."""
+    n = len(tracts)
+    if n <= 1:
+        return [dehyph] * n
+
+    starts: list[int | None] = []
+    search_from = 0
+    for tract in tracts:
+        label = str(getattr(tract, "label", "") or "")
+        pat = _tract_label_pattern(label)
+        hit = pat.search(dehyph, search_from) if pat is not None else None
+        if hit is not None:
+            starts.append(hit.start())
+            search_from = hit.end()
+        else:
+            starts.append(None)
+
+    if starts and starts[0] is None and all(pos is not None for pos in starts[1:]):
+        starts[0] = 0
+
+    if all(pos is not None for pos in starts):
+        offsets = [pos for pos in starts if pos is not None]
+        return [
+            dehyph[offsets[i] : (offsets[i + 1] if i + 1 < n else len(dehyph))] for i in range(n)
+        ]
+
+    openers = _find_description_openers(dehyph)
+    if len(openers) >= n:
+        return [
+            dehyph[openers[i] : (openers[i + 1] if i + 1 < n else len(dehyph))] for i in range(n)
+        ]
+    if openers:
+        return [
+            dehyph[openers[i] : (openers[i + 1] if i + 1 < len(openers) else len(dehyph))]
+            if i < len(openers)
+            else ""
+            for i in range(n)
+        ]
+    return [""] * n
+
+
+def _segment_has_pob_closure(segment: str, calls: Sequence[Any]) -> bool:
+    """Return True if *segment* closes back to POB after its last boundary course start."""
+    dehyph = _dehyphenate_linebreaks(segment)
+    num_tie_ins = sum(1 for c in calls if getattr(c, "is_tie_in", False))
+
+    for recital in _TRIAGE_TRAILING_RECITAL_RE.finditer(dehyph):
+        prefix = dehyph[: recital.start()]
+        prefix_courses = list(_TRIAGE_COURSE_START_RE.finditer(prefix))
+        if len(prefix_courses) > num_tie_ins:
+            tail = _unwrap_linebreaks(prefix[prefix_courses[-1].end() :])
+            if _TRIAGE_POB_CLOSURE_RE.search(tail):
+                return True
+
+    courses = list(_TRIAGE_COURSE_START_RE.finditer(dehyph))
+    if not courses:
+        return True
+    if len(courses) <= num_tie_ins:
+        return False
+    tail_raw = dehyph[courses[-1].end() :]
+    recital_in_tail = _TRIAGE_TRAILING_RECITAL_RE.search(tail_raw)
+    if recital_in_tail is not None:
+        tail_raw = tail_raw[: recital_in_tail.start()]
+    return bool(_TRIAGE_POB_CLOSURE_RE.search(_unwrap_linebreaks(tail_raw)))
 
 
 def detect_triage_truncation_reason(
@@ -320,29 +475,55 @@ def detect_triage_truncation_reason(
         return "no_calls_parsed"
     if skipped_courses:
         return "skipped_courses_present"
+
+    dehyph = _dehyphenate_linebreaks(legal_text)
+    unwrapped = _unwrap_linebreaks(legal_text)
+
     if tracts:
-        for tract in tracts:
-            if getattr(tract, "skipped_courses", ()):
-                return "skipped_courses_present"
+        if any(getattr(tract, "skipped_courses", ()) for tract in tracts):
+            return "skipped_courses_present"
+
+        segments = _split_tract_segments(dehyph, tracts)
+        for tract, segment in zip(tracts, segments, strict=True):
+            kind = tract_kind(tract.tract_type)
+            if not (is_boundary_tract(tract.tract_type) or kind == "exception"):
+                continue
+            if _has_too_few_straight_boundary_calls(tract.calls, text=segment):
+                return "insufficient_boundary_calls"
+
+        for tract, segment in zip(tracts, segments, strict=True):
             if not is_boundary_tract(tract.tract_type):
                 continue
-            if _has_too_few_straight_boundary_calls(tract.calls):
-                return "insufficient_boundary_calls"
-    elif _has_too_few_straight_boundary_calls(calls):
+            boundary = [c for c in tract.calls if not getattr(c, "is_tie_in", False)]
+            if _is_width_and_depth_pair(boundary, text=segment):
+                continue
+            if boundary and _call_to_closes_at_pob(getattr(boundary[-1], "to", None)):
+                continue
+            if segment:
+                if _TRIAGE_BEGIN_RE.search(
+                    _unwrap_linebreaks(segment)
+                ) and not _segment_has_pob_closure(segment, tract.calls):
+                    return "missing_pob_closure"
+            elif _TRIAGE_BEGIN_RE.search(unwrapped):
+                return "missing_pob_closure"
+        return None
+
+    if _has_too_few_straight_boundary_calls(calls, text=unwrapped):
         return "insufficient_boundary_calls"
 
-    tail_calls = tracts[-1].calls if tracts else calls
-    tail_boundary = [c for c in tail_calls if not getattr(c, "is_tie_in", False)]
-    if not _is_width_and_depth_pair(tail_boundary) and _TRIAGE_BEGIN_RE.search(legal_text):
-        thences = list(_TRIAGE_THENCE_RE.finditer(legal_text))
-        if thences and not _TRIAGE_POB_CLOSURE_RE.search(legal_text[thences[-1].end() :]):
-            return "missing_pob_closure"
+    boundary = [c for c in calls if not getattr(c, "is_tie_in", False)]
+    if _is_width_and_depth_pair(boundary, text=unwrapped):
+        return None
+    if boundary and _call_to_closes_at_pob(getattr(boundary[-1], "to", None)):
+        return None
+    if _TRIAGE_BEGIN_RE.search(unwrapped) and not _segment_has_pob_closure(dehyph, calls):
+        return "missing_pob_closure"
     return None
 
 
 def _bridge_located_page_gaps(located_pages: Sequence[int]) -> list[int]:
     """Bridge 1-page interior gaps between located non-cover legal pages (e.g. [3, 5] -> [3, 4, 5])."""
-    ordered = sorted(set(located_pages))
+    ordered = sorted({p for p in located_pages if p >= 1})
     bridged: set[int] = set(ordered)
     non_cover = [p for p in ordered if p > 1]
     for prev_page, next_page in zip(non_cover, non_cover[1:], strict=False):
@@ -897,7 +1078,13 @@ class PDFProcessor:
         audit: bool = False,
         skip_llm_normalize: bool | None = None,
     ) -> str:
-        """Normalize and clean up legal description text."""
+        """Normalize and clean up legal description text.
+
+        Honors ``self.skip_llm_normalize`` (default ``True``), returning
+        *legal_desc_text* unchanged without an LLM call unless
+        ``skip_llm_normalize=False`` is configured on the processor or passed
+        as a per-call override.
+        """
         if not audit:
             self._audit_stage_records = None
         elif (
@@ -948,16 +1135,31 @@ class PDFProcessor:
         image_paths: Sequence[str | Path],
         *,
         response_mime_type: str | None = None,
+        label_images: bool = False,
     ) -> str:
         image_method = getattr(self.client, "generate_text_with_images", None)
         if not callable(image_method):
             raise NotImplementedError(
                 f"{type(self.client).__name__} does not support generate_text_with_images"
             )
-        return cast(
-            str,
-            image_method(prompt, image_paths, response_mime_type=response_mime_type),
-        )
+        kwargs: dict[str, Any] = {"response_mime_type": response_mime_type}
+        if label_images:
+            try:
+                params = inspect.signature(image_method).parameters
+            except (TypeError, ValueError):  # pragma: no cover - defensive for C callables
+                pass
+            else:
+                accepts_var_kw = any(
+                    p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()
+                )
+                label_param = params.get("label_images")
+                accepts_label = (
+                    label_param is not None
+                    and label_param.kind is not inspect.Parameter.POSITIONAL_ONLY
+                )
+                if accepts_var_kw or accepts_label:
+                    kwargs["label_images"] = True
+        return cast(str, image_method(prompt, image_paths, **kwargs))
 
     def locate_legal_description_pages(
         self,
@@ -1025,7 +1227,10 @@ class PDFProcessor:
                         else user_prompt
                     )
                     response = self._generate_text_with_images(
-                        combined_prompt, batch, response_mime_type=response_mime_type
+                        combined_prompt,
+                        batch,
+                        response_mime_type=response_mime_type,
+                        label_images=True,
                     )
                     if audit:
                         self._record_llm_stage("locate_legal_pages", combined_prompt, response)
@@ -1142,7 +1347,7 @@ class PDFProcessor:
         skip_llm_normalize: bool | None = None,
         _skip_norm_if_no_signals: bool = False,
     ) -> tuple[str, str, list[int]]:
-        """Run a blind 3-stage extraction on preprocessed high-DPI legal-page PNGs.
+        """Run a blind 2-stage extraction by default, or 3-stage when ``skip_llm_normalize=False``, on preprocessed high-DPI legal-page PNGs.
 
         Returns ``(legal_desc_text, normalized_text, resolved_pages)``. Never
         receives closure errors or prior extraction guesses, and preserves any
@@ -1168,7 +1373,9 @@ class PDFProcessor:
                 locator = locator_processor or self
                 prev_locator_records = locator._audit_stage_records
                 try:
-                    resolved_pages = locator.locate_legal_description_pages(pdf_path, audit=audit)
+                    resolved_pages = _bridge_located_page_gaps(
+                        locator.locate_legal_description_pages(pdf_path, audit=audit)
+                    )
                     if audit and collected_stages is not None and locator._audit_stage_records:
                         collected_stages.extend(locator._audit_stage_records)
                 finally:
@@ -1423,6 +1630,7 @@ class PDFProcessor:
         distance_unit: str,
         parser_version: str = "unknown",
         llm_stages: Sequence[LLMStageRecord] | None = None,
+        skip_llm_normalize: bool | None = None,
     ) -> Any:
         """Build an ``AuditContext`` populated with run metadata and extraction record.
 
@@ -1433,14 +1641,29 @@ class PDFProcessor:
             distance_unit: Resolved distance unit string.
             parser_version: Caller-provided version string (e.g. ``metesparser.__version__``).
             llm_stages: Optional explicit stage records (defaults to collected processor stages).
+            skip_llm_normalize: Optional explicit override for recorded Stage 3 bypass provenance;
+                when omitted, inferred from *llm_stages* before falling back to
+                ``self.skip_llm_normalize``.
         """
         from mp_models import AuditContext, ExtractionRecord, RunMetadata
+
+        stages = (
+            list(llm_stages) if llm_stages is not None else list(self._audit_stage_records or [])
+        )
+        if skip_llm_normalize is not None:
+            effective_skip_norm = bool(skip_llm_normalize)
+        elif any(stage.stage.endswith("normalize_text") for stage in stages):
+            effective_skip_norm = False
+        elif any(stage.stage.endswith("extract_legal_description") for stage in stages):
+            effective_skip_norm = True
+        else:
+            effective_skip_norm = self.skip_llm_normalize
 
         inner = self._unwrap_client(self.client)
         llm_provider = self._provider_name_for(inner)
         llm_model = self._get_model_name()
         prompt_hash = self._compute_prompt_hash(
-            "extract_legal_description" if self.skip_llm_normalize else "normalize_text"
+            "extract_legal_description" if effective_skip_norm else "normalize_text"
         )
         log_level = os.getenv("METESPARSER_LOG_LEVEL") or os.getenv("LOG_LEVEL") or "INFO"
         cached_cls = self._cached_client_class()
@@ -1450,7 +1673,7 @@ class PDFProcessor:
             "closure_tolerance_ft": 0.01,
             "distance_unit": distance_unit,
             "log_level": log_level,
-            "skip_llm_normalize": self.skip_llm_normalize,
+            "skip_llm_normalize": effective_skip_norm,
         }
         if self.triage_primary_pages:
             config["triage_primary_pages"] = True
@@ -1469,9 +1692,6 @@ class PDFProcessor:
         ctx = AuditContext(run_metadata=run_metadata)
 
         llm_confidence, confidence_signals = compute_llm_confidence(normalized_text)
-        stages = (
-            list(llm_stages) if llm_stages is not None else list(self._audit_stage_records or [])
-        )
 
         ctx.extraction_record = ExtractionRecord(
             raw_llm_response=legal_desc_text,

@@ -214,6 +214,7 @@ def test_evaluate_deed_end_to_end_and_resume(tmp_path: Path) -> None:
         results_dir=results_dir,
         cache_dir=None,
         use_cache=False,
+        skip_llm_normalize=False,
     )
     assert rec["status"] == "ok"
     assert rec["classification"] == "exact"
@@ -228,15 +229,26 @@ def test_evaluate_deed_end_to_end_and_resume(tmp_path: Path) -> None:
         results_dir=results_dir,
         cache_dir=None,
         use_cache=False,
+        skip_llm_normalize=False,
     )
     assert rec2["deed"] == stem
 
     summary = mod.summarize_results([rec], provider="openrouter", model="fake/model", wall_s=1.2)
     assert summary["exact_deeds_norm"] == 1
     assert summary["matched_courses_norm"] == 4
+    assert summary["api_calls"] == 0
     md = mod.render_markdown_report(summary, [rec])
     assert "fake/model" in md
+    assert "| API calls | 0 |" in md
     assert "None (100% exact" in md
+
+    rec_with_calls = {**rec, "usage": {**rec["usage"], "api_calls": 3}}
+    summary_calls = mod.summarize_results(
+        [rec_with_calls], provider="openrouter", model="fake/model", wall_s=1.2
+    )
+    assert summary_calls["api_calls"] == 3
+    md_calls = mod.render_markdown_report(summary_calls, [rec_with_calls])
+    assert "| API calls | 3 |" in md_calls
 
 
 def test_instrument_usage_tracks_openrouter_tokens_and_cost(
@@ -276,6 +288,7 @@ def test_escalation_slug_checkpoint_isolation_raw_text_and_summary(
             provider="openrouter",
             model="anthropic/claude-haiku-5.5",
             escalation_policy="never",
+            skip_llm_normalize=False,
         )
         == "openrouter_anthropic_claude-haiku-5.5"
     )
@@ -285,6 +298,7 @@ def test_escalation_slug_checkpoint_isolation_raw_text_and_summary(
         escalation_policy="unverified",
         escalation_model="anthropic/claude-sonnet-5.5",
         escalation_dpi=300,
+        skip_llm_normalize=False,
     )
     assert esc_slug == (
         "openrouter_anthropic_claude-haiku-5.5__esc_unverified_anthropic_claude-sonnet-5.5_dpi300"
@@ -449,6 +463,7 @@ def test_eval_deed_truncation_fallback_corrupt_checkpoint_and_primary_preserved(
             escalation_model=None,
             escalation_dpi=300,
             primary_model="m",
+            skip_llm_normalize=False,
         )
         is True
     )
@@ -459,6 +474,7 @@ def test_eval_deed_truncation_fallback_corrupt_checkpoint_and_primary_preserved(
             escalation_model="m",
             escalation_dpi=300,
             primary_model="m",
+            skip_llm_normalize=False,
         )
         is False
     )
@@ -524,6 +540,7 @@ def test_eval_deed_truncation_fallback_corrupt_checkpoint_and_primary_preserved(
             cache_dir=None,
             use_cache=False,
             escalation_policy="closure_failed",
+            skip_llm_normalize=False,
         )
     assert rec["escalation"]["legal_pages"] == [1, 2, 3]
     assert rec["escalation"]["selected"] == "escalated"
@@ -586,6 +603,7 @@ def test_evaluate_deed_multitract_under_escalation_does_not_crash_on_none_area(
             cache_dir=None,
             use_cache=False,
             escalation_policy="closure_failed",
+            skip_llm_normalize=False,
         )
     assert rec["status"] == "ok", rec
     assert rec["escalation"]["triggered"] is True
@@ -599,7 +617,15 @@ def test_evaluate_deed_multitract_under_escalation_does_not_crash_on_none_area(
 
 def test_skip_llm_normalize_and_triage_slug_and_checkpoint_matching() -> None:
     mod = _load_module()
-    base = mod._default_output_slug(provider="openrouter", model="anthropic/claude-haiku-5.5")
+    base = mod._default_output_slug(
+        provider="openrouter",
+        model="anthropic/claude-haiku-5.5",
+        skip_llm_normalize=False,
+    )
+    default_slug = mod._default_output_slug(
+        provider="openrouter",
+        model="anthropic/claude-haiku-5.5",
+    )
     skip_slug = mod._default_output_slug(
         provider="openrouter",
         model="anthropic/claude-haiku-5.5",
@@ -608,6 +634,7 @@ def test_skip_llm_normalize_and_triage_slug_and_checkpoint_matching() -> None:
     triage_slug = mod._default_output_slug(
         provider="openrouter",
         model="anthropic/claude-haiku-5.5",
+        skip_llm_normalize=False,
         triage_primary_pages=True,
     )
     both_slug = mod._default_output_slug(
@@ -616,7 +643,9 @@ def test_skip_llm_normalize_and_triage_slug_and_checkpoint_matching() -> None:
         skip_llm_normalize=True,
         triage_primary_pages=True,
     )
+    assert default_slug == skip_slug
     assert len({base, skip_slug, triage_slug, both_slug}) == 4
+    assert "__skip_norm" not in base
     assert "__skip_norm" in skip_slug
     assert "__triage" in triage_slug
     assert "__skip_norm" in both_slug and "__triage" in both_slug
@@ -637,7 +666,6 @@ def test_skip_llm_normalize_and_triage_slug_and_checkpoint_matching() -> None:
         escalation_model=None,
         escalation_dpi=300,
         primary_model="m",
-        skip_llm_normalize=True,
         triage_primary_pages=False,
     )
     assert not mod._checkpoint_matches_escalation(
@@ -652,8 +680,10 @@ def test_skip_llm_normalize_and_triage_slug_and_checkpoint_matching() -> None:
 
     parser = mod.build_arg_parser()
     defaults = parser.parse_args([])
-    assert defaults.skip_llm_normalize is False
+    assert defaults.skip_llm_normalize is True
     assert defaults.triage_primary_pages is False
+    disabled = parser.parse_args(["--no-skip-llm-normalize"])
+    assert disabled.skip_llm_normalize is False
     enabled = parser.parse_args(["--skip-llm-normalize", "--triage-primary-pages"])
     assert enabled.skip_llm_normalize is True
     assert enabled.triage_primary_pages is True
@@ -887,3 +917,92 @@ def test_evaluate_deed_triage_subset_and_truncation_fallback(tmp_path: Path) -> 
     assert summary["triage_fallback_deeds"] == 1
     md = mod.render_markdown_report(summary, [rec_ok, rec_fb])
     assert "Triage" in md
+
+
+def test_evaluate_deed_triage_internal_signalless_fallback_telemetry(tmp_path: Path) -> None:
+    from unittest.mock import patch
+
+    from pypdf import PdfWriter
+
+    mod = _load_module()
+    full_square = (
+        "BEGINNING at a pin; "
+        "THENCE N 0°00'00\" E, 100.00 feet; "
+        "THENCE N 90°00'00\" E, 100.00 feet; "
+        "THENCE S 0°00'00\" W, 100.00 feet; "
+        "THENCE N 90°00'00\" W, 100.00 feet to the point of beginning."
+    )
+    stem = "Triage Signalless Fallback (1 - 4)"
+    pdf_path = tmp_path / f"{stem}.pdf"
+    writer = PdfWriter()
+    for _ in range(4):
+        writer.add_blank_page(width=612, height=792)
+    with pdf_path.open("wb") as handle:
+        writer.write(handle)
+    gt_path = tmp_path / f"{stem}.ground_truth.json"
+    gt_path.write_text(
+        json.dumps(
+            {
+                "expected_legal_description": full_square,
+                "expected_calls": [
+                    {"course": 1, "bearing_azimuth_deg_from_north": 0.0, "distance_ft": 100.0},
+                    {"course": 2, "bearing_azimuth_deg_from_north": 90.0, "distance_ft": 100.0},
+                    {"course": 3, "bearing_azimuth_deg_from_north": 180.0, "distance_ft": 100.0},
+                    {"course": 4, "bearing_azimuth_deg_from_north": 270.0, "distance_ft": 100.0},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    png = tmp_path / "p.png"
+    png.write_bytes(b"\x89PNG\r\n\x1a\n")
+
+    seen = {"pdf": 0, "images": 0, "text": 0}
+    signalless = "THIS INDENTURE made this 1st day of May, 2020 between Grantor and Grantee."
+
+    class SignallessClient:
+        model = "fake/triage-signalless"
+
+        def generate_text_with_pdf(self, *a: Any, **k: Any) -> str:
+            seen["pdf"] += 1
+            return full_square
+
+        def generate_text_with_images(self, prompt: str, imgs: Any, **k: Any) -> str:
+            seen["images"] += 1
+            if seen["images"] == 1:
+                return json.dumps({"pages": [3]})
+            return signalless
+
+        def generate_text(self, *a: Any, **k: Any) -> str:
+            seen["text"] += 1
+            return signalless if seen["text"] == 1 else full_square
+
+    with patch(
+        "mp_ocr.extract.preprocess_pdf_pages_for_ocr",
+        side_effect=lambda _p, _d, *, pages=None, **kw: [png] * len(pages or [1]),
+    ):
+        rec = mod.evaluate_deed(
+            gt_path,
+            client_factory=lambda: (SignallessClient(), "fake/triage-signalless"),
+            results_dir=tmp_path / "res_signalless",
+            cache_dir=None,
+            use_cache=False,
+            triage_primary_pages=True,
+        )
+
+    assert rec["status"] == "ok"
+    assert rec["skip_llm_normalize"] is True
+    assert rec["norm"]["exact"] is True
+    assert rec["triage"]["selected_pages"] == [1, 2, 3, 4]
+    assert rec["triage"]["strict_subset"] is False
+    assert rec["triage"]["fallback_triggered"] is True
+    assert rec["triage"]["fallback_reason"] == "no_legal_measurement_signals"
+    assert seen == {"pdf": 1, "images": 2, "text": 2}
+
+    summary = mod.summarize_results(
+        [rec], provider="openrouter", model="fake/triage-signalless", wall_s=1.0
+    )
+    assert summary["triage_subset_deeds"] == 0
+    assert summary["triage_fallback_deeds"] == 1
+    md = mod.render_markdown_report(summary, [rec])
+    assert "| Triage (strict subset / full-PDF fallback) | 0 / 1 |" in md

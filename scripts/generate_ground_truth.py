@@ -101,7 +101,17 @@ def generate_ground_truth(pdf_path: Path, processor: PDFProcessor) -> dict[str, 
 
     # Normalize
     print("Step 3/5: Normalizing text...")
-    normalized_text = processor.normalize_legal_description(legal_desc_text)
+    import inspect
+
+    norm_params = inspect.signature(processor.normalize_legal_description).parameters
+    if "skip_llm_normalize" in norm_params or any(
+        p.kind is inspect.Parameter.VAR_KEYWORD for p in norm_params.values()
+    ):
+        normalized_text = processor.normalize_legal_description(
+            legal_desc_text, skip_llm_normalize=False
+        )
+    else:
+        normalized_text = processor.normalize_legal_description(legal_desc_text)
 
     # Extract POB/POC
     print("Step 4/5: Extracting POB/POC...")
@@ -206,7 +216,7 @@ def main() -> None:
 
         try:
             if processor is None:
-                processor = PDFProcessor()
+                processor = PDFProcessor(skip_llm_normalize=False)
             ground_truth = generate_ground_truth(pdf_path, processor)
 
             # Write JSON

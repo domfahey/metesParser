@@ -1149,7 +1149,7 @@ def compare_runs_command(runs_dir: str | None = None, pdf_filter: str | None = N
 
 def _add_pipeline_options(subparser: argparse.ArgumentParser) -> None:
     """Attach shared LLM, cache, audit, and OCR escalation flags to a parser."""
-    import argparse as _argparse
+    import argparse
 
     subparser.add_argument(
         "--llm-provider",
@@ -1188,7 +1188,7 @@ def _add_pipeline_options(subparser: argparse.ArgumentParser) -> None:
     )
     subparser.add_argument(
         "--skip-llm-normalize",
-        action=_argparse.BooleanOptionalAction,
+        action=argparse.BooleanOptionalAction,
         default=True,
         help=(
             "Bypass Stage 3 LLM normalization and rely on deterministic mp-parse normalizer "

@@ -732,6 +732,24 @@ class TestPDFProcessorAudit:
         assert ctx.run_metadata.prompt_hash == processor._compute_prompt_hash("normalize_text")
         _assert_mock_client_exhausted(mock_client, expected_calls=2)
 
+    def test_process_legal_text_respects_skip_llm_normalize_override_provenance(self):
+        """Direct process_legal_text(..., skip_llm_normalize=...) records matching provenance."""
+        mock_client = _make_mock_client()
+        processor = PDFProcessor(client=mock_client, cache=False, skip_llm_normalize=True)
+
+        result = processor.process_legal_text(
+            "/fake/deed.pdf",
+            legal_desc_text=_SAMPLE_LEGAL_TEXT,
+            normalized_text=_SAMPLE_LEGAL_TEXT,
+            audit=True,
+            skip_llm_normalize=False,
+        )
+        assert isinstance(result, tuple)
+        legal_desc, ctx = result
+        assert legal_desc.num_calls() == 4
+        assert ctx.run_metadata.config["skip_llm_normalize"] is False
+        assert ctx.run_metadata.prompt_hash == processor._compute_prompt_hash("normalize_text")
+
     def test_audit_captures_llm_confidence(self):
         """AuditContext captures LLM confidence score."""
         mock_client = _make_mock_client()

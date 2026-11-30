@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Evaluate a single LLM model across all sample deeds and compare against ground truths.
 
-Runs the production 3-stage OCR pipeline (`extract_text_from_pdf` ->
-`extract_legal_description` -> `normalize_legal_description`) followed by
+Runs the production 2-stage OCR pipeline (`extract_text_from_pdf` ->
+`extract_legal_description`, with optional Stage 3 via `--no-skip-llm-normalize`) followed by
 deterministic `mp_parse.extract_calls`, then compares extracted courses
 verbatim against each deed's `sample_deeds/*.ground_truth.json`.
 
@@ -359,7 +359,7 @@ def _default_output_slug(
     escalation_policy: EscalationPolicy = "never",
     escalation_model: str | None = None,
     escalation_dpi: int = 300,
-    skip_llm_normalize: bool = False,
+    skip_llm_normalize: bool = True,
     triage_primary_pages: bool = False,
 ) -> str:
     """Build a collision-free output slug reflecting primary, D1/D4, and escalation config."""
@@ -392,7 +392,7 @@ def _checkpoint_matches_escalation(
     escalation_model: str | None,
     escalation_dpi: int,
     primary_model: str | None = None,
-    skip_llm_normalize: bool = False,
+    skip_llm_normalize: bool = True,
     triage_primary_pages: bool = False,
 ) -> bool:
     """Return True only when a cached deed checkpoint matches the current model, D1/D4, & escalation config."""
@@ -479,7 +479,7 @@ def evaluate_deed(
     escalation_model: str | None = None,
     escalation_dpi: int = 300,
     expected_primary_model: str | None = None,
-    skip_llm_normalize: bool = False,
+    skip_llm_normalize: bool = True,
     triage_primary_pages: bool = False,
 ) -> dict[str, Any]:
     """Run one deed PDF through the OCR pipeline + parser and compare to ground truth."""
@@ -560,11 +560,20 @@ def evaluate_deed(
             stage_records = processor.pop_audit_stage_records()
             raw_text = _extract_raw_text_from_stages(stage_records)
             is_strict_subset = 0 < len(selected_pages) < total_pages
+            stage_names = [s.stage for s in stage_records]
+            internal_signalless_fallback = (
+                "triage_extract_legal_description" in stage_names
+                and "extract_text_from_pdf" in stage_names
+            )
             triage_meta.update(
                 {
                     "selected_pages": list(selected_pages),
                     "total_pages": total_pages,
                     "strict_subset": is_strict_subset,
+                    "fallback_triggered": internal_signalless_fallback,
+                    "fallback_reason": (
+                        "no_legal_measurement_signals" if internal_signalless_fallback else None
+                    ),
                 }
             )
             calls_norm, tracts_norm, skips_norm = extract_all_calls(norm_text)
@@ -1080,9 +1089,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--skip-llm-normalize",
-        action="store_true",
-        default=False,
-        help="Opt-in (D1): bypass Stage 3 LLM normalization and rely on deterministic normalizer",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help=(
+            "Bypass Stage 3 LLM normalization and rely on deterministic normalizer "
+            "(default: enabled; pass --no-skip-llm-normalize to run Stage 3)"
+        ),
     )
     parser.add_argument(
         "--triage-primary-pages",

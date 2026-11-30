@@ -518,6 +518,8 @@ def test_build_audit_context_provider_detection_model_name_and_prompt_hash(
     )
     assert opt_in_ctx.extraction_record is not None
     assert len(opt_in_ctx.extraction_record.llm_stages) == 1
+    assert opt_in_ctx.run_metadata.config["skip_llm_normalize"] is False
+    assert opt_in_ctx.run_metadata.prompt_hash == p_custom._compute_prompt_hash("normalize_text")
     follow_up_ctx = p_custom._build_audit_context(
         pdf_path=str(tmp_path / "sample_deed.pdf"),
         legal_desc_text="raw desc",
@@ -587,3 +589,119 @@ def test_check_prior_conveyance_detects_known_signals() -> None:
     assert "recorded in Book" in matched
 
     assert processor.check_prior_conveyance("North 45°00' East 100.00 feet to an iron pin.") == []
+
+
+def test_compute_llm_confidence_unwraps_hyphenated_linebreaks() -> None:
+    text = (
+        "BE-\nGINNING at an iron pin found in the Southerly line of Elm Street; "
+        "thence South 56 de-\ngrees 40 minutes East, a distance of 150.00 feet; "
+        "thence North 33 degrees 20 minutes East, 125.00 fe-\net; "
+        "thence North 56 degrees 40 minutes West, 150.00 feet "
+        "to the POINT OF BE-\nGINNING.\n"
+        "Section 12, Township 3N, Range 2W."
+    )
+    confidence, signals = compute_llm_confidence(text)
+    assert signals["has_pob"] is True
+    assert signals["has_bearing_calls"] is True
+    assert signals["has_closure_language"] is True
+    assert signals["has_distances"] is True
+    assert signals["has_plss"] is True
+    assert confidence == pytest.approx(1.0)
+
+
+def test_build_audit_context_skip_llm_normalize_provenance_both_override_directions(
+    tmp_path: Path,
+) -> None:
+    from mp_models import LLMStageRecord
+
+    pdf = tmp_path / "deed.pdf"
+    pdf.write_bytes(b"%PDF-1.4\n%%EOF\n")
+
+    # Direction 1: instance skip_llm_normalize=True + per-call skip_llm_normalize=False
+    stub_a = _RecordingClient(
+        pdf_responses=["RAW PDF"],
+        text_responses=["LEGAL DESC", "NORMALIZED DESC"],
+    )
+    proc_skip_true = PDFProcessor(client=stub_a, cache=False, skip_llm_normalize=True)
+    legal_a = proc_skip_true.extract_legal_description(str(pdf), audit=True)
+    norm_a = proc_skip_true.normalize_legal_description(
+        legal_a, audit=True, skip_llm_normalize=False
+    )
+    ctx_a = proc_skip_true._build_audit_context(
+        pdf_path=str(pdf),
+        legal_desc_text=legal_a,
+        normalized_text=norm_a,
+        distance_unit="feet",
+    )
+    assert ctx_a.run_metadata.config["skip_llm_normalize"] is False
+    assert ctx_a.run_metadata.prompt_hash == proc_skip_true._compute_prompt_hash("normalize_text")
+
+    # Direction 2: instance skip_llm_normalize=False + per-call skip_llm_normalize=True
+    stub_b = _RecordingClient(
+        pdf_responses=["RAW PDF"],
+        text_responses=["LEGAL DESC"],
+    )
+    proc_skip_false = PDFProcessor(client=stub_b, cache=False, skip_llm_normalize=False)
+    legal_b = proc_skip_false.extract_legal_description(str(pdf), audit=True)
+    norm_b = proc_skip_false.normalize_legal_description(
+        legal_b, audit=True, skip_llm_normalize=True
+    )
+    assert norm_b == legal_b
+    ctx_b = proc_skip_false._build_audit_context(
+        pdf_path=str(pdf),
+        legal_desc_text=legal_b,
+        normalized_text=norm_b,
+        distance_unit="feet",
+    )
+    assert ctx_b.run_metadata.config["skip_llm_normalize"] is True
+    assert ctx_b.run_metadata.prompt_hash == proc_skip_false._compute_prompt_hash(
+        "extract_legal_description"
+    )
+
+    # Also handles prefixed stage names (e.g. triage_extract_legal_description / escalation_normalize_text)
+    triage_s2_stage = LLMStageRecord(
+        stage="triage_extract_legal_description",
+        prompt="p",
+        prompt_sha256="a" * 64,
+        response="r",
+        response_sha256="b" * 64,
+        provider="unknown",
+        model="stub",
+    )
+    ctx_triage = proc_skip_false._build_audit_context(
+        pdf_path=str(pdf),
+        legal_desc_text="raw",
+        normalized_text="raw",
+        distance_unit="feet",
+        llm_stages=[triage_s2_stage],
+    )
+    assert ctx_triage.run_metadata.config["skip_llm_normalize"] is True
+    assert ctx_triage.run_metadata.prompt_hash == proc_skip_false._compute_prompt_hash(
+        "extract_legal_description"
+    )
+
+    # Explicit skip_llm_normalize kwarg overrides both self.skip_llm_normalize and stages
+    ctx_explicit_false = proc_skip_true._build_audit_context(
+        pdf_path=str(pdf),
+        legal_desc_text="raw",
+        normalized_text="norm",
+        distance_unit="feet",
+        llm_stages=[triage_s2_stage],
+        skip_llm_normalize=False,
+    )
+    assert ctx_explicit_false.run_metadata.config["skip_llm_normalize"] is False
+    assert ctx_explicit_false.run_metadata.prompt_hash == proc_skip_true._compute_prompt_hash(
+        "normalize_text"
+    )
+
+    ctx_explicit_true = proc_skip_false._build_audit_context(
+        pdf_path=str(pdf),
+        legal_desc_text="raw",
+        normalized_text="raw",
+        distance_unit="feet",
+        skip_llm_normalize=True,
+    )
+    assert ctx_explicit_true.run_metadata.config["skip_llm_normalize"] is True
+    assert ctx_explicit_true.run_metadata.prompt_hash == proc_skip_false._compute_prompt_hash(
+        "extract_legal_description"
+    )

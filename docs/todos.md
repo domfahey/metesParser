@@ -332,7 +332,7 @@ Follow-up backlog from the post-PR-#85 audit (baseline `6ca1695`, after Plans `0
 ### Direction & Spikes (Grounded Product/Architecture Options)
 
 - [x] Spike — D1. Bypass LLM Stage 3 (`normalize_text.yaml`) in `mp-ocr` / `Pipeline` / CLI. **Effort: Medium.** Completed 2026-11-29 (PR #86, defaulted `True` on `feat/eval-skip-norm-and-triage`).
-  - Implemented `skip_llm_normalize: bool = True` default on `mp_ocr.extract.PDFProcessor`, `metesparser.pdf_processor.PDFProcessor`, `Pipeline`, and `metesparser extract/batch` (`--skip-llm-normalize` / `--no-skip-llm-normalize` opt-in) with full Red-Green TDD coverage (`packages/mp-ocr/tests/test_skip_norm_and_triage.py`, `tests/unit/test_pipeline_skip_norm_and_triage.py`, `tests/unit/test_cli_export_and_batch.py`).
+  - Implemented `skip_llm_normalize: bool = True` default on `mp_ocr.extract.PDFProcessor`, `metesparser.pdf_processor.PDFProcessor`, `Pipeline`, and `metesparser extract/batch` (`--skip-llm-normalize` default; `--no-skip-llm-normalize` opt-in for Stage 3) with full Red-Green TDD coverage (`packages/mp-ocr/tests/test_skip_norm_and_triage.py`, `tests/unit/test_pipeline_skip_norm_and_triage.py`, `tests/unit/test_cli_export_and_batch.py`).
   - **Live 87-deed benchmark (2026-11-29, `openrouter / anthropic/claude-haiku-5.5`):** `83/87` exact deeds (`95.4%`) and `638/648` courses (`98.5%`) vs `82/87` (`638/648`) baseline; `-33.3%` API calls (`174`), `-19.0%` input / `-13.6%` output tokens, `-15.6%` cost (`$0.4629` vs `$0.5485`), `-14.8%` wall time (`255.87s` vs `300.37s`), `0` regressions (baseline Stage 3 fixed `0/648` courses).
 
 - [x] Spike — D2. Bridge `metesparser` (PDF/OCR) and `metes-review` (plot/dashboard/delivery) CLIs plus multi-deed batch runner. **Effort: Large.** Completed 2026-11-29 (PR #86).
@@ -362,7 +362,7 @@ Follow-up work from the live D1 (full 87-deed) and D4 (5-deed pilot) benchmarks 
   - Full 87-deed D1: `83/87` deeds (`95.4%`), `638/648` courses (`98.5%`), `$0.4629` (`-15.6%`), `255.87s` (`-14.8%`), `174` API calls (`-33.3%`).
   - 5-deed pilots (uncached): D4 v3 `5/5` (`64/64`, `4/0` fallbacks, `$0.0348`, `-28.7%`); D1+D4 v2 `5/5` (`64/64`, `$0.0289`, `-40.8%`, `-60.8%` output tokens, `-31.6%` wall); D1+D4 v3 `4/5` (`$0.0263`, `-46.1%`, 1 stochastic `skipped_courses` OCR split on `101-111 Kings Highway E`).
 
-### Remaining Open To-Dos
+### Follow-Up Items (PR #87)
 
 - [x] High — 1. Add `skipped_courses` to `detect_triage_truncation_reason()` (TDD). **Effort: Small.** Completed 2026-11-29 (`1ab66a9`).
   - Treated non-empty `skipped_courses` (on `AuditContext`/`eval_model_vs_gt` or any `Tract`) as a structural parse-failure trigger (`skipped_courses_present`) for D4 full-PDF fallback (`packages/mp-ocr/src/mp_ocr/extract.py`, `src/metesparser/pdf_processor.py`, `scripts/eval_model_vs_gt.py`, with Red-Green TDD tests).

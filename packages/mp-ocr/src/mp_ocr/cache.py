@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import os
 import tempfile
@@ -36,6 +37,21 @@ _SHARED_CLIENT_ALIASES: dict[tuple[str, str], str] = {
     ("mp_ocr.clients", "OpenRouterClient"): "OpenRouterClient",
     ("metesparser.llm_clients", "OpenRouterClient"): "OpenRouterClient",
 }
+
+
+def _accepts_keyword_arg(func: object, name: str) -> bool:
+    """Return True when *func* accepts *name* explicitly or via **kwargs."""
+    try:
+        params = inspect.signature(cast(Any, func)).parameters
+    except (TypeError, ValueError):
+        return False
+    if any(param.kind == inspect.Parameter.VAR_KEYWORD for param in params.values()):
+        return True
+    param = params.get(name)
+    return param is not None and param.kind in (
+        inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        inspect.Parameter.KEYWORD_ONLY,
+    )
 
 
 def _is_cache_wrapper(client: object) -> bool:
@@ -82,6 +98,8 @@ class CachedLLMClient:
         response_mime_type: str | None,
         pdf_bytes: bytes | None = None,
         image_sha256s: Sequence[str] | None = None,
+        *,
+        label_images: bool = False,
     ) -> str:
         target = _unwrap_client_chain(self)
         client_type = type(target)
@@ -102,6 +120,8 @@ class CachedLLMClient:
         }
         if image_sha256s is not None:
             identity["image_sha256s"] = list(image_sha256s)
+            if label_images and len(image_sha256s) > 1:
+                identity["image_label_format"] = "ordinal_v1"
         serialized = json.dumps(identity, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
 
@@ -198,6 +218,7 @@ class CachedLLMClient:
         image_paths: Sequence[str | Path],
         *,
         response_mime_type: str | None = None,
+        label_images: bool = False,
     ) -> str:
         validated_paths = _validate_image_paths(image_paths)
         image_method = getattr(self._client, "generate_text_with_images", None)
@@ -214,14 +235,22 @@ class CachedLLMClient:
             image_sha256s.append(hashlib.sha256(img_bytes).hexdigest())
             del img_bytes
 
-        key = self._cache_key(prompt, response_mime_type, image_sha256s=image_sha256s)
+        key = self._cache_key(
+            prompt,
+            response_mime_type,
+            image_sha256s=image_sha256s,
+            label_images=label_images,
+        )
         cached = self._read_cache(key)
         if cached is not None:
             return cached
 
+        call_kwargs: dict[str, object] = {"response_mime_type": response_mime_type}
+        if label_images and _accepts_keyword_arg(image_method, "label_images"):
+            call_kwargs["label_images"] = True
         result = cast(
             str,
-            image_method(prompt, validated_paths, response_mime_type=response_mime_type),
+            image_method(prompt, validated_paths, **call_kwargs),
         )
         if result and result.strip():
             self._write_cache(key, result, prompt, pdf_name=",".join(image_names))

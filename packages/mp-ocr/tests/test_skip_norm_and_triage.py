@@ -1,4 +1,4 @@
-"""RED/GREEN TDD tests for opt-in skip_llm_normalize and triage_primary_pages in mp_ocr."""
+"""Behavioral tests for skip_llm_normalize (default True) and opt-in triage_primary_pages in mp_ocr."""
 
 from __future__ import annotations
 
@@ -176,20 +176,20 @@ def test_skip_llm_normalize_in_extract_legal_description_from_images(tmp_path: P
         "escalation_extract_legal_description",
     ]
 
-    # Explicit per-call override skip_llm_normalize=True on default processor
-    default_client = _RecordingStubClient()
-    default_proc = PDFProcessor(client=default_client, cache=False, skip_llm_normalize=False)
+    # Explicit per-call override skip_llm_normalize=True on processor with skip_llm_normalize=False
+    opt_in_client = _RecordingStubClient()
+    opt_in_proc = PDFProcessor(client=opt_in_client, cache=False, skip_llm_normalize=False)
     with patch(
         "mp_ocr.extract.preprocess_pdf_pages_for_ocr",
         side_effect=lambda _p, _d, pages=None, **kw: [png] * len(pages or [1]),
     ):
-        legal2, norm2, _ = default_proc.extract_legal_description_from_images(
+        legal2, norm2, _ = opt_in_proc.extract_legal_description_from_images(
             str(pdf), pages=[1], audit=True, skip_llm_normalize=True
         )
     assert legal2 == _LEGAL_SQUARE
     assert norm2 == _LEGAL_SQUARE
-    assert len(default_client.text_calls) == 1
-    assert [s.stage for s in default_proc.pop_audit_stage_records()] == [
+    assert len(opt_in_client.text_calls) == 1
+    assert [s.stage for s in opt_in_proc.pop_audit_stage_records()] == [
         "escalation_extract_text_from_images",
         "escalation_extract_legal_description",
     ]
@@ -483,7 +483,7 @@ def test_detect_triage_truncation_reason_structural_checks() -> None:
         "insufficient_boundary_calls"
     )
 
-    # 2 straight calls + 1 curve -> allowed structurally (curved parcel)
+    # 1 straight call + 1 curve -> allowed structurally (curved parcel)
     assert (
         detect_triage_truncation_reason(_LEGAL_SQUARE, [_c(), _c(curve_dir="right", radius_ft=50)])
         is None
@@ -555,3 +555,431 @@ def test_triage_bridges_single_page_interior_gap_but_not_cover_gap(tmp_path: Pat
     with patch("mp_ocr.extract.preprocess_pdf_pages_for_ocr", side_effect=_fake_pre):
         _, _, resolved_cover = proc_cover.extract_primary_legal_text_with_triage(str(pdf6))
     assert resolved_cover == [1, 3]
+
+
+def test_width_and_depth_pair_real_mp_parse_and_false_positive_rejection() -> None:
+    from mp_ocr.extract import _is_width_and_depth_pair, detect_triage_truncation_reason
+    from mp_parse import extract_calls
+
+    # 1. Simple width-and-depth text parsed with REAL mp_parse.extract_calls (along/to are None)
+    width_depth_text = (
+        "BEGINNING in the Northwesterly line of Euclid Avenue; "
+        "THENCE Southwestwardly 80 feet in width or breadth; "
+        "THENCE Northwestwardly between parallel lines 142 feet in length or depth."
+    )
+    wd_calls, wd_tracts = extract_calls(width_depth_text, "feet", strict=False)
+    assert len(wd_calls) == 2
+    assert all(c.along is None and c.to is None for c in wd_calls)
+    assert detect_triage_truncation_reason(width_depth_text, wd_calls, wd_tracts) is None
+
+    # 2. Real 15 E Euclid Ave (7433 - 466) excerpt where call 2 has along=None ("parallelwith")
+    euclid_excerpt = (
+        "TRACT #1: BEGINNING in the Northwesterly line of Euclid Avenue 80 feet Southwestwardly "
+        "from the Westerly corner of Euclid and Turnley Avenues; thence Southwestwardly along the "
+        "Northwesterly line of Euclid Avenue 80 feet in width or breadth; thence Northwestwardly "
+        "between parallel lines, parallelwith Turnley Avenue 142 feet in length or depth.\n\n"
+        "TRACT #2: BEGINNING at a point on the Northerly line of Euclid Avenue; and extends thence "
+        "(1) Westwardly along said Northerly line of Euclid Avenue the distance of 10 feet to a point; "
+        "and extends thence (2) Northwardly parallel with the Westerly line of Turnley Avenue "
+        "the distance of 142 feet to a point; and extends thence (3) Eastwardly parallel with the "
+        "first course the distance of 10 feet to a point; and extends thence (4) Southwardly "
+        "parallel with the second course the distance of 142 feet to the point of beginning."
+    )
+    euclid_calls, euclid_tracts = extract_calls(euclid_excerpt, "feet", strict=False)
+    assert len(euclid_tracts) == 2
+    assert euclid_tracts[0].calls[1].along is None
+    assert (
+        detect_triage_truncation_reason(
+            euclid_excerpt,
+            [c for t in euclid_tracts for c in t.calls],
+            euclid_tracts,
+        )
+        is None
+    )
+
+    # Variant with "in length of depth" (15 E Euclid Ave 11792 - 01193)
+    euclid_of_depth = euclid_excerpt.replace("in length or depth", "in length of depth")
+    of_calls, of_tracts = extract_calls(euclid_of_depth, "feet", strict=False)
+    assert (
+        detect_triage_truncation_reason(
+            euclid_of_depth,
+            [c for t in of_tracts for c in t.calls],
+            of_tracts,
+        )
+        is None
+    )
+
+    # 3. Truncated 2-call snippet mentioning incidental "front line" / "width street" / "depth"
+    incidental_truncated = (
+        "BEGINNING at a corner; "
+        "THENCE North 00 degrees 00 minutes East 100.00 feet along the front line of a "
+        "50-foot width street to a pin; "
+        "THENCE South 90 degrees 00 minutes East 50.00 feet to a depth marker."
+    )
+    inc_calls, inc_tracts = extract_calls(incidental_truncated, "feet", strict=False)
+    assert len(inc_calls) == 2
+    assert _is_width_and_depth_pair(inc_calls, incidental_truncated) is False
+    assert (
+        detect_triage_truncation_reason(incidental_truncated, inc_calls, inc_tracts)
+        == "insufficient_boundary_calls"
+    )
+
+    # 4. Curved 2-call lot must NOT pass _is_width_and_depth_pair (must still require POB closure)
+    from types import SimpleNamespace
+
+    curved_two = [
+        SimpleNamespace(
+            is_tie_in=False,
+            curve_dir=None,
+            radius_ft=None,
+            along="Euclid Ave 80 feet in width or breadth",
+            to=None,
+            notes=None,
+        ),
+        SimpleNamespace(
+            is_tie_in=False,
+            curve_dir="right",
+            radius_ft=50.0,
+            along="between parallel lines 142 feet in length or depth",
+            to="a stone monument",
+            notes=None,
+        ),
+    ]
+    assert _is_width_and_depth_pair(curved_two, width_depth_text) is False
+    assert detect_triage_truncation_reason(width_depth_text, curved_two) == "missing_pob_closure"
+
+    # 5. Multi-tract: Tract 1 width/depth phrasing must NOT leak into a truncated 2-call Tract 2
+    tr1_wd_tr2_trunc = (
+        "TRACT #1: BEGINNING in the Northwesterly line of Euclid Avenue; "
+        "thence Southwestwardly along Euclid Avenue 80 feet in width or breadth; "
+        "thence Northwestwardly between parallel lines 142 feet in length or depth.\n\n"
+        "TRACT #2: BEGINNING at an iron pin; "
+        "THENCE North 00 degrees 00 minutes East 100.00 feet to a pin; "
+        "THENCE South 90 degrees 00 minutes East 50.00 feet to a pin."
+    )
+    leak_calls, leak_tracts = extract_calls(tr1_wd_tr2_trunc, "feet", strict=False)
+    assert len(leak_tracts) == 2
+    assert (
+        detect_triage_truncation_reason(
+            tr1_wd_tr2_trunc,
+            [c for t in leak_tracts for c in t.calls],
+            leak_tracts,
+        )
+        == "insufficient_boundary_calls"
+    )
+
+
+def test_triage_truncation_hyphenated_linebreaks_and_closure_grammar() -> None:
+    from types import SimpleNamespace
+
+    from mp_ocr import detect_triage_truncation_reason
+
+    def _c(*, is_tie_in: bool = False, to: str | None = None) -> Any:
+        return SimpleNamespace(
+            is_tie_in=is_tie_in, curve_dir=None, radius_ft=None, along=None, to=to, notes=None
+        )
+
+    four_no_to = [_c(), _c(), _c(), _c()]
+
+    # Hyphenated line break inside closing BE-\nGINNING. must not trigger false positive
+    hyphenated_close = (
+        "BEGINNING at an iron pin; "
+        "THENCE N 0° E 100 feet; "
+        "THENCE S 90° E 100 feet; "
+        "THENCE S 0° W 100 feet; "
+        "THENCE N 90° W 100 feet CO the point and place of BE-\nGINNING."
+    )
+    assert detect_triage_truncation_reason(hyphenated_close, four_no_to) is None
+
+    # Hyphenated line break inside opening BE-\nGINNING must still detect missing closure
+    hyphenated_open_truncated = (
+        "BE-\nGINNING at an iron pin; "
+        "THENCE N 0° E 100 feet; "
+        "THENCE S 90° E 100 feet; "
+        "THENCE S 0° W 100 feet; "
+        "THENCE N 90° W 50 feet to a monument."
+    )
+    assert (
+        detect_triage_truncation_reason(hyphenated_open_truncated, four_no_to)
+        == "missing_pob_closure"
+    )
+
+    # STARTING opener with missing POB closure is detected
+    starting_truncated = (
+        "STARTING at an iron pin; "
+        "THENCE N 0° E 100 feet; "
+        "THENCE S 90° E 100 feet; "
+        "THENCE S 0° W 100 feet; "
+        "THENCE N 90° W 50 feet to a monument."
+    )
+    assert detect_triage_truncation_reason(starting_truncated, four_no_to) == "missing_pob_closure"
+
+    # Supported POB closure variants must all pass
+    for ending in (
+        "to the point or place of beginning.",
+        "back to the first mentioned beginning.",
+        "to the true beginning.",
+        "to the said remote beginning.",
+        "returning to the said point of commencement.",
+        "back to the point of commencement.",
+        "to the T.P.O.B.",
+        "to the R.P.O.B.",
+        "to POB.",
+    ):
+        text = (
+            "BEGINNING at a pin; THENCE N 0° E 100 ft; THENCE S 90° E 100 ft; "
+            f"THENCE S 0° W 100 ft; THENCE N 90° W 100 ft {ending}"
+        )
+        assert detect_triage_truncation_reason(text, four_no_to) is None, ending
+
+    # Bare unanchored "point of commencement" must NOT satisfy closure
+    unanchored_poc = (
+        "COMMENCING at a monument; THENCE N 0° E 100 ft; THENCE S 90° E 100 ft; "
+        "THENCE S 0° W 100 ft; THENCE N 90° W 50 ft to a pin 20 feet east of the point of commencement."
+    )
+    assert detect_triage_truncation_reason(unanchored_poc, four_no_to) == "missing_pob_closure"
+
+
+def test_triage_truncation_per_tract_numbered_courses_and_trailing_clauses() -> None:
+    from types import SimpleNamespace
+
+    from mp_ocr import detect_triage_truncation_reason
+
+    def _c(*, is_tie_in: bool = False, to: str | None = None) -> Any:
+        return SimpleNamespace(
+            is_tie_in=is_tie_in, curve_dir=None, radius_ft=None, along=None, to=to, notes=None
+        )
+
+    four_open = [_c(), _c(), _c(), _c(to="a monument")]
+    four_closed = [_c(), _c(), _c(), _c(to="the point of beginning")]
+    four_no_to = [_c(), _c(), _c(), _c()]
+
+    # Multi-tract: Tract 1 truncated, Tract 2 closed -> Tract 2 must NOT mask Tract 1
+    tr1_trunc_text = (
+        "TRACT #1: BEGINNING at pin A; THENCE N 0° E 100 ft; THENCE S 90° E 100 ft; "
+        "THENCE S 0° W 100 ft; THENCE N 90° W 50 ft to a monument.\n\n"
+        "TRACT #2: BEGINNING at pin B; THENCE N 0° E 50 ft; THENCE S 90° E 50 ft; "
+        "THENCE S 0° W 50 ft; THENCE N 90° W 50 ft to the point of beginning."
+    )
+    tracts_tr1_trunc = [
+        SimpleNamespace(label="Tract 1", tract_type="main", calls=four_open, skipped_courses=[]),
+        SimpleNamespace(label="Tract 2", tract_type="main", calls=four_closed, skipped_courses=[]),
+    ]
+    assert (
+        detect_triage_truncation_reason(
+            tr1_trunc_text, [*four_open, *four_closed], tracts=tracts_tr1_trunc
+        )
+        == "missing_pob_closure"
+    )
+
+    # Multi-tract: Tract 1 closes (OCR typo -> to=None) + trailing EASEMENT with "thence" -> NO false positive
+    tr1_ok_easement_text = (
+        "BEGINNING at pin A; THENCE N 0° E 100 ft; THENCE S 90° E 100 ft; "
+        "THENCE S 0° W 100 ft; THENCE N 90° W 100 ft CO THE POINT AND PLACE OF BEGINNING.\n\n"
+        "TOGETHER WITH a 20-foot easement running thence easterly 40 feet to Main St."
+    )
+    tracts_with_easement = [
+        SimpleNamespace(label="Tract 1", tract_type="main", calls=four_no_to, skipped_courses=[]),
+        SimpleNamespace(
+            label="Easement 1", tract_type="easement", calls=[_c()], skipped_courses=[]
+        ),
+    ]
+    assert (
+        detect_triage_truncation_reason(
+            tr1_ok_easement_text, [*four_no_to, _c()], tracts=tracts_with_easement
+        )
+        is None
+    )
+
+    # Multi-tract: unheaded tracts split by BEGINNING openers also catch Tract 1 truncation
+    unheaded_tr1_trunc = (
+        "BEGINNING at pin A; THENCE N 0° E 100 ft; THENCE S 90° E 100 ft; "
+        "THENCE S 0° W 100 ft; THENCE N 90° W 50 ft to a monument.\n\n"
+        "ALSO BEGINNING at pin B; THENCE N 0° E 50 ft; THENCE S 90° E 50 ft; "
+        "THENCE S 0° W 50 ft; THENCE N 90° W 50 ft to the point of beginning."
+    )
+    assert (
+        detect_triage_truncation_reason(
+            unheaded_tr1_trunc, [*four_open, *four_closed], tracts=tracts_tr1_trunc
+        )
+        == "missing_pob_closure"
+    )
+
+    # Multi-tract: EXCEPTION tract with 4 calls is NOT subject to boundary-only POB check
+    tracts_open_exc = [
+        SimpleNamespace(label="Tract 1", tract_type="main", calls=four_closed, skipped_courses=[]),
+        SimpleNamespace(
+            label="Exception 1", tract_type="exception", calls=four_open, skipped_courses=[]
+        ),
+    ]
+    assert (
+        detect_triage_truncation_reason(
+            _LEGAL_SQUARE, [*four_closed, *four_open], tracts=tracts_open_exc
+        )
+        is None
+    )
+
+    # Single-element tracts list closes cleanly when POB is present via call.to
+    single_tract = [
+        SimpleNamespace(label="Tract 1", tract_type="main", calls=four_closed, skipped_courses=[])
+    ]
+    assert detect_triage_truncation_reason(_LEGAL_SQUARE, four_closed, tracts=single_tract) is None
+
+    # Multi-tract: EXCEPTION tract with < 3 straight calls IS flagged as insufficient_boundary_calls
+    tracts_short_exc = [
+        SimpleNamespace(label="Tract 1", tract_type="main", calls=four_closed, skipped_courses=[]),
+        SimpleNamespace(
+            label="Exception 1", tract_type="exception", calls=[_c(), _c()], skipped_courses=[]
+        ),
+    ]
+    assert (
+        detect_triage_truncation_reason(
+            _LEGAL_SQUARE, [*four_closed, _c(), _c()], tracts=tracts_short_exc
+        )
+        == "insufficient_boundary_calls"
+    )
+
+    # Single-tract numbered courses WITHOUT THENCE, truncated before POB -> detected!
+    numbered_truncated = (
+        "BEGINNING at an iron pin;\n"
+        "(1) N 0° E 100 feet to a pin;\n"
+        "(2) S 90° E 100 feet to a pin;\n"
+        "(3) S 0° W 100 feet to a pin;\n"
+        "(4) N 90° W 50 feet to a stone monument."
+    )
+    assert detect_triage_truncation_reason(numbered_truncated, four_open) == "missing_pob_closure"
+
+    # Single-tract with commencement tie-in POB followed by truncated boundary courses -> detected!
+    tie_in_truncated = (
+        "COMMENCING at a stone monument; "
+        "THENCE N 0° E 50 feet to the POINT OF BEGINNING; "
+        "THENCE N 90° E 100 feet to a pin; "
+        "THENCE S 0° E 100 feet to a pin; "
+        "THENCE S 90° W 100 feet to a pin."
+    )
+    tie_in_calls = [_c(is_tie_in=True, to="the POINT OF BEGINNING"), _c(), _c(), _c(to="a pin")]
+    assert detect_triage_truncation_reason(tie_in_truncated, tie_in_calls) == "missing_pob_closure"
+
+    # Single-tract with trailing TOGETHER WITH ... thence after OCR-typo closure -> NOT truncated!
+    single_trailing_recital = (
+        "BEGINNING at a pin; THENCE N 0° E 100 ft; THENCE S 90° E 100 ft; "
+        "THENCE S 0° W 100 ft; THENCE N 90° W 100 ft CO the point and place of beginning.\n"
+        "TOGETHER WITH a driveway easement running thence easterly 30 feet to the highway."
+    )
+    assert detect_triage_truncation_reason(single_trailing_recital, four_no_to) is None
+
+    # Single-tract truncated before BEING THE SAME recital mentioning point of beginning -> detected!
+    single_trunc_recital = (
+        "BEGINNING at a pin; THENCE N 0° E 100 ft; THENCE S 90° E 100 ft; "
+        "THENCE S 0° W 100 ft; THENCE N 90° W 50 ft to a stone.\n"
+        "BEING THE SAME premises commencing at the point of beginning of Lot 9."
+    )
+    assert detect_triage_truncation_reason(single_trunc_recital, four_open) == "missing_pob_closure"
+
+
+def test_locate_legal_description_pages_forwards_label_images_only_when_supported(
+    tmp_path: Path,
+) -> None:
+    pdf = _write_blank_pdf(tmp_path / "four.pdf", 4)
+    png = _write_tiny_png(tmp_path / "p.png")
+
+    class _LabelAwareClient:
+        model = "label-aware"
+
+        def __init__(self) -> None:
+            self.seen_label_flags: list[bool] = []
+
+        def generate_text(self, prompt: str, *, response_mime_type: str | None = None) -> str:
+            return _LEGAL_SQUARE
+
+        def generate_text_with_pdf(
+            self, prompt: str, pdf_path: str, *, response_mime_type: str | None = None
+        ) -> str:
+            return "RAW"
+
+        def generate_text_with_images(
+            self,
+            prompt: str,
+            image_paths: Any,
+            *,
+            response_mime_type: str | None = None,
+            label_images: bool = False,
+        ) -> str:
+            self.seen_label_flags.append(label_images)
+            return '{"pages": [2]}' if response_mime_type == "application/json" else "RAW IMG"
+
+    client = _LabelAwareClient()
+    proc = PDFProcessor(client=client, cache=False)
+    with patch(
+        "mp_ocr.extract.preprocess_pdf_pages_for_ocr",
+        side_effect=lambda _p, _d, pages=None, **kw: [png] * len(pages or [1]),
+    ):
+        assert proc.locate_legal_description_pages(str(pdf)) == [2]
+        assert proc.extract_text_from_images([png, png]) == "RAW IMG"
+    # Locator passes label_images=True; OCR extract_text_from_images keeps default False.
+    assert client.seen_label_flags == [True, False]
+
+    # Client accepting **kwargs also receives label_images=True during locator calls.
+    seen_kwargs: list[dict[str, Any]] = []
+
+    class _VarKwClient:
+        model = "varkw"
+
+        def generate_text(self, prompt: str, **kwargs: Any) -> str:
+            return _LEGAL_SQUARE
+
+        def generate_text_with_pdf(self, prompt: str, pdf_path: str, **kwargs: Any) -> str:
+            return "RAW"
+
+        def generate_text_with_images(self, prompt: str, image_paths: Any, **kwargs: Any) -> str:
+            seen_kwargs.append(dict(kwargs))
+            return (
+                '{"pages": [3]}'
+                if kwargs.get("response_mime_type") == "application/json"
+                else "IMG"
+            )
+
+    v_proc = PDFProcessor(client=_VarKwClient(), cache=False)
+    with patch(
+        "mp_ocr.extract.preprocess_pdf_pages_for_ocr",
+        side_effect=lambda _p, _d, pages=None, **kw: [png] * len(pages or [1]),
+    ):
+        assert v_proc.locate_legal_description_pages(str(pdf)) == [3]
+        assert v_proc.extract_text_from_images([png, png]) == "IMG"
+    assert seen_kwargs[0].get("label_images") is True
+    assert "label_images" not in seen_kwargs[1]
+
+
+def test_bridge_located_page_gaps_and_escalation_bridging(tmp_path: Path) -> None:
+    from mp_ocr.extract import _bridge_located_page_gaps
+
+    assert _bridge_located_page_gaps([1, 3]) == [1, 3]
+    assert _bridge_located_page_gaps([3, 5]) == [3, 4, 5]
+    assert _bridge_located_page_gaps([2, 4]) == [2, 3, 4]
+    assert _bridge_located_page_gaps([2, 5]) == [2, 5]
+    assert _bridge_located_page_gaps([0, -2, 1, 3, 5]) == [1, 3, 4, 5]
+
+    pdf6 = _write_blank_pdf(tmp_path / "six_esc.pdf", 6)
+    png = _write_tiny_png(tmp_path / "p_esc.png")
+
+    # Escalation locator path bridges [3, 5] -> [3, 4, 5]
+    gap_proc = PDFProcessor(
+        client=_RecordingStubClient(locate_response='{"pages": [3, 5]}'), cache=False
+    )
+    with patch(
+        "mp_ocr.extract.preprocess_pdf_pages_for_ocr",
+        side_effect=lambda _p, _d, pages=None, **kw: [png] * len(pages or [1]),
+    ):
+        _, _, esc_pages = gap_proc.extract_legal_description_from_images(str(pdf6))
+    assert esc_pages == [3, 4, 5]
+
+    # Escalation locator path does NOT bridge cover-page gap [1, 3]
+    cover_proc = PDFProcessor(
+        client=_RecordingStubClient(locate_response='{"pages": [1, 3]}'), cache=False
+    )
+    with patch(
+        "mp_ocr.extract.preprocess_pdf_pages_for_ocr",
+        side_effect=lambda _p, _d, pages=None, **kw: [png] * len(pages or [1]),
+    ):
+        _, _, esc_cover_pages = cover_proc.extract_legal_description_from_images(str(pdf6))
+    assert esc_cover_pages == [1, 3]
