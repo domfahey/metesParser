@@ -1055,7 +1055,7 @@ def test_package_normalize_legal_description_resets_audit_stages_on_repeated_sta
         ) -> str:
             return "OCR"
 
-    processor = PackagePDFProcessor(client=RecordingClient(), cache=False)
+    processor = PackagePDFProcessor(client=RecordingClient(), cache=False, skip_llm_normalize=False)
     assert processor.normalize_legal_description("first", audit=True) == "NORMALIZED-1"
     assert processor._audit_stage_records is not None
     assert len(processor._audit_stage_records) == 1

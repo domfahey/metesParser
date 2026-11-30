@@ -745,7 +745,7 @@ class PDFProcessor:
         client: BaseLLMClient | None = None,
         cache: bool | None = None,
         cache_dir: Path | None = None,
-        skip_llm_normalize: bool = False,
+        skip_llm_normalize: bool = True,
         triage_primary_pages: bool = False,
     ):
         """Initialize PDF processor with configurable LLM provider.
@@ -756,7 +756,8 @@ class PDFProcessor:
             client: Optional pre-constructed LLM client implementation
             cache: Enable/disable LLM response caching (default: True, env: METESPARSER_LLM_CACHE)
             cache_dir: Directory for cached responses (env: METESPARSER_CACHE_DIR)
-            skip_llm_normalize: Opt-in flag to bypass Stage 3 LLM normalization (default: False)
+            skip_llm_normalize: Bypass Stage 3 LLM normalization and rely on deterministic
+                mp-parse normalization (default: True; pass False to run Stage 3 LLM normalization)
             triage_primary_pages: Opt-in flag to locate legal-description pages before primary OCR
         """
         self._configured_api_key = api_key

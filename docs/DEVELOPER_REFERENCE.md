@@ -13,7 +13,7 @@ uv run metesparser extract deed.pdf [-o OUTPUT.csv] [--llm-provider openai|gemin
   [--no-cache] [--audit] \
   [--escalate-policy never|closure_failed|unverified] \
   [--escalate-provider openai|gemini|openrouter] [--escalate-dpi DPI] \
-  [--skip-llm-normalize] [--triage-primary-pages]
+  [--skip-llm-normalize | --no-skip-llm-normalize] [--triage-primary-pages]
 
 # Verify calls from an existing CSV
 uv run metesparser verify calls.csv [-a|--area SQ_FT]
@@ -26,7 +26,7 @@ uv run metesparser batch inputs... -o|--output-dir DIR \
   [--llm-provider openai|gemini|openrouter] [--no-cache] [--audit] \
   [--escalate-policy never|closure_failed|unverified] \
   [--escalate-provider openai|gemini|openrouter] [--escalate-dpi DPI] \
-  [--skip-llm-normalize] [--triage-primary-pages] \
+  [--skip-llm-normalize | --no-skip-llm-normalize] [--triage-primary-pages] \
   [--fail-fast] [--summary-json PATH]
 
 # Compare extraction run manifests
@@ -35,7 +35,7 @@ uv run metesparser compare-runs [--runs-dir PATH] [--pdf FILTER]
 
 Notes:
 - `--escalate-provider` and `--escalate-dpi` (1–600, default 300) require `--escalate-policy` other than `never`.
-- `--skip-llm-normalize` and `--triage-primary-pages` are opt-in flags (both default `False` pending live 87-deed corpus benchmarks).
+- `--skip-llm-normalize` defaults to enabled (pass `--no-skip-llm-normalize` to opt into Stage 3 LLM normalization); `--triage-primary-pages` is opt-in (default `False`).
 - `batch` writes `<output-dir>/batch-summary.json` (or `--summary-json`) and exits non-zero if any PDF fails or stops early under `--fail-fast`.
 - `export --format review-handoff` (alias `handoff`) writes a `PlotRequest` handoff consumable by `metes-review plot`.
 

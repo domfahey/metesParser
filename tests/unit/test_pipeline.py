@@ -102,13 +102,13 @@ class TestPipelineRun:
         assert first.misclosure_ft == pytest.approx(0.0, abs=1e-6)
         assert first.area_sq_ft == pytest.approx(10000.0, abs=1e-6)
         assert first.perimeter_ft == pytest.approx(400.0, abs=1e-6)
-        assert len(call_log) == 3  # OCR + extract_legal + normalize
+        assert len(call_log) == 2  # OCR + extract_legal (Stage 3 skipped by default)
 
         # Default cache=True serves the second run without invoking the provider again.
         second = pipe.run(pdf_path)
         assert isinstance(second, ClosureResult)
         assert second.area_sq_ft == pytest.approx(10000.0, abs=1e-6)
-        assert len(call_log) == 3
+        assert len(call_log) == 2
 
         # Pipeline.run() never writes CSV exports or sidecar files alongside the PDF.
         assert sorted(p.name for p in tmp_path.iterdir()) == ["llm_cache", "square_deed.pdf"]
@@ -146,7 +146,6 @@ class TestPipelineRun:
         assert [s.stage for s in audit_ctx.extraction_record.llm_stages] == [
             "extract_text_from_pdf",
             "extract_legal_description",
-            "normalize_text",
         ]
         assert len(audit_ctx.call_audits) == 4
         assert audit_ctx.verification_audit is not None
@@ -157,7 +156,7 @@ class TestPipelineRun:
 
         # With cache=False, a second run invokes the provider again and creates no cache/CSV.
         pipe.run(pdf_path)
-        assert len(call_log) == 6
+        assert len(call_log) == 4
         assert sorted(p.name for p in tmp_path.iterdir()) == ["gemini_deed.pdf"]
 
 

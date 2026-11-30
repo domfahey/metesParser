@@ -91,9 +91,9 @@ class _RecordingStubClient:
         return self._image_text_response
 
 
-def test_pdf_processor_defaults_false() -> None:
+def test_pdf_processor_defaults_skip_norm_true_and_triage_false() -> None:
     proc = PDFProcessor(client=_RecordingStubClient(), cache=False)
-    assert proc.skip_llm_normalize is False
+    assert proc.skip_llm_normalize is True
     assert proc.triage_primary_pages is False
 
 
@@ -102,32 +102,30 @@ def test_skip_llm_normalize_bypasses_stage3_in_normalize_legal_description(
 ) -> None:
     pdf = _write_blank_pdf(tmp_path / "deed.pdf", 1)
 
-    # Default (skip_llm_normalize=False) runs Stage 3.
-    default_client = _RecordingStubClient()
-    default_proc = PDFProcessor(client=default_client, cache=False)
-    s2_default = default_proc.extract_legal_description(str(pdf), audit=True)
-    s3_default = default_proc.normalize_legal_description(s2_default, audit=True)
-    assert s3_default == _NORM_SQUARE
-    assert len(default_client.text_calls) == 2
-    default_ctx = default_proc._build_audit_context(
+    # Explicit opt-in (skip_llm_normalize=False) runs Stage 3.
+    opt_in_client = _RecordingStubClient()
+    opt_in_proc = PDFProcessor(client=opt_in_client, cache=False, skip_llm_normalize=False)
+    s2_opt_in = opt_in_proc.extract_legal_description(str(pdf), audit=True)
+    s3_opt_in = opt_in_proc.normalize_legal_description(s2_opt_in, audit=True)
+    assert s3_opt_in == _NORM_SQUARE
+    assert len(opt_in_client.text_calls) == 2
+    opt_in_ctx = opt_in_proc._build_audit_context(
         pdf_path=str(pdf),
-        legal_desc_text=s2_default,
-        normalized_text=s3_default,
+        legal_desc_text=s2_opt_in,
+        normalized_text=s3_opt_in,
         distance_unit="feet",
     )
-    assert [s.stage for s in default_ctx.extraction_record.llm_stages] == [
+    assert [s.stage for s in opt_in_ctx.extraction_record.llm_stages] == [
         "extract_text_from_pdf",
         "extract_legal_description",
         "normalize_text",
     ]
-    assert default_ctx.run_metadata.config["skip_llm_normalize"] is False
-    assert default_ctx.run_metadata.prompt_hash == default_proc._compute_prompt_hash(
-        "normalize_text"
-    )
+    assert opt_in_ctx.run_metadata.config["skip_llm_normalize"] is False
+    assert opt_in_ctx.run_metadata.prompt_hash == opt_in_proc._compute_prompt_hash("normalize_text")
 
-    # Opt-in skip_llm_normalize=True drops Stage 3 generate_text call and preserves raw legal text.
+    # Default (skip_llm_normalize=True) drops Stage 3 generate_text call and preserves raw legal text.
     skip_client = _RecordingStubClient()
-    skip_proc = PDFProcessor(client=skip_client, cache=False, skip_llm_normalize=True)
+    skip_proc = PDFProcessor(client=skip_client, cache=False)
     s2_skip = skip_proc.extract_legal_description(str(pdf), audit=True)
     s3_skip = skip_proc.normalize_legal_description(s2_skip, audit=True)
     assert s3_skip == s2_skip
@@ -225,11 +223,10 @@ def test_triage_primary_pages_skips_locator_on_small_pdf(tmp_path: Path, num_pag
     assert client.image_calls == []
     assert pages == list(range(1, num_pages + 1))
     assert legal == _LEGAL_SQUARE
-    assert norm == _NORM_SQUARE
+    assert norm == _LEGAL_SQUARE
     assert [s.stage for s in proc.pop_audit_stage_records()] == [
         "extract_text_from_pdf",
         "extract_legal_description",
-        "normalize_text",
     ]
 
 
@@ -303,12 +300,11 @@ def test_triage_primary_pages_all_pages_located_uses_full_pdf_without_hi_res_png
     assert len(client.pdf_calls) == 1
     assert pages == [1, 2, 3, 4, 5]
     assert legal == _LEGAL_SQUARE
-    assert norm == _NORM_SQUARE
+    assert norm == _LEGAL_SQUARE
     assert [s.stage for s in proc.pop_audit_stage_records()] == [
         "locate_legal_pages",
         "extract_text_from_pdf",
         "extract_legal_description",
-        "normalize_text",
     ]
 
 
@@ -346,7 +342,7 @@ def test_triage_primary_pages_falls_back_to_full_pdf_when_triaged_text_lacks_sig
 
     assert pages == [1, 2, 3, 4, 5]
     assert legal == _LEGAL_SQUARE
-    assert norm == _NORM_SQUARE
+    assert norm == _LEGAL_SQUARE
     assert len(client.pdf_calls) == 1
     assert any(
         e.get("log_level") == "warning" and "falling back to full-PDF" in str(e.get("event"))
@@ -358,7 +354,6 @@ def test_triage_primary_pages_falls_back_to_full_pdf_when_triaged_text_lacks_sig
         "triage_extract_legal_description",
         "extract_text_from_pdf",
         "extract_legal_description",
-        "normalize_text",
     ]
 
 
@@ -439,7 +434,7 @@ def test_triage_primary_pages_falls_back_when_client_lacks_supports_images(
 
     assert pages == [1, 2, 3, 4]
     assert legal == _LEGAL_SQUARE
-    assert norm == _NORM_SQUARE
+    assert norm == _LEGAL_SQUARE
     assert len(client.pdf_calls) == 1
     assert any(
         e.get("log_level") == "warning" and "does not support image inputs" in str(e.get("event"))
@@ -448,7 +443,6 @@ def test_triage_primary_pages_falls_back_when_client_lacks_supports_images(
     assert [s.stage for s in proc.pop_audit_stage_records()] == [
         "extract_text_from_pdf",
         "extract_legal_description",
-        "normalize_text",
     ]
 
 

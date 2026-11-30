@@ -322,7 +322,7 @@ def _extract_and_publish(
     normalized_esc_provider: str | None,
     validated_dpi: int,
     command_logger: structlog.stdlib.BoundLogger,
-    skip_llm_normalize: bool = False,
+    skip_llm_normalize: bool = True,
     triage_primary_pages: bool = False,
 ) -> _ExtractOutcome:
     """Run ``Pipeline`` on a single PDF and publish verified or unverified CSV output."""
@@ -352,8 +352,8 @@ def _extract_and_publish(
         "escalation_provider": normalized_esc_provider,
         "escalation_dpi": validated_dpi,
     }
-    if skip_llm_normalize:
-        pipeline_kwargs["skip_llm_normalize"] = True
+    if not skip_llm_normalize:
+        pipeline_kwargs["skip_llm_normalize"] = False
     if triage_primary_pages:
         pipeline_kwargs["triage_primary_pages"] = True
     pipe = Pipeline(**pipeline_kwargs)
@@ -460,7 +460,7 @@ def extract_command(
     escalate_policy: EscalationPolicy = "never",
     escalate_provider: str | None = None,
     escalate_dpi: int | None = None,
-    skip_llm_normalize: bool = False,
+    skip_llm_normalize: bool = True,
     triage_primary_pages: bool = False,
 ) -> None:
     """Extract legal description from PDF and save to CSV.
@@ -474,7 +474,7 @@ def extract_command(
         escalate_policy: Blind high-DPI OCR escalation policy
         escalate_provider: Optional LLM provider override for escalation pass
         escalate_dpi: Optional render DPI for escalated OCR images (1-600)
-        skip_llm_normalize: Opt-in to bypass Stage 3 LLM normalization (rely on deterministic normalizer)
+        skip_llm_normalize: Bypass Stage 3 LLM normalization (default: True; pass False to run Stage 3)
         triage_primary_pages: Opt-in to locate legal pages before primary OCR (always retains page 1)
     """
     pdf_file = Path(pdf_path)
@@ -992,7 +992,7 @@ def batch_command(
     escalate_dpi: int | None = None,
     continue_on_error: bool = True,
     summary_json: str | None = None,
-    skip_llm_normalize: bool = False,
+    skip_llm_normalize: bool = True,
     triage_primary_pages: bool = False,
 ) -> None:
     """Run extraction and canonical CSV verification across a batch of PDFs.
@@ -1008,7 +1008,7 @@ def batch_command(
         escalate_dpi: Optional render DPI for escalated OCR images (1-600)
         continue_on_error: Continue remaining PDFs if one errors (False for fail-fast)
         summary_json: Optional explicit summary JSON path
-        skip_llm_normalize: Opt-in to bypass Stage 3 LLM normalization
+        skip_llm_normalize: Bypass Stage 3 LLM normalization (default: True; pass False to run Stage 3)
         triage_primary_pages: Opt-in to locate legal pages before primary OCR (always retains page 1)
     """
     validated_policy, normalized_esc_provider, validated_dpi = _validate_escalation_and_keys(
@@ -1149,6 +1149,8 @@ def compare_runs_command(runs_dir: str | None = None, pdf_filter: str | None = N
 
 def _add_pipeline_options(subparser: argparse.ArgumentParser) -> None:
     """Attach shared LLM, cache, audit, and OCR escalation flags to a parser."""
+    import argparse as _argparse
+
     subparser.add_argument(
         "--llm-provider",
         choices=["openai", "gemini", "openrouter"],
@@ -1186,9 +1188,12 @@ def _add_pipeline_options(subparser: argparse.ArgumentParser) -> None:
     )
     subparser.add_argument(
         "--skip-llm-normalize",
-        action="store_true",
-        default=False,
-        help="Opt-in: bypass Stage 3 LLM normalization and rely on deterministic mp-parse normalizer",
+        action=_argparse.BooleanOptionalAction,
+        default=True,
+        help=(
+            "Bypass Stage 3 LLM normalization and rely on deterministic mp-parse normalizer "
+            "(default: enabled; pass --no-skip-llm-normalize to run Stage 3)"
+        ),
     )
     subparser.add_argument(
         "--triage-primary-pages",
@@ -1325,8 +1330,8 @@ def main() -> None:
             extra_kwargs["escalate_provider"] = normalized_esc_provider
         if args.escalate_dpi is not None:
             extra_kwargs["escalate_dpi"] = args.escalate_dpi
-        if args.skip_llm_normalize:
-            extra_kwargs["skip_llm_normalize"] = True
+        if not args.skip_llm_normalize:
+            extra_kwargs["skip_llm_normalize"] = False
         if args.triage_primary_pages:
             extra_kwargs["triage_primary_pages"] = True
 
@@ -1356,8 +1361,8 @@ def main() -> None:
         except ValueError as exc:
             parser.error(str(exc))
         batch_extra: dict[str, Any] = {}
-        if args.skip_llm_normalize:
-            batch_extra["skip_llm_normalize"] = True
+        if not args.skip_llm_normalize:
+            batch_extra["skip_llm_normalize"] = False
         if args.triage_primary_pages:
             batch_extra["triage_primary_pages"] = True
         batch_command(

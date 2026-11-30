@@ -377,8 +377,8 @@ pipe = Pipeline(
     escalation_dpi=300,               # High-DPI render resolution for escalation (1-600)
     strip_watermark=True,             # Strip watermark artifacts on escalated page renders
     crop_margins=True,                # Crop margins on escalated page renders
-    skip_llm_normalize=False,         # Opt-in: bypass Stage 3 LLM normalization (default False pending live 87-deed corpus benchmarks)
-    triage_primary_pages=False,       # Opt-in: locate legal pages before primary OCR (default False pending live 87-deed corpus benchmarks)
+    skip_llm_normalize=True,          # Bypass Stage 3 LLM normalization by default (pass False to opt into Stage 3)
+    triage_primary_pages=False,       # Opt-in: locate legal pages before primary OCR (always retains page 1 with full-PDF fallback)
 )
 
 # Simple result (single-tract ClosureResult or multi-tract list[ClosureResult],
@@ -392,7 +392,7 @@ print(detailed.is_multi_tract, len(detailed.calls))
 ```
 
 - **Escalation (`escalation_policy`, `escalation_provider`, `escalation_dpi`):** when triggered (`"closure_failed"` or `"unverified"`), `Pipeline` runs a blind high-DPI image re-read on located legal pages (with full-PDF fallback if truncated), compares calls against primary readings, and applies fail-closed selection. `Pipeline.last_escalation_report` exposes the thread-local `EscalationReport` from the most recent `run()`.
-- **Opt-in primary-OCR flags (`skip_llm_normalize`, `triage_primary_pages`):** both default to `False` pending live 87-deed corpus benchmarks. `skip_llm_normalize=True` relies on `mp-parse`'s deterministic normalizer instead of Stage 3 LLM normalization; `triage_primary_pages=True` locates legal-description pages before primary OCR while always retaining page 1 with full-PDF fallback.
+- **Primary-OCR flags (`skip_llm_normalize`, `triage_primary_pages`):** `skip_llm_normalize` defaults to `True`, relying on `mp-parse`'s deterministic normalizer instead of Stage 3 LLM normalization (verified at 83/87 exact deeds vs 82/87 baseline with -33% API calls and -15.6% cost on Haiku 5.5; pass `skip_llm_normalize=False` to opt back into Stage 3). `triage_primary_pages` defaults to `False` (opt-in) and locates legal-description pages before primary OCR while always retaining page 1 with structural truncation fallback to full-PDF extraction.
 - **`PipelineResult`** (frozen dataclass returned by `run_detailed()`): fields `pdf_path`, `legal_description`, `closure` (`ClosureResult | tuple[ClosureResult, ...]`), `audit_context`, `escalation_report`, `provider`, `primary_model`, `prompts_dir`, and `escalation_provider`; convenience properties `selected_provider`, `selected_model`, `is_multi_tract`, `closure_results`, `calls`, `tract_results`, `raw_llm_response`, and `normalized_text`.
 
 ### AuditContext

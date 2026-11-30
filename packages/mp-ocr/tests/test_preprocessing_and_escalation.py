@@ -1029,7 +1029,30 @@ class TestPageLocatorAndImageExtraction:
             model="haiku-locator",
         )
         locator._audit_stage_records = [existing_stage]
-        esc_proc = PDFProcessor(client=_EscStub(s3_swapped), cache=False)
+
+        # Default (skip_llm_normalize=True) skips Stage 3 and preserves locator audit records
+        default_esc_proc = PDFProcessor(client=_EscStub(s3_swapped), cache=False)
+        with patch(
+            "mp_ocr.extract.preprocess_pdf_pages_for_ocr",
+            side_effect=lambda _p, _d, pages=None, **kw: [fake_png] * len(pages or [1]),
+        ):
+            legal_def, norm_def, pages_def = default_esc_proc.extract_legal_description_from_images(
+                str(pdf), audit=True, locator_processor=locator
+            )
+
+        assert pages_def == [5]
+        assert legal_def == s2_text
+        assert norm_def == s2_text
+        assert locator._audit_stage_records == [existing_stage]
+        default_stages = default_esc_proc.pop_audit_stage_records()
+        assert [s.stage for s in default_stages] == [
+            "locate_legal_pages",
+            "escalation_extract_text_from_images",
+            "escalation_extract_legal_description",
+        ]
+
+        # Explicit opt-in (skip_llm_normalize=False) runs Stage 3 and falls back on integrity swap
+        esc_proc = PDFProcessor(client=_EscStub(s3_swapped), cache=False, skip_llm_normalize=False)
 
         with patch(
             "mp_ocr.extract.preprocess_pdf_pages_for_ocr",
@@ -1053,9 +1076,9 @@ class TestPageLocatorAndImageExtraction:
         ]
         assert esc_proc.pop_audit_stage_records() == []
 
-        # Clean normalization path succeeds and preserves normalized text
+        # Clean normalization path succeeds when opt-in Stage 3 is enabled
         s3_clean = "(1) N 32°36'00\" W, 143.00 feet."
-        esc_clean = PDFProcessor(client=_EscStub(s3_clean), cache=False)
+        esc_clean = PDFProcessor(client=_EscStub(s3_clean), cache=False, skip_llm_normalize=False)
         with patch(
             "mp_ocr.extract.preprocess_pdf_pages_for_ocr",
             side_effect=lambda _p, _d, pages=None, **kw: [fake_png] * len(pages or [1]),
@@ -1091,7 +1114,6 @@ class TestPageLocatorAndImageExtraction:
         pdf = _write_blank_pdf(tmp_path / "seven.pdf", 7)
         fake_png = _write_tiny_png(tmp_path / "p.png")
         good_legal = "(1) North 32 degrees 36 minutes 00 seconds West, 143.00 feet."
-        good_norm = "(1) N 32°36'00\" W, 143.00 feet."
 
         class _RetryStub:
             model = "retry-stub"
@@ -1099,10 +1121,9 @@ class TestPageLocatorAndImageExtraction:
             def __init__(self) -> None:
                 self.image_calls = 0
                 self.text_replies = [
-                    # Stage 2 on subset [1, 2, 7] has no legal signals -> Stage 3 skipped!
+                    # Stage 2 on subset [1, 2, 7] has no legal signals; default skips Stage 3.
                     "No legal description found on these pages.",
                     good_legal,
-                    good_norm,
                 ]
 
             def generate_text(self, prompt: str, *, response_mime_type: str | None = None) -> str:
@@ -1139,12 +1160,13 @@ class TestPageLocatorAndImageExtraction:
 
         assert resolved_pages == [1, 2, 3, 4, 5, 6, 7]
         assert legal == good_legal
-        assert norm == good_norm
+        assert norm == good_legal
         # Reuses rendered pages [1, 2, 7] and renders only missing pages [3, 4, 5, 6] on fallback!
         assert seen_page_lists == [[1, 2, 3, 4, 5, 6, 7], [1, 2, 7], [3, 4, 5, 6]]
         stages = proc.pop_audit_stage_records()
         assert "escalation_fallback_extract_text_from_images" in [s.stage for s in stages]
         assert "escalation_normalize_text" not in [s.stage for s in stages]
+        assert "escalation_fallback_normalize_text" not in [s.stage for s in stages]
 
     def test_locate_legal_pages_multi_batch_does_not_expand_empty_batch(
         self, tmp_path: Path

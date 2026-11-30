@@ -24,12 +24,16 @@ def test_monolith_normalize_falls_back_to_stage2_on_course_swap() -> None:
         "10) North 32 degrees 36 minutes 00 seconds West, 143.00 feet."
     )
     swapped = "10) N 32°36'00\" W, 143.00 feet;\n(9) S 56°44'06\" W, 101.58 feet."
-    processor = MonolithPDFProcessor(client=_StubClient(swapped), cache=False)
+    processor = MonolithPDFProcessor(
+        client=_StubClient(swapped), cache=False, skip_llm_normalize=False
+    )
     assert processor.normalize_legal_description(source) == source
 
 
 def test_monolith_normalize_returns_clean_normalized_output() -> None:
     source = "(1) North 32 degrees 36 minutes 00 seconds West, 143.00 feet."
     normalized = "(1) N 32°36'00\" W, 143.00 feet."
-    processor = MonolithPDFProcessor(client=_StubClient(normalized), cache=False)
+    processor = MonolithPDFProcessor(
+        client=_StubClient(normalized), cache=False, skip_llm_normalize=False
+    )
     assert processor.normalize_legal_description(source) == normalized

@@ -167,7 +167,10 @@ def test_pipeline_no_escalation_when_primary_closes(tmp_path: Path) -> None:
     assert pipe.last_escalation_report.triggered is False
     assert escalated.image_calls == 0
     assert ctx.extraction_record is not None
-    assert len(ctx.extraction_record.llm_stages) == 3
+    assert [s.stage for s in ctx.extraction_record.llm_stages] == [
+        "extract_text_from_pdf",
+        "extract_legal_description",
+    ]
     assert ctx.run_metadata.config["escalation_policy"] == "closure_failed"
     assert ctx.run_metadata.config["escalation_triggered"] is False
 
@@ -288,7 +291,8 @@ def test_pipeline_escalation_fixes_closure_and_syncs_audit_and_export_gate(
     assert "extract_text_from_pdf" in stage_names
     assert "locate_legal_pages" in stage_names
     assert "escalation_extract_text_from_images" in stage_names
-    assert "escalation_normalize_text" in stage_names
+    assert "normalize_text" not in stage_names
+    assert "escalation_normalize_text" not in stage_names
 
 
 def test_pipeline_escalation_confirms_real_deed_typo_and_keeps_primary_with_audit(
@@ -326,11 +330,12 @@ def test_pipeline_escalation_confirms_real_deed_typo_and_keeps_primary_with_audi
     assert not any("OCR escalation disagreement" in w for w in res.warnings)
     assert ctx.extraction_record is not None
     stages = [s.stage for s in ctx.extraction_record.llm_stages]
-    assert stages[:3] == [
+    assert stages[:2] == [
         "extract_text_from_pdf",
         "extract_legal_description",
-        "normalize_text",
     ]
+    assert "normalize_text" not in stages
+    assert "escalation_normalize_text" not in stages
     assert "escalation_extract_text_from_images" in stages
     assert ctx.run_metadata.config["escalation_selected"] == "primary"
     assert ctx.run_metadata.config["escalation_agrees"] is True
@@ -355,9 +360,7 @@ def test_pipeline_multi_tract_retries_all_pages_when_subset_drops_tract_and_sync
             self._text_replies = [
                 # First located subset [2] misses Tract 2!
                 _SINGLE_TRACT_ONLY,
-                _SINGLE_TRACT_ONLY,
                 # Automatic all-page fallback [1, 2, 3, 4] recovers both closed tracts!
-                _TWO_TRACT_CLOSED,
                 _TWO_TRACT_CLOSED,
             ]
 
@@ -495,7 +498,7 @@ def test_monolith_processor_image_extraction_stage3_guard_and_retry(tmp_path: Pa
         legal_text=_CLOSED_SQUARE,
         norm_text=_BROKEN_SQUARE,
     )
-    proc = MonolithPDFProcessor(client=client, cache=False)
+    proc = MonolithPDFProcessor(client=client, cache=False, skip_llm_normalize=False)
     with patch(
         "mp_ocr.preprocess_pdf_pages_for_ocr", side_effect=_fake_preprocess(png, 2)
     ) as mock_pre:
@@ -537,7 +540,7 @@ def test_monolith_processor_image_extraction_stage3_guard_and_retry(tmp_path: Pa
                 return '{"pages": [1, 5]}'
             return "RAW"
 
-    proc2 = MonolithPDFProcessor(client=_SubsetRetryClient(), cache=False)
+    proc2 = MonolithPDFProcessor(client=_SubsetRetryClient(), cache=False, skip_llm_normalize=False)
     with patch(
         "mp_ocr.preprocess_pdf_pages_for_ocr", side_effect=_fake_preprocess(png, 5)
     ) as mock_pre2:
@@ -623,8 +626,6 @@ def test_pipeline_subset_parse_error_retries_all_pages_and_falls_back_to_primary
         def __init__(self) -> None:
             self._replies = [
                 bad_text,
-                bad_text,
-                _CLOSED_SQUARE,
                 _CLOSED_SQUARE,
             ]
 
@@ -941,8 +942,6 @@ def test_pipeline_validates_escalation_provider_degrades_runtime_errors_and_reus
 
     trunc_replies = [
         _SINGLE_TRACT_ONLY,
-        _SINGLE_TRACT_ONLY,
-        _TWO_TRACT_CLOSED,
         _TWO_TRACT_CLOSED,
     ]
     trunc_esc = SimpleNamespace(

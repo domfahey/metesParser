@@ -637,26 +637,29 @@ _SAMPLE_LEGAL_TEXT = (
 def _make_mock_client(
     extract_text_return: str = "Full document text from PDF",
     extract_legal_return: str = _SAMPLE_LEGAL_TEXT.replace("feet", "ft"),
-    normalize_return: str = _SAMPLE_LEGAL_TEXT,
+    normalize_return: str | None = None,
 ) -> MagicMock:
     """Build a MagicMock that satisfies the BaseLLMClient protocol.
 
-    Uses ``side_effect`` for exactly 2 ``generate_text`` calls.
-    Call ``_assert_mock_client_exhausted(mock)`` after processing
-    to verify no unexpected extra calls were made.
+    By default ``side_effect`` expects 1 ``generate_text`` call (Stage 2:
+    ``extract_legal_description``); pass ``normalize_return`` when opting into
+    Stage 3 (``skip_llm_normalize=False``) for 2 ``generate_text`` calls.
+    Call ``_assert_mock_client_exhausted(mock)`` after processing to verify
+    no unexpected extra calls were made.
     """
     mock = MagicMock()
     mock.generate_text_with_pdf.return_value = extract_text_return
-    # generate_text is called twice: once for extract_legal_description,
-    # once for normalize_legal_description.
-    mock.generate_text.side_effect = [extract_legal_return, normalize_return]
+    side_effects = [extract_legal_return]
+    if normalize_return is not None:
+        side_effects.append(normalize_return)
+    mock.generate_text.side_effect = side_effects
     return mock
 
 
-def _assert_mock_client_exhausted(mock: MagicMock) -> None:
+def _assert_mock_client_exhausted(mock: MagicMock, *, expected_calls: int = 1) -> None:
     """Verify mock_client received exactly the expected number of LLM calls."""
-    assert mock.generate_text.call_count == 2, (
-        f"Expected 2 generate_text calls, got {mock.generate_text.call_count}"
+    assert mock.generate_text.call_count == expected_calls, (
+        f"Expected {expected_calls} generate_text calls, got {mock.generate_text.call_count}"
     )
 
 
@@ -692,19 +695,42 @@ class TestPDFProcessorAudit:
         _assert_mock_client_exhausted(mock_client)
 
     def test_audit_captures_extraction_record(self):
-        """AuditContext captures raw LLM response and normalized text."""
+        """AuditContext captures raw LLM response and leaves normalized_text equal by default."""
+        raw_llm = _SAMPLE_LEGAL_TEXT.replace("feet", "ft")
+        mock_client = _make_mock_client(extract_legal_return=raw_llm)
+        processor = PDFProcessor(client=mock_client, cache=False)
+        _, ctx = processor.process_deed_pdf("/fake/deed.pdf", audit=True)
+
+        assert ctx.extraction_record is not None
+        assert ctx.extraction_record.raw_llm_response == raw_llm
+        assert ctx.extraction_record.normalized_text == raw_llm
+        assert [s.stage for s in ctx.extraction_record.llm_stages] == [
+            "extract_text_from_pdf",
+            "extract_legal_description",
+        ]
+        _assert_mock_client_exhausted(mock_client, expected_calls=1)
+
+    def test_audit_captures_stage3_normalization_when_opted_in(self):
+        """skip_llm_normalize=False runs Stage 3 and records normalize_text provenance."""
         raw_llm = _SAMPLE_LEGAL_TEXT.replace("feet", "ft")
         normalized = _SAMPLE_LEGAL_TEXT
         mock_client = _make_mock_client(
             extract_legal_return=raw_llm,
             normalize_return=normalized,
         )
-        processor = PDFProcessor(client=mock_client, cache=False)
+        processor = PDFProcessor(client=mock_client, cache=False, skip_llm_normalize=False)
         _, ctx = processor.process_deed_pdf("/fake/deed.pdf", audit=True)
 
         assert ctx.extraction_record is not None
         assert ctx.extraction_record.raw_llm_response == raw_llm
         assert ctx.extraction_record.normalized_text == normalized
+        assert [s.stage for s in ctx.extraction_record.llm_stages] == [
+            "extract_text_from_pdf",
+            "extract_legal_description",
+            "normalize_text",
+        ]
+        assert ctx.run_metadata.prompt_hash == processor._compute_prompt_hash("normalize_text")
+        _assert_mock_client_exhausted(mock_client, expected_calls=2)
 
     def test_audit_captures_llm_confidence(self):
         """AuditContext captures LLM confidence score."""
@@ -749,7 +775,10 @@ class TestPDFProcessorAudit:
             assert ctx.run_metadata.llm_provider == "gemini"
             assert ctx.run_metadata.llm_model == "gemini-3.6-flash"
             assert ctx.extraction_record is not None
-            assert len(ctx.extraction_record.llm_stages) == 3
+            assert [s.stage for s in ctx.extraction_record.llm_stages] == [
+                "extract_text_from_pdf",
+                "extract_legal_description",
+            ]
             assert all(stage.provider == "gemini" for stage in ctx.extraction_record.llm_stages)
 
     def test_audit_llm_provider_detection_unknown(self):
@@ -762,7 +791,7 @@ class TestPDFProcessorAudit:
         assert ctx.run_metadata.llm_provider == "unknown"
 
     def test_audit_prompt_hash_is_sha256(self):
-        """Prompt hash should be a 64-char hex string (SHA-256)."""
+        """Prompt hash should be a 64-char hex string matching extract_legal_description."""
         mock_client = _make_mock_client()
         processor = PDFProcessor(client=mock_client, cache=False)
         _, ctx = processor.process_deed_pdf("/fake/deed.pdf", audit=True)
@@ -770,6 +799,9 @@ class TestPDFProcessorAudit:
         assert len(ctx.run_metadata.prompt_hash) == 64
         # Should be valid hex
         int(ctx.run_metadata.prompt_hash, 16)
+        assert ctx.run_metadata.prompt_hash == processor._compute_prompt_hash(
+            "extract_legal_description"
+        )
 
     def test_audit_config_snapshot(self):
         """RunMetadata.config includes closure_tolerance_ft and distance_unit."""

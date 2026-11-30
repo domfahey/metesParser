@@ -96,9 +96,9 @@ class _StubClient:
         return self._img_text
 
 
-def test_pipeline_defaults_flags_false() -> None:
+def test_pipeline_defaults_skip_norm_true_and_triage_false() -> None:
     pipe = Pipeline()
-    assert pipe.skip_llm_normalize is False
+    assert pipe.skip_llm_normalize is True
     assert pipe.triage_primary_pages is False
 
 
@@ -252,10 +252,8 @@ def test_pipeline_triage_falls_back_to_full_pdf_when_triaged_text_parses_to_zero
         "locate_legal_pages",
         "triage_extract_text_from_images",
         "triage_extract_legal_description",
-        "triage_normalize_text",
         "extract_text_from_pdf",
         "extract_legal_description",
-        "normalize_text",
     ]
 
 
@@ -460,10 +458,8 @@ def test_pipeline_triage_falls_back_on_partial_truncated_subset_and_recovers_all
             "locate_legal_pages",
             "triage_extract_text_from_images",
             "triage_extract_legal_description",
-            "triage_normalize_text",
             "extract_text_from_pdf",
             "extract_legal_description",
-            "normalize_text",
         ]
 
 
@@ -558,10 +554,8 @@ def test_pipeline_triage_falls_back_on_multitract_two_course_backtrack_boundary_
         "locate_legal_pages",
         "triage_extract_text_from_images",
         "triage_extract_legal_description",
-        "triage_normalize_text",
         "extract_text_from_pdf",
         "extract_legal_description",
-        "normalize_text",
     ]
 
 

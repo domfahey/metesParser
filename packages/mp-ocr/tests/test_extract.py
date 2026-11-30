@@ -202,7 +202,7 @@ def test_pdf_processor_caching_toggle_and_no_double_wrapping(
     monkeypatch.setenv("METESPARSER_LLM_CACHE", "true")
     monkeypatch.setenv("METESPARSER_CACHE_DIR", str(cache_dir))
 
-    wrapped = PDFProcessor(client=inner)
+    wrapped = PDFProcessor(client=inner, skip_llm_normalize=False)
     assert isinstance(wrapped.client, CachedLLMClient)
     assert wrapped.normalize_legal_description("BEGINNING at pin") == "normalized text"
     assert wrapped.normalize_legal_description("BEGINNING at pin") == "normalized text"
@@ -212,7 +212,9 @@ def test_pdf_processor_caching_toggle_and_no_double_wrapping(
     # Passing an already-cached client unwraps it rather than nesting two CachedLLMClients:
     # an empty second cache directory misses and calls inner directly instead of hitting cache_dir.
     cache_dir_2 = tmp_path / "cache2"
-    rewrapped = PDFProcessor(client=wrapped.client, cache=True, cache_dir=cache_dir_2)
+    rewrapped = PDFProcessor(
+        client=wrapped.client, cache=True, cache_dir=cache_dir_2, skip_llm_normalize=False
+    )
     assert isinstance(rewrapped.client, CachedLLMClient)
     assert rewrapped.normalize_legal_description("BEGINNING at pin") == "normalized text"
     assert len(inner.text_calls) == 2
@@ -240,7 +242,7 @@ def test_prompt_loading_overrides_resources_fallback_and_errors(
             "packaged normalized",
         ],
     )
-    processor = PDFProcessor(client=stub, cache=False)
+    processor = PDFProcessor(client=stub, cache=False, skip_llm_normalize=False)
 
     # All four embedded prompts load and execute through the public extraction API.
     assert processor.extract_text_from_pdf(str(pdf)) == "raw pdf body"
@@ -348,7 +350,7 @@ def test_extract_text_legal_description_and_normalize_audit_chain(tmp_path: Path
         ],
         model="stub-ocr-2",
     )
-    p_chain = PDFProcessor(client=stub_chain, cache=False)
+    p_chain = PDFProcessor(client=stub_chain, cache=False, skip_llm_normalize=False)
     desc = p_chain.extract_legal_description(str(pdf), audit=True)
     assert desc == extracted_desc
     assert raw_pdf_text in stub_chain.text_calls[0][0]
@@ -433,7 +435,9 @@ def test_extract_text_from_pdf_without_system_prompt_and_error_cleanup(tmp_path:
     assert ctx_desc.extraction_record.llm_stages == []
 
     failing_norm = PDFProcessor(
-        client=_RecordingClient(fail_on_text=RuntimeError("text boom")), cache=False
+        client=_RecordingClient(fail_on_text=RuntimeError("text boom")),
+        cache=False,
+        skip_llm_normalize=False,
     )
     with pytest.raises(RuntimeError, match="text boom"):
         failing_norm.normalize_legal_description("some text", audit=True)
@@ -472,12 +476,16 @@ def test_build_audit_context_provider_detection_model_name_and_prompt_hash(
 ) -> None:
     monkeypatch.setenv("METESPARSER_LOG_LEVEL", "DEBUG")
 
-    # 1. Custom client with model_name attribute only, wrapped in cache.
+    # 1. Custom client with model_name attribute only, wrapped in cache; default skip_llm_normalize=True
+    #    records no Stage 3 call and hashes extract_legal_description.
     named_stub = _RecordingClient(model=None, model_name="custom-named-model")
     p_custom = PDFProcessor(client=named_stub, cache=True, cache_dir=tmp_path / "cache")
     assert p_custom.model_name == "custom-named-model"
 
-    p_custom.normalize_legal_description("BEGINNING at pin", audit=True)
+    assert (
+        p_custom.normalize_legal_description("BEGINNING at pin", audit=True) == "BEGINNING at pin"
+    )
+    assert named_stub.text_calls == []
     ctx = p_custom._build_audit_context(
         pdf_path=str(tmp_path / "sample_deed.pdf"),
         legal_desc_text="raw desc",
@@ -492,10 +500,24 @@ def test_build_audit_context_provider_detection_model_name_and_prompt_hash(
     assert ctx.run_metadata.parser_version == "2.0.0"
     assert ctx.run_metadata.config["log_level"] == "DEBUG"
     assert ctx.run_metadata.config["distance_unit"] == "feet"
+    assert ctx.run_metadata.config["skip_llm_normalize"] is True
+    assert ctx.run_metadata.prompt_hash == p_custom._compute_prompt_hash(
+        "extract_legal_description"
+    )
     assert re.fullmatch(r"[0-9a-f]{64}", ctx.run_metadata.prompt_hash)
     assert ctx.extraction_record is not None
-    assert len(ctx.extraction_record.llm_stages) == 1
-    # Building the audit context consumes the recorded stage buffer.
+    assert ctx.extraction_record.llm_stages == []
+
+    # Opt-in Stage 3 normalization populates llm_stages and is consumed by _build_audit_context.
+    p_custom.normalize_legal_description("BEGINNING at pin", audit=True, skip_llm_normalize=False)
+    opt_in_ctx = p_custom._build_audit_context(
+        pdf_path=str(tmp_path / "sample_deed.pdf"),
+        legal_desc_text="raw desc",
+        normalized_text="norm",
+        distance_unit="feet",
+    )
+    assert opt_in_ctx.extraction_record is not None
+    assert len(opt_in_ctx.extraction_record.llm_stages) == 1
     follow_up_ctx = p_custom._build_audit_context(
         pdf_path=str(tmp_path / "sample_deed.pdf"),
         legal_desc_text="raw desc",
@@ -538,7 +560,7 @@ def test_build_audit_context_provider_detection_model_name_and_prompt_hash(
         fake_client = MagicMock(spec=provider_cls)
         fake_client.model = model_name
         fake_client.generate_text.return_value = "ok"
-        proc = PDFProcessor(client=fake_client, cache=False)
+        proc = PDFProcessor(client=fake_client, cache=False, skip_llm_normalize=False)
         proc.normalize_legal_description("BEGINNING at corner", audit=True)
         audit_ctx = proc._build_audit_context(
             pdf_path="deed.pdf",
@@ -547,6 +569,7 @@ def test_build_audit_context_provider_detection_model_name_and_prompt_hash(
             distance_unit="feet",
         )
         assert audit_ctx.run_metadata.llm_provider == expected_provider
+        assert audit_ctx.run_metadata.prompt_hash == proc._compute_prompt_hash("normalize_text")
         assert audit_ctx.extraction_record is not None
         assert audit_ctx.extraction_record.llm_stages[0].provider == expected_provider
 

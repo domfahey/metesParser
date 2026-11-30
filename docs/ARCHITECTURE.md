@@ -237,7 +237,7 @@ pipe = Pipeline(provider="openai", cache=True, audit=True)
 result, audit_ctx = pipe.run(Path("deed.pdf"))
 ```
 
-It wraps `PDFProcessor` (the `mp_ocr` facade) for extraction, supports blind high-DPI escalation (`escalation_policy`, `escalation_provider`, `escalation_dpi`) and opt-in primary-OCR flags (`skip_llm_normalize`, `triage_primary_pages`, both defaulting to `False`), and uses shared `mp_verify` verification. Multi-tract input returns a list of results from `run()` (or a tuple in `PipelineResult.closure`). Neither `run()` nor `run_detailed()` writes CSV or audit files; the CLI/export APIs own file publication and the fresh verified-export gate.
+It wraps `PDFProcessor` (the `mp_ocr` facade) for extraction, supports blind high-DPI escalation (`escalation_policy`, `escalation_provider`, `escalation_dpi`) and primary-OCR flags (`skip_llm_normalize`, defaulting to `True` with `False` opt-in for Stage 3, and opt-in `triage_primary_pages`, defaulting to `False`), and uses shared `mp_verify` verification. Multi-tract input returns a list of results from `run()` (or a tuple in `PipelineResult.closure`). Neither `run()` nor `run_detailed()` writes CSV or audit files; the CLI/export APIs own file publication and the fresh verified-export gate.
 
 ## Skill Composition
 

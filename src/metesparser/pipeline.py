@@ -114,15 +114,15 @@ def _build_processor(
     provider: str | None,
     client: BaseLLMClient | None,
     cache: bool,
-    skip_llm_normalize: bool = False,
+    skip_llm_normalize: bool = True,
     triage_primary_pages: bool = False,
 ) -> Any:
-    """Instantiate *processor_cls*, forwarding opt-in flags only when enabled and supported."""
+    """Instantiate *processor_cls*, forwarding OCR flags when supported."""
     kwargs: dict[str, Any] = {"provider": provider, "cache": cache}
     if client is not None:
         kwargs["client"] = client
-    if skip_llm_normalize and _accepts_kwarg(processor_cls, "skip_llm_normalize"):
-        kwargs["skip_llm_normalize"] = True
+    if _accepts_kwarg(processor_cls, "skip_llm_normalize"):
+        kwargs["skip_llm_normalize"] = skip_llm_normalize
     if triage_primary_pages and _accepts_kwarg(processor_cls, "triage_primary_pages"):
         kwargs["triage_primary_pages"] = True
     return processor_cls(**kwargs)
@@ -486,7 +486,7 @@ class Pipeline:
         escalation_dpi: int = 300,
         strip_watermark: bool = True,
         crop_margins: bool = True,
-        skip_llm_normalize: bool = False,
+        skip_llm_normalize: bool = True,
         triage_primary_pages: bool = False,
     ) -> None:
         validated_policy = validate_escalation_policy(escalation_policy)
@@ -741,11 +741,11 @@ class Pipeline:
                             "rendered_by_page": rendered_by_page,
                             "work_dir": esc_work_dir,
                         }
-                        if self.skip_llm_normalize and _accepts_kwarg(
+                        if _accepts_kwarg(
                             esc_processor.extract_legal_description_from_images,
                             "skip_llm_normalize",
                         ):
-                            esc_kwargs["skip_llm_normalize"] = True
+                            esc_kwargs["skip_llm_normalize"] = self.skip_llm_normalize
                         esc_legal_text, esc_norm_text, pass_pages = (
                             esc_processor.extract_legal_description_from_images(
                                 str(pdf_path_obj), **esc_kwargs

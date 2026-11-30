@@ -98,7 +98,9 @@ class TestPdfProcessorFacade:
 
         pdf = tmp_path / "deed.pdf"
         pdf.write_bytes(b"%PDF-1.4\n%%EOF\n")
-        proc = mono_pdf.PDFProcessor(client=RecordingClient(), cache=False)
+        proc = mono_pdf.PDFProcessor(
+            client=RecordingClient(), cache=False, skip_llm_normalize=False
+        )
 
         assert proc.extract_text_from_pdf(str(pdf), audit=True) == "OCR RAW"
         stages = proc.pop_audit_stage_records()

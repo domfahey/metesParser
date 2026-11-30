@@ -117,7 +117,7 @@ def test_extract_legal_description_does_not_crash_on_braces(tmp_path: Path) -> N
 def test_normalize_legal_description_does_not_crash_on_braces() -> None:
     processor, mock_client = _make_processor_with_mock_client()
 
-    result = processor.normalize_legal_description(TEXT_WITH_BRACES)
+    result = processor.normalize_legal_description(TEXT_WITH_BRACES, skip_llm_normalize=False)
 
     assert result == TEXT_WITH_BRACES
     assert mock_client.generate_text.called

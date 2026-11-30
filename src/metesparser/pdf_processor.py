@@ -86,7 +86,7 @@ class PDFProcessor(PackagePDFProcessor):
         client: BaseLLMClient | None = None,
         cache: bool | None = None,
         cache_dir: Path | None = None,
-        skip_llm_normalize: bool = False,
+        skip_llm_normalize: bool = True,
         triage_primary_pages: bool = False,
     ) -> None:
         super().__init__(

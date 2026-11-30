@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Primary OCR Stage 3 normalization (`mp-ocr`, `Pipeline`, CLI):** `skip_llm_normalize` now defaults to `True`, relying on `mp-parse`'s deterministic normalizer instead of Stage 3 LLM normalization (backed by an 87-deed live Haiku 5.5 benchmark: 83/87 exact deeds vs 82/87 baseline, 638/648 courses, -33.3% API calls, -15.6% cost, -14.8% wall time). Pass `skip_llm_normalize=False` (or `--no-skip-llm-normalize` on the CLI) to opt back into Stage 3 LLM normalization.
+
+### Fixed
+
+- **Page triage fallback and multi-image indexing (`mp-ocr`, `scripts/eval_model_vs_gt.py`):** replaced closure-based triage fallback with shared structural truncation detection (`detect_triage_truncation_reason`, checking zero calls, malformed `skipped_courses`, insufficient boundary calls with 2-call width-and-depth rectangular lot support, and missing POB closure), added 1-page interior gap bridging (`_bridge_located_page_gaps`), and interleaved explicit `Image N:` ordinal labels on multi-image requests across OpenAI, Gemini, and OpenRouter (87-deed live Haiku 5.5 D1+D4 benchmark: 85/87 exact deeds, 641/648 courses, 72 strict subsets / 1 fallback, -21.3% cost, -20.9% wall time vs baseline).
+
 ## [0.7.1] - 2026-11-25
 
 Versions: `metesparser` 0.7.1; `mp-models`, `mp-parse`, `mp-verify`, `mp-export` and `mp-review` 2.0.0; `mp-bearing` 1.1.0; `mp-ocr` 1.0.1; Claude plugin 2.0.1 (review engine stays 2.0.0 so saved 2.0.0 reviews remain compatible).
