@@ -563,3 +563,37 @@ def test_pipeline_triage_falls_back_on_multitract_two_course_backtrack_boundary_
         "extract_legal_description",
         "normalize_text",
     ]
+
+
+def test_pipeline_triage_does_not_false_fallback_on_complete_cardinal_or_misclosed_deed(
+    tmp_path: Path,
+) -> None:
+    pdf4, png = _make_pdf_and_png(tmp_path, n_pages=4)
+    cardinal_complete = (
+        "BEGINNING at an iron pin; "
+        "THENCE northeasterly 100.00 feet to an iron pin; "
+        "THENCE southeasterly 100.00 feet to an iron pin; "
+        "THENCE southwesterly 100.00 feet to an iron pin; "
+        "THENCE northwesterly 100.00 feet to the point and place of beginning."
+    )
+    for legal_text in (cardinal_complete, _BROKEN_SQUARE):
+        client = _StubClient(
+            legal_text=legal_text,
+            norm_text=legal_text,
+            locate_json='{"pages": [3]}',
+        )
+        pipe = Pipeline(
+            provider="openrouter",
+            cache=False,
+            audit=False,
+            client=client,
+            skip_llm_normalize=True,
+            triage_primary_pages=True,
+        )
+        with patch(
+            "mp_ocr.extract.preprocess_pdf_pages_for_ocr",
+            side_effect=lambda _p, _d, pages=None, **kw: [png] * len(pages or [1]),
+        ):
+            detailed = pipe.run_detailed(pdf4)
+        assert client.pdf_calls == 0
+        assert detailed.legal_description.num_calls() == 4

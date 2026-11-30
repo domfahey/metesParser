@@ -12,7 +12,7 @@ from typing import Any, cast
 import mp_models
 import structlog
 from mp_ocr.extract import PDFProcessor as PackagePDFProcessor
-from mp_ocr.extract import compute_llm_confidence
+from mp_ocr.extract import compute_llm_confidence, detect_triage_truncation_reason
 from mp_ocr.preprocessing import count_pdf_pages
 
 from .llm_cache import CachedLLMClient
@@ -35,7 +35,7 @@ from .models import (
     TractType,
     stated_areas_match,
 )
-from .package_bridge import monolith_audit_context, package_legal_description
+from .package_bridge import monolith_audit_context
 
 logger = structlog.get_logger(__name__)
 
@@ -53,14 +53,6 @@ __all__ = [
     "PDFProcessor",
     "_validate_image_paths",
 ]
-
-
-def _has_too_few_straight_boundary_calls(calls: Sequence[Any]) -> list[Any] | None:
-    """Return non-tie-in calls when fewer than 3 straight calls exist without curves."""
-    boundary_calls = [c for c in calls if not c.is_tie_in]
-    if len(boundary_calls) < 3 and not any(c.curve_dir or c.radius_ft for c in boundary_calls):
-        return boundary_calls
-    return None
 
 
 def _call_with_optional_audit(
@@ -254,62 +246,16 @@ class PDFProcessor(PackagePDFProcessor):
         if result is not None:
             parsed_desc = result[0] if isinstance(result, tuple) else result
             if is_strict_subset:
-                if parsed_desc.num_calls() == 0:
+                trunc_reason = detect_triage_truncation_reason(
+                    normalized_text or legal_desc_text,
+                    parsed_desc.all_calls if parsed_desc.tracts else parsed_desc.calls,
+                    parsed_desc.tracts,
+                )
+                if trunc_reason is not None:
                     fallback_reason = (
-                        "Triaged pages parsed to 0 calls; falling back to full-PDF extraction"
+                        f"Triaged pages appeared structurally truncated ({trunc_reason}); "
+                        "falling back to full-PDF extraction"
                     )
-                elif not parsed_desc.tracts:
-                    if (
-                        few_calls := _has_too_few_straight_boundary_calls(parsed_desc.calls)
-                    ) is not None:
-                        fallback_reason = (
-                            f"Triaged pages yielded only {len(few_calls)} boundary call(s) "
-                            "without curves; falling back to full-PDF extraction"
-                        )
-                else:
-                    from mp_models import is_boundary_tract
-
-                    for tract in parsed_desc.tracts:
-                        if not is_boundary_tract(tract.tract_type):
-                            continue
-                        if (
-                            few_calls := _has_too_few_straight_boundary_calls(tract.calls)
-                        ) is not None:
-                            fallback_reason = (
-                                f"Triaged pages yielded boundary tract {tract.label!r} with only "
-                                f"{len(few_calls)} boundary call(s) without curves; "
-                                "falling back to full-PDF extraction"
-                            )
-                            break
-                if fallback_reason is None:
-                    from mp_verify import verify_closure
-
-                    pkg_desc = package_legal_description(parsed_desc)
-                    if pkg_desc.tracts:
-                        stated_area = getattr(pkg_desc, "stated_area_sq_ft", None)
-                        if stated_area is not None:
-                            verify_res = verify_closure(
-                                pkg_desc.all_calls,
-                                tracts=pkg_desc.tracts,
-                                stated_area_sq_ft=stated_area,
-                            )
-                        else:
-                            verify_res = verify_closure(
-                                pkg_desc.all_calls,
-                                tracts=pkg_desc.tracts,
-                            )
-                        closure_passed = all(r.closure_passed for r in verify_res)
-                    else:
-                        single_res = verify_closure(
-                            pkg_desc.calls,
-                            stated_area_sq_ft=pkg_desc.stated_area_sq_ft or 0.0,
-                        )
-                        closure_passed = single_res.closure_passed
-                    if not closure_passed:
-                        fallback_reason = (
-                            "Triaged pages failed closure verification; "
-                            "falling back to full-PDF extraction"
-                        )
             if fallback_reason is None:
                 return _sync_override_metadata(result)
 

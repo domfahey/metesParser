@@ -450,3 +450,97 @@ def test_triage_primary_pages_falls_back_when_client_lacks_supports_images(
         "extract_legal_description",
         "normalize_text",
     ]
+
+
+def test_detect_triage_truncation_reason_structural_checks() -> None:
+    from types import SimpleNamespace
+
+    from mp_ocr import detect_triage_truncation_reason
+
+    def _c(
+        *,
+        is_tie_in: bool = False,
+        curve_dir: str | None = None,
+        radius_ft: float | None = None,
+        along: str | None = None,
+    ) -> Any:
+        return SimpleNamespace(
+            is_tie_in=is_tie_in, curve_dir=curve_dir, radius_ft=radius_ft, along=along
+        )
+
+    four_calls = [_c(), _c(), _c(), _c()]
+
+    # Complete cardinal-only deed (no numeric bearings, still has POB closure) -> NOT truncated!
+    cardinal_complete = (
+        "BEGINNING at a corner; THENCE northeasterly 100 feet; "
+        "THENCE southeasterly 100 feet; THENCE southwesterly 100 feet; "
+        "THENCE northwesterly 100 feet to the point and place of beginning."
+    )
+    assert detect_triage_truncation_reason(cardinal_complete, four_calls) is None
+
+    # Complete deed with historical misclosure (still has POB closure) -> NOT truncated!
+    assert detect_triage_truncation_reason(_LEGAL_SQUARE, four_calls) is None
+
+    # 0 calls -> truncated
+    assert detect_triage_truncation_reason(_LEGAL_SQUARE, []) == "no_calls_parsed"
+
+    # < 3 straight boundary calls without curves -> truncated
+    assert detect_triage_truncation_reason(_LEGAL_SQUARE, [_c(), _c()]) == (
+        "insufficient_boundary_calls"
+    )
+
+    # 2 straight calls + 1 curve -> allowed structurally (curved parcel)
+    assert (
+        detect_triage_truncation_reason(_LEGAL_SQUARE, [_c(), _c(curve_dir="right", radius_ft=50)])
+        is None
+    )
+
+    # Cut off after 4 calls BEFORE returning to POB -> truncated!
+    truncated_tail = (
+        "BEGINNING at a pin; "
+        "THENCE N 0° E 100 feet; "
+        "THENCE S 90° E 100 feet; "
+        "THENCE S 0° W 100 feet; "
+        "THENCE N 90° W 50 feet to a stone monument."
+    )
+    assert detect_triage_truncation_reason(truncated_tail, four_calls) == "missing_pob_closure"
+
+    # Complete 2-call width-and-depth rectangular lot ("in width or breadth" / "in length or depth") -> NOT truncated!
+    width_depth_calls = [
+        _c(along="the Northwesterly line of Euclid Avenue in width or breadth"),
+        _c(along="parallel with Turnley Avenue in length or depth"),
+    ]
+    width_depth_text = (
+        "BEGINNING in the Northwesterly line of Euclid Avenue; "
+        "THENCE Southwestwardly 80 feet in width or breadth; "
+        "THENCE Northwestwardly between parallel lines 142 feet in length or depth."
+    )
+    assert detect_triage_truncation_reason(width_depth_text, width_depth_calls) is None
+
+
+def test_triage_bridges_single_page_interior_gap_but_not_cover_gap(tmp_path: Path) -> None:
+    pdf6 = _write_blank_pdf(tmp_path / "six.pdf", 6)
+    png = _write_tiny_png(tmp_path / "p.png")
+
+    seen_pages: list[list[int]] = []
+
+    def _fake_pre(_p: Path, _d: Path, *, pages: Any = None, **kw: Any) -> list[Path]:
+        p_list = list(pages or [1])
+        seen_pages.append(p_list)
+        return [png] * len(p_list)
+
+    client_gap = _RecordingStubClient(locate_response='{"pages": [3, 5]}')
+    proc_gap = PDFProcessor(
+        client=client_gap, cache=False, skip_llm_normalize=True, triage_primary_pages=True
+    )
+    with patch("mp_ocr.extract.preprocess_pdf_pages_for_ocr", side_effect=_fake_pre):
+        _, _, resolved = proc_gap.extract_primary_legal_text_with_triage(str(pdf6))
+    assert resolved == [1, 3, 4, 5]
+
+    client_cover = _RecordingStubClient(locate_response='{"pages": [3]}')
+    proc_cover = PDFProcessor(
+        client=client_cover, cache=False, skip_llm_normalize=True, triage_primary_pages=True
+    )
+    with patch("mp_ocr.extract.preprocess_pdf_pages_for_ocr", side_effect=_fake_pre):
+        _, _, resolved_cover = proc_cover.extract_primary_legal_text_with_triage(str(pdf6))
+    assert resolved_cover == [1, 3]

@@ -24,7 +24,7 @@ from typing import Any, cast
 
 import structlog
 import yaml
-from mp_models import LLMStageRecord
+from mp_models import LLMStageRecord, is_boundary_tract
 
 from .cache import CachedLLMClient, _unwrap_client_chain
 from .clients import (
@@ -269,6 +269,82 @@ _NORM_GUARD_CARDINAL_ONLY_RE = re.compile(
 )
 
 _LEGAL_COURSE_CUE_RE = re.compile(r"\b(?:BEGINNING|COMMENCING|THENCE)\b", re.IGNORECASE)
+_TRIAGE_BEGIN_RE = re.compile(r"\b(?:BEGINNING|COMMENCING)\b", re.IGNORECASE)
+_TRIAGE_THENCE_RE = re.compile(r"\bTHENCE\b", re.IGNORECASE)
+_TRIAGE_POB_CLOSURE_RE = re.compile(
+    r"(?:point\s+(?:and\s+place\s+)?of\s+beginning|place\s+of\s+beginning|"
+    r"point\s+of\s+commencement|\bP\.?\s*O\.?\s*B\.?\b)",
+    re.IGNORECASE,
+)
+_WIDTH_DEPTH_WIDTH_RE = re.compile(r"\b(?:width|breadth|front(?:age)?)\b", re.IGNORECASE)
+_WIDTH_DEPTH_DEPTH_RE = re.compile(
+    r"\b(?:depth|length\s+or\s+depth|between\s+parallel\s+lines)\b", re.IGNORECASE
+)
+
+
+def _is_width_and_depth_pair(boundary_calls: Sequence[Any]) -> bool:
+    """Return True when two straight calls express a complete width-and-depth rectangular lot."""
+    if len(boundary_calls) != 2:
+        return False
+    combined = " ".join(
+        str(getattr(c, field, None) or "")
+        for c in boundary_calls
+        for field in ("along", "to", "notes")
+    )
+    return bool(_WIDTH_DEPTH_WIDTH_RE.search(combined) and _WIDTH_DEPTH_DEPTH_RE.search(combined))
+
+
+def _has_too_few_straight_boundary_calls(calls: Sequence[Any]) -> bool:
+    boundary = [c for c in calls if not getattr(c, "is_tie_in", False)]
+    if _is_width_and_depth_pair(boundary):
+        return False
+    return len(boundary) < 3 and not any(
+        getattr(c, "curve_dir", None) or getattr(c, "radius_ft", None) for c in boundary
+    )
+
+
+def detect_triage_truncation_reason(
+    legal_text: str,
+    calls: Sequence[Any],
+    tracts: Sequence[Any] = (),
+) -> str | None:
+    """Return a short truncation reason if a triaged page subset appears structurally incomplete.
+
+    Uses structural signals only (zero calls, fewer than three straight boundary calls
+    without curves or width-and-depth phrasing, or a BEGINNING/THENCE description ending
+    without a POB closure phrase) so valid deeds with cardinal-only bearings or historical
+    recorded misclosures do not trigger false-positive full-PDF fallbacks.
+    """
+    if not calls:
+        return "no_calls_parsed"
+    if tracts:
+        for tract in tracts:
+            if not is_boundary_tract(tract.tract_type):
+                continue
+            if _has_too_few_straight_boundary_calls(tract.calls):
+                return "insufficient_boundary_calls"
+    elif _has_too_few_straight_boundary_calls(calls):
+        return "insufficient_boundary_calls"
+
+    tail_calls = tracts[-1].calls if tracts else calls
+    tail_boundary = [c for c in tail_calls if not getattr(c, "is_tie_in", False)]
+    if not _is_width_and_depth_pair(tail_boundary) and _TRIAGE_BEGIN_RE.search(legal_text):
+        thences = list(_TRIAGE_THENCE_RE.finditer(legal_text))
+        if thences and not _TRIAGE_POB_CLOSURE_RE.search(legal_text[thences[-1].end() :]):
+            return "missing_pob_closure"
+    return None
+
+
+def _bridge_located_page_gaps(located_pages: Sequence[int]) -> list[int]:
+    """Bridge 1-page interior gaps between located non-cover legal pages (e.g. [3, 5] -> [3, 4, 5])."""
+    ordered = sorted(set(located_pages))
+    bridged: set[int] = set(ordered)
+    non_cover = [p for p in ordered if p > 1]
+    for prev_page, next_page in zip(non_cover, non_cover[1:], strict=False):
+        if next_page - prev_page == 2:
+            bridged.add(prev_page + 1)
+    return sorted(bridged)
+
 
 _NORM_GUARD_UNIT_CANONICAL: dict[str, str] = {
     "pole": "poles",
@@ -1254,7 +1330,7 @@ class PDFProcessor:
 
         located_pages = self.locate_legal_description_pages(pdf_path, audit=audit)
         locator_stages = self.pop_audit_stage_records() if audit else []
-        target_pages = sorted({1, *located_pages})
+        target_pages = sorted({1, *_bridge_located_page_gaps(located_pages)})
         if len(target_pages) >= total_pages:
             return _run_full_pdf(prior_stages=locator_stages)
 

@@ -35,7 +35,6 @@ from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
-from mp_models import is_boundary_tract
 from mp_ocr import (
     MAX_RENDER_DPI,
     VALID_ESCALATION_POLICIES,
@@ -47,6 +46,7 @@ from mp_ocr import (
     PDFProcessor,
     compare_call_readings,
     count_pdf_pages,
+    detect_triage_truncation_reason,
     is_escalated_subset_truncated,
     select_escalation_outcome,
     should_escalate_closure,
@@ -418,23 +418,6 @@ def _checkpoint_matches_escalation(
     return True
 
 
-def _has_too_few_straight_boundary_calls(calls: list[Any], tracts: list[Any]) -> bool:
-    if tracts:
-        for tract in tracts:
-            if not is_boundary_tract(tract.tract_type):
-                continue
-            b_calls = [c for c in tract.calls if not getattr(c, "is_tie_in", False)]
-            if len(b_calls) < 3 and not any(
-                getattr(c, "curve_dir", None) or getattr(c, "radius_ft", None) for c in b_calls
-            ):
-                return True
-        return False
-    b_calls = [c for c in calls if not getattr(c, "is_tie_in", False)]
-    return len(b_calls) < 3 and not any(
-        getattr(c, "curve_dir", None) or getattr(c, "radius_ft", None) for c in b_calls
-    )
-
-
 def _extract_raw_text_from_stages(stage_records: list[Any]) -> str:
     raw_stages = [
         s
@@ -589,30 +572,11 @@ def evaluate_deed(
             pri_stated_area = _extract_positive_stated_area_sq_ft(norm_text, tracts_norm)
 
             if is_strict_subset:
-                fallback_reason: str | None = None
-                if not calls_norm:
-                    fallback_reason = "no_calls_parsed"
-                elif _has_too_few_straight_boundary_calls(calls_norm, tracts_norm):
-                    fallback_reason = "insufficient_boundary_calls"
-                else:
-                    triage_closure = (
-                        verify_closure(
-                            calls_norm,
-                            tracts=tracts_norm,
-                            stated_area_sq_ft=pri_stated_area or 0.0,
-                            skipped_courses=skips_norm,
-                        )
-                        if tracts_norm
-                        else [
-                            verify_closure(
-                                calls_norm,
-                                stated_area_sq_ft=pri_stated_area or 0.0,
-                                skipped_courses=skips_norm,
-                            )
-                        ]
-                    )
-                    if not all(r.closure_passed for r in triage_closure):
-                        fallback_reason = "closure_failed"
+                fallback_reason = detect_triage_truncation_reason(
+                    norm_text or legal_text,
+                    calls_norm,
+                    tracts_norm,
+                )
 
                 if fallback_reason is not None:
                     triage_meta["fallback_triggered"] = True
