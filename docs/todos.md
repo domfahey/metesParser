@@ -333,7 +333,7 @@ Follow-up backlog from the post-PR-#85 audit (baseline `6ca1695`, after Plans `0
 
 - [x] Spike — D1. Opt-in bypass of LLM Stage 3 (`normalize_text.yaml`) in `mp-ocr` / `Pipeline` / CLI. **Effort: Medium.** Completed 2026-11-29 (PR #86).
   - Implemented opt-in `skip_llm_normalize: bool = False` on `mp_ocr.extract.PDFProcessor`, `metesparser.pdf_processor.PDFProcessor`, `Pipeline`, and `metesparser extract/batch --skip-llm-normalize` with mocked Red-Green TDD coverage (`packages/mp-ocr/tests/test_skip_norm_and_triage.py`, `tests/unit/test_pipeline_skip_norm_and_triage.py`).
-  - **Remaining external gate:** default stays `False` pending a live 87-deed LLM corpus benchmark via `scripts/eval_model_vs_gt.py` (not run offline).
+  - **Live 87-deed benchmark (2026-11-29, `openrouter / anthropic/claude-haiku-5.5`):** `83/87` exact deeds (`95.4%`) and `638/648` courses (`98.5%`) vs `82/87` (`638/648`) baseline; `-33.3%` API calls (`174`), `-19.0%` input / `-13.6%` output tokens, `-15.6%` cost (`$0.4629` vs `$0.5485`), `-14.8%` wall time (`255.87s` vs `300.37s`), `0` regressions (baseline Stage 3 fixed `0/648` courses). Default flip tracked below.
 
 - [x] Spike — D2. Bridge `metesparser` (PDF/OCR) and `metes-review` (plot/dashboard/delivery) CLIs plus multi-deed batch runner. **Effort: Large.** Completed 2026-11-29 (PR #86).
   - Implemented `metesparser export <csv> --format {geojson,review-handoff}` (emitting explicit local-feet GeoJSON with `geographic_crs_established: false` or a `PlotRequest`-validated `mp-review` handoff JSON while preserving `source_review_status: "unreviewed"`) and `metesparser batch <inputs...> -o <dir>` (deterministic discovery, collision-free naming, shared verified-export gate, `batch-summary.json`, `--fail-fast`), keeping `mp-review` completely free of OCR/LLM dependencies (`tests/unit/test_cli_export_and_batch.py`).
@@ -344,4 +344,38 @@ Follow-up backlog from the post-PR-#85 audit (baseline `6ca1695`, after Plans `0
 
 - [x] Spike — D4. Opt-in legal-page thumbnail triage on primary `mp-ocr` extraction (with all-page fallback). **Effort: Medium.** Completed 2026-11-29 (PR #86).
   - Implemented opt-in `triage_primary_pages: bool = False` on `PDFProcessor`, `Pipeline`, and `metesparser extract/batch --triage-primary-pages`, reusing `locate_legal_description_pages()`, always retaining page 1 recording metadata, skipping triage on `< 3`-page PDFs, and automatically falling back to full-PDF extraction on missing measurement signals or 0 parsed calls (`packages/mp-ocr/tests/test_skip_norm_and_triage.py`, `tests/unit/test_pipeline_skip_norm_and_triage.py`).
-  - **Remaining external gate:** default stays `False` pending a live 87-deed LLM recall/token benchmark via `scripts/eval_model_vs_gt.py` (not run offline).
+  - **Refined on `feat/eval-skip-norm-and-triage` (`c130c1c`, `b149e14`):** replaced closure-based fallback (66.2% false fallback rate on MB corpus) with structural truncation detection + 1-page interior gap bridging (`0/79` false positives on live Haiku MB texts) and interleaved `Image N:` ordinal labels on multi-image requests. Full 87-deed D1+D4 benchmark tracked below.
+
+## D1 & D4 Live Evaluation & Follow-Up To-Dos (2026-11-29)
+
+Follow-up work from the live D1 (full 87-deed) and D4 (5-deed pilot) benchmarks on branch `feat/eval-skip-norm-and-triage` (base `f272fa8`, PR #86).
+
+### Completed on `feat/eval-skip-norm-and-triage`
+
+- [x] Medium — Eval harness D1/D4 support and telemetry (`5434e4f`).
+  - Added `--skip-llm-normalize` and `--triage-primary-pages` flags, collision-free output slugs (`__skip_norm`, `__triage`), checkpoint matching, and triage/API-call telemetry to `scripts/eval_model_vs_gt.py` (`tests/unit/test_eval_model_vs_gt.py`).
+- [x] High — Structural truncation detection and 1-page interior gap bridging for D4 fallback (`c130c1c`).
+  - Replaced `not closure_passed` fallback with shared `detect_triage_truncation_reason()` (handling `no_calls_parsed`, `insufficient_boundary_calls` with 2-call width-and-depth rectangular lot exemption, and `missing_pob_closure`; `0/79` false positives on live Haiku MB texts) and `_bridge_located_page_gaps()` in `packages/mp-ocr/src/mp_ocr/extract.py`, wired into `src/metesparser/pdf_processor.py` and `scripts/eval_model_vs_gt.py`.
+- [x] High — Interleave ordinal `Image N:` labels on multi-image LLM requests (`b149e14`).
+  - Interleaved `Image 1:`, `Image 2:`, … labels before each image on multi-image calls in `OpenAIClient`, `GeminiClient`, and `OpenRouterClient` (`packages/mp-ocr/src/mp_ocr/clients.py`), eliminating the 15-page locator off-by-one on `219 Berlin Rd` (`[1, 13, 14]/15` → `16/16` in both D4 v3 and D1+D4 v3).
+- [x] Medium — Full 87-deed D1 live benchmark + 5-deed D4/D1+D4 pilots (`openrouter / anthropic/claude-haiku-5.5`).
+  - Full 87-deed D1: `83/87` deeds (`95.4%`), `638/648` courses (`98.5%`), `$0.4629` (`-15.6%`), `255.87s` (`-14.8%`), `174` API calls (`-33.3%`).
+  - 5-deed pilots (uncached): D4 v3 `5/5` (`64/64`, `4/0` fallbacks, `$0.0348`, `-28.7%`); D1+D4 v2 `5/5` (`64/64`, `$0.0289`, `-40.8%`, `-60.8%` output tokens, `-31.6%` wall); D1+D4 v3 `4/5` (`$0.0263`, `-46.1%`, 1 stochastic `skipped_courses` OCR split on `101-111 Kings Highway E`).
+
+### Remaining Open To-Dos
+
+- [ ] High — 1. Add `skipped_courses` to `detect_triage_truncation_reason()` (TDD). **Effort: Small.**
+  - Treat non-empty `skipped_courses` (on `LegalDescription` or any boundary `Tract`) as a structural parse-failure trigger for D4 full-PDF fallback (`0/87` false positives on the full 87-deed Haiku corpus; directly recovers malformed OCR course splits such as the `D1+D4 v3` hiccup on `101-111 Kings Highway E`).
+  - Update `packages/mp-ocr/src/mp_ocr/extract.py`, `src/metesparser/pdf_processor.py`, and `scripts/eval_model_vs_gt.py`, with Red-Green TDD unit tests in `packages/mp-ocr/tests/test_skip_norm_and_triage.py`, `tests/unit/test_pipeline_skip_norm_and_triage.py`, and `tests/unit/test_eval_model_vs_gt.py`.
+
+- [ ] High — 2. Run full 87-deed live D1+D4 benchmark (`--skip-llm-normalize --triage-primary-pages`) on `openrouter / anthropic/claude-haiku-5.5`. **Effort: Small (~$0.30–$0.35 API spend).**
+  - Run after item 1 lands to verify full-corpus accuracy parity (`>= 82/87` deeds, `>= 638/648` courses), triage subset/fallback rates, and token/cost/latency savings against baseline (`$0.5485`, `300.37s`) and D1-only (`$0.4629`, `255.87s`).
+  - Keep `triage_primary_pages=False` by default unless the full 87-deed run confirms zero recall regression.
+
+- [ ] Medium-High — 3. Flip `skip_llm_normalize` default to `True` across `PDFProcessor`, `Pipeline`, and CLI (with explicit opt-in to run Stage 3). **Effort: Small to Medium.**
+  - Grounded by the 87-deed Haiku benchmark (`83/87` exact deeds, `638/648` courses, `0/648` courses improved by Stage 3 in baseline, `-15.6%` cost, `-33.3%` API calls, `-14.8%` wall time).
+  - Preserve explicit opt-in (`skip_llm_normalize=False` / CLI `--llm-normalize` or `--no-skip-llm-normalize`), optionally spot-check a second provider (`gemini` / `openai`), and update unit tests, CLI help, `docs/API.md`, `docs/DEVELOPER_REFERENCE.md`, and `CHANGELOG.md`.
+
+- [ ] Medium — 4. Open, review, and merge PR #87 from `feat/eval-skip-norm-and-triage`. **Effort: Small.**
+  - Ship eval D1/D4 flags (`5434e4f`), structural D4 fallback + gap bridging (`c130c1c`), multi-image `Image N:` labels (`b149e14`), and completed items 1–3 above.
+  - Run full quality/type/test/package/plugin gates (`make quality`, `make type`, `make test-cov`, `make test-packages-cov`, `make test-plugin`) and rebuild/smoke-test `dist/metesparser-plugin.zip` and `dist/metesparser-chat-skill.zip` if any packaged code changes.
