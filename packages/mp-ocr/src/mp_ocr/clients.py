@@ -243,10 +243,13 @@ class OpenAIClient:
         response_mime_type: str | None = None,
     ) -> str:
         validated_paths = _validate_image_paths(image_paths)
+        label_images = len(validated_paths) > 1
         content: list[dict[str, object]] = []
-        for image_path in validated_paths:
+        for idx, image_path in enumerate(validated_paths, start=1):
             _, mime, img_bytes = _read_image(image_path)
             b64 = base64.b64encode(img_bytes).decode("utf-8")
+            if label_images:
+                content.append({"type": "input_text", "text": f"Image {idx}:"})
             content.append(
                 {
                     "type": "input_image",
@@ -404,9 +407,12 @@ class GeminiClient:
         response_mime_type: str | None = None,
     ) -> str:
         validated_paths = _validate_image_paths(image_paths)
+        label_images = len(validated_paths) > 1
         parts: list[object] = []
-        for image_path in validated_paths:
+        for idx, image_path in enumerate(validated_paths, start=1):
             _, mime, img_bytes = _read_image(image_path)
+            if label_images:
+                parts.append(self._types.Part.from_text(text=f"Image {idx}:"))
             parts.append(self._types.Part.from_bytes(data=img_bytes, mime_type=mime))
         parts.append(self._types.Part.from_text(text=prompt))
         content = self._types.Content(role="user", parts=parts)
@@ -733,10 +739,13 @@ class OpenRouterClient:
         response_mime_type: str | None = None,
     ) -> str:
         validated_paths = _validate_image_paths(image_paths)
+        label_images = len(validated_paths) > 1
         content: list[dict[str, object]] = []
-        for image_path in validated_paths:
+        for idx, image_path in enumerate(validated_paths, start=1):
             _, mime, img_bytes = _read_image(image_path)
             b64 = base64.b64encode(img_bytes).decode("utf-8")
+            if label_images:
+                content.append({"type": "text", "text": f"Image {idx}:"})
             content.append(
                 {
                     "type": "image_url",

@@ -727,6 +727,71 @@ class TestClientImages:
         with pytest.raises(ValueError, match="at least one image"):
             client.generate_text_with_images("Read", [])
 
+    def test_multi_image_calls_interleave_ordinal_labels_across_providers(
+        self, tmp_path: Path
+    ) -> None:
+        img1 = _write_tiny_png(tmp_path / "p1.png")
+        img2 = _write_tiny_png(tmp_path / "p2.png")
+
+        # OpenAI
+        oa_sdk = MagicMock()
+        oa_sdk.responses.create.return_value = SimpleNamespace(output_text="OA_MULTI")
+        with patch("openai.OpenAI", return_value=oa_sdk):
+            oa = OpenAIClient(api_key="k", model="gpt-5.2")
+        assert oa.generate_text_with_images("Locate", [img1, img2]) == "OA_MULTI"
+        oa_content = oa_sdk.responses.create.call_args.kwargs["input"][0]["content"]
+        assert [c["type"] for c in oa_content] == [
+            "input_text",
+            "input_image",
+            "input_text",
+            "input_image",
+            "input_text",
+        ]
+        assert oa_content[0]["text"] == "Image 1:"
+        assert oa_content[2]["text"] == "Image 2:"
+        assert oa_content[4]["text"] == "Locate"
+
+        # OpenRouter
+        or_sdk = MagicMock()
+        or_sdk.chat.completions.create.return_value = SimpleNamespace(
+            choices=[
+                SimpleNamespace(message=SimpleNamespace(content="OR_MULTI"), finish_reason="stop")
+            ]
+        )
+        with patch("openai.OpenAI", return_value=or_sdk):
+            orc = OpenRouterClient(api_key="k", model="anthropic/claude-haiku-5.5")
+        assert orc.generate_text_with_images("Locate", [img1, img2]) == "OR_MULTI"
+        or_content = or_sdk.chat.completions.create.call_args.kwargs["messages"][0]["content"]
+        assert [c["type"] for c in or_content] == [
+            "text",
+            "image_url",
+            "text",
+            "image_url",
+            "text",
+        ]
+        assert or_content[0]["text"] == "Image 1:"
+        assert or_content[2]["text"] == "Image 2:"
+        assert or_content[4]["text"] == "Locate"
+
+        # Gemini
+        gem = object.__new__(GeminiClient)
+        fake_types = SimpleNamespace(
+            Content=lambda role, parts: {"role": role, "parts": parts},
+            Part=SimpleNamespace(
+                from_bytes=lambda data, mime_type: ("bytes", mime_type, len(data)),
+                from_text=lambda text: ("text", text),
+            ),
+        )
+        object.__setattr__(gem, "_types", fake_types)
+        with patch.object(GeminiClient, "_generate", return_value="GEM_MULTI") as gen:
+            assert gem.generate_text_with_images("Locate", [img1, img2]) == "GEM_MULTI"
+        parts = gen.call_args.args[0][0]["parts"]
+        assert parts[0] == ("text", "Image 1:")
+        assert parts[1][0] == "bytes"
+        assert parts[2] == ("text", "Image 2:")
+        assert parts[3][0] == "bytes"
+        assert parts[4] == ("text", "Locate")
+
     def test_cached_client_generate_text_with_images_caches_and_checks_capability_first(
         self, tmp_path: Path
     ) -> None:
