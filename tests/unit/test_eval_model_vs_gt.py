@@ -118,7 +118,7 @@ def _evaluate_square(mod, gt, client):
     )
 
 
-@pytest.mark.parametrize("change", ["reference", "pdf", "legacy", "scorer"])
+@pytest.mark.parametrize("change", ["reference", "pdf", "legacy", 3, 4])
 def test_resume_requires_current_input_bytes_and_scoring_version(tmp_path, change):
     mod = _load_module()
     gt = _write_square_reference(tmp_path)
@@ -137,12 +137,12 @@ def test_resume_requires_current_input_bytes_and_scoring_version(tmp_path, chang
         if change == "legacy":
             data.pop("inputs", None)
         else:
-            # Version 3 could score just the fractional digits of a wrapped distance.
-            data["inputs"]["scoring_version"] = 3
+            # Version 3 misread wrapped distances. Version 4 could miss a curve page.
+            data["inputs"]["scoring_version"] = change
         checkpoint.write_text(json.dumps(data))
     second = _evaluate_square(mod, gt, client)
     assert client.requests == 2
-    assert second["norm"]["exact"] is (change in {"legacy", "scorer"})
+    assert second["norm"]["exact"] is (change not in {"reference", "pdf"})
     assert _evaluate_square(mod, gt, client) == second
     assert client.requests == 2
 

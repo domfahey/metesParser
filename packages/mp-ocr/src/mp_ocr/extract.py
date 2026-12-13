@@ -364,7 +364,11 @@ _TRIAGE_POB_EVIDENCE_RE = re.compile(
     r"point\s+of\s+commencement|"
     # Bare "beginning" must identify the start of this description.
     r"beginning(?!\s++of\b(?!\s++this\s++(?:description|tract|parcel)\b))"
-    r"|(?:[TR]\.?\s*)?P\.?\s*O\.?\s*B)\b)"
+    r"|(?:[TR]\.?\s*)?P\.?\s*O\.?\s*B)\b"
+    # An explicit start marker can still identify a curve or course within the boundary.
+    r"(?!\.?\s++of\s++(?:(?:a|an|the|this|that|said|another)\s++)?"
+    r"(?:(?:next|last|preceding|following|reverse|compound|circular|spiral|"
+    r"transition|non[-\s]?tangent)\s++){0,2}(?:curve|course|arc|tangent)\b))"
     r"|(?P<destination>\b(?:to|co)\b)"
     rf"|\b(?P<offset>from|between|near|beyond|short\s+of|not|"
     rf"(?P<directional_offset>(?:{_NORM_GUARD_QUALIFIED_CARDINAL}|{_NORM_GUARD_CARDINAL_TOKEN})\s++of))\b",

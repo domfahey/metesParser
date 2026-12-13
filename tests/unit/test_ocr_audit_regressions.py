@@ -3,15 +3,24 @@
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
 from mp_verify import verify_closure
 
 from metesparser.pdf_processor import PDFProcessor
 
 
-def test_page_triage_recovers_missing_curve_after_endpoint_at_curve_start() -> None:
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "a point at the beginning of a curve",
+        "the point of beginning of a curve",
+        "the point of beginning of the next course",
+    ],
+)
+def test_page_triage_recovers_missing_curve_after_endpoint_at_curve_start(endpoint: str) -> None:
     fragment = (
         "BEGINNING at a pin; THENCE N 0° E 100 feet; THENCE N 90° E 100 feet; "
-        "THENCE S 0° E 100 feet to a point at the beginning of a curve"
+        f"THENCE S 0° E 100 feet to {endpoint}"
     )
     complete = (
         f"{fragment}; THENCE S 0° E along a curve to the right, radius of 50 feet, "

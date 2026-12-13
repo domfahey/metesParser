@@ -62,7 +62,7 @@ from mp_verify import verify_closure
 DEFAULT_SAMPLE_DIR = Path("sample_deeds")
 DEFAULT_OUTPUT_ROOT = Path("output/model_eval")
 # Bump when extraction or matching rules change the meaning of an exact score.
-SCORING_VERSION = 4
+SCORING_VERSION = 5
 _MARKDOWN_RE = re.compile(r"\*\*|```|^#{1,6}\s", re.MULTILINE)
 _AXIAL_ABBREVIATIONS = {"n": "north", "s": "south", "e": "east", "w": "west"}
 _OCR_CHECKPOINT_SETTINGS = ("fallback_model", "pdf_engine", "reasoning_effort", "thinking_level")
