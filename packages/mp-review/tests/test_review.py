@@ -31,6 +31,34 @@ def test_fraction_wrap_does_not_change_verified_area_or_export(tmp_path, value):
     assert (output / "calls_verified.csv").is_file()
 
 
+@pytest.mark.parametrize("lead", ["for ", "a distance of about ", "along said line "])
+def test_decimal_wrap_preserves_verified_area_and_original_excerpt(tmp_path, lead):
+    distance = f"{lead}100.\r\n50 feet"
+    source = SQUARE.replace("100 feet", distance)
+    output = tmp_path / "out"
+
+    result = review_text(source, output_dir=output)
+
+    assert result["status"] == "checks_passed"
+    assert result["verification"]["area_sq_ft"] == pytest.approx(10100.25)
+    assert [call["distance_ft"] for call in result["calls"]] == [100.50] * 4
+    assert verify_file(output / "calls_verified.csv")["verification"][
+        "area_sq_ft"
+    ] == pytest.approx(10100.25)
+    audit = json.loads((output / "audit.json").read_text())
+    assert all(distance in entry["source_excerpt"] for entry in audit["call_audits"])
+
+
+def test_ambiguous_decimal_wrap_cannot_make_a_verified_square(tmp_path):
+    source = SQUARE.replace("100 feet", "along the line of Smith 100.\n50 feet")
+    output = tmp_path / "out"
+
+    result = review_text(source, output_dir=output)
+
+    assert result["status"] != "checks_passed"
+    assert not (output / "calls_verified.csv").exists()
+
+
 def test_wrapped_minus_sign_never_creates_a_verified_positive_length(tmp_path):
     source = SQUARE.replace("100 feet", "-\n100 feet")
     output = tmp_path / "out"

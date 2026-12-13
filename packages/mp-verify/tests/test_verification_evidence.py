@@ -180,6 +180,20 @@ def test_legacy_curve_distance_matching_recorded_chord_stays_eligible(chord_evid
         "South 0 degrees, 0 minutes 00 seconds East",
         "S0d00m00sE",
         "S 00-00-00 E",
+        "S 00.0000° E",
+        "South 00.0000° East",
+        "S00.0000°E",
+        "S. 00.0000° E",
+        "S 00.0000 ° E",
+        "\u00a0S 00.0000° E\u2009",
+        "S 00.00° E",
+        "S 0-00' E",
+        "S 0°00'00'' E",
+        "South 0 degrees, 00 minutes and 00 seconds East",
+        "S 0 - 00 - 00 E",
+        "S 0˚ E",
+        "S 0d 00 E",
+        "S 0°00‘00“ E",
     ],
 )
 def test_opposite_structured_quadrant_blocks_verification(quadrant):
@@ -190,7 +204,23 @@ def test_opposite_structured_quadrant_blocks_verification(quadrant):
     assert any("quadrant" in warning and "azimuth" in warning for warning in result.warnings)
 
 
-@pytest.mark.parametrize("quadrant", ["N 91° E", "[N 0°60' E]", "S 00-60-00 W", "N 91 deg E"])
+@pytest.mark.parametrize(
+    "quadrant",
+    [
+        "N 91° E",
+        "[N 0°60' E]",
+        "S 00-60-00 W",
+        "N 91 deg E",
+        "N 0.6000° E",
+        "N 0.0060° E",
+        "N 90.0001° E",
+        "N 0.5° E",
+        "N 0.125° E",
+        "North 0.125° East",
+        "N0.5°E",
+        "S 0-00' 60'' E",
+    ],
+)
 def test_invalid_structured_quadrant_blocks_verification(quadrant):
     calls = _square()
     calls[0] = _line(1, quadrant, 0)
@@ -207,6 +237,8 @@ def test_invalid_structured_quadrant_blocks_verification(quadrant):
         (0.000001, "N 0° W"),
         (0.0, "[N 0° E]"),
         (0.0, "record line bears S 0° E"),
+        (0.0, "S 0° E as shown on the recorded plat"),
+        (0.0, "Southwesterly"),
         (0.0, None),
     ],
 )
@@ -229,13 +261,68 @@ def test_structured_bearing_accepts_rounding_wrap_and_preserves_descriptive_text
         "N12d30m18sE",
         "North 12 degrees 30 minutes 18 seconds East",
         "N. 12°30′18″ E.",
+        "N 12.3018° E",
+        "North 12.3018° East",
+        "N12.3018°E",
+        "N 12-30'-18\" E",
+        "N 12°30'18'' E",
+        "North 12 degrees, 30 minutes and 18 seconds East",
+        "N 12 - 30 - 18 E",
     ],
 )
 def test_structured_dms_compares_all_components(quadrant):
     from mp_verify.traverse import structured_bearing_issue
 
     assert structured_bearing_issue(_line(1, quadrant, 12.505)) is None
-    assert structured_bearing_issue(_line(1, quadrant, 12.5))
+    issue = structured_bearing_issue(_line(1, quadrant, 12.5))
+    assert issue and "disagrees" in issue
+
+
+@pytest.mark.parametrize("direction", ["E", "W"])
+@pytest.mark.parametrize(("seconds", "eligible"), [(0.9999, True), (1.0, True), (1.0001, False)])
+def test_structured_bearing_tolerance_is_inclusive_either_side_of_north(
+    direction, seconds, eligible
+):
+    calls = _square()
+    calls[0] = _line(1, f"N 0°00'{seconds}\" {direction}", 0)
+    assert verify_closure(calls).is_fully_verified() is eligible
+
+
+@pytest.mark.parametrize("direction", ["E", "W"])
+def test_structured_bearing_tolerance_is_inclusive_across_north(direction):
+    calls = _square()
+    azimuth = (0.5 / 3600 if direction == "W" else -0.5 / 3600) % 360
+    calls[0] = _line(1, f"N 0°00'0.5\" {direction}", azimuth)
+    assert verify_closure(calls).is_fully_verified()
+
+
+@pytest.mark.parametrize(
+    "along",
+    ["the same line of Smith", "the same\nline of Smith", "continu-\ning along Smith"],
+)
+@pytest.mark.parametrize(("azimuth", "status"), [(90, "failed"), (0, "passed"), (None, "blocked")])
+def test_continuing_line_check_uses_verbatim_wrapped_evidence(along, azimuth, status):
+    calls = _square()
+    calls[1] = DeedCall(
+        course=2,
+        direction_text=f"N {azimuth}° E" if azimuth is not None else "Easterly",
+        bearing_azimuth_deg_from_north=azimuth,
+        along=along,
+        distance_ft=100,
+    )
+    result = verify_closure(calls)
+    assert _check(result, "parallelism").status == status
+    if status != "passed":
+        assert not result.is_fully_verified()
+    assert calls[1].along == along
+
+
+def test_unrelated_line_wrap_does_not_create_a_continuing_line_constraint():
+    calls = _square()
+    calls[1] = calls[1].model_copy(update={"along": "the next\nline of Smith"})
+    result = verify_closure(calls)
+    assert _check(result, "parallelism").status == "not_applicable"
+    assert result.is_fully_verified()
 
 
 def _tract(**metadata):

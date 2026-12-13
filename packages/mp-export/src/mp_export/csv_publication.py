@@ -17,10 +17,6 @@ _RAW_INVENTORY = b"\n\nPublished unverified files (SHA-256)\n"
 _DERIVED_SUFFIX = re.compile(r"(?:_verified(?:_tract\d+)?)+$", re.IGNORECASE)
 
 
-class _RecoveryError(OSError):
-    """Rollback could not finish. Preserve the staging directory and its backups."""
-
-
 def csv_namespace_keys(stem: str) -> tuple[str, str]:
     """Return the case-insensitive stem and family shared by raw and derived files."""
     stem = unicodedata.normalize("NFC", stem)
@@ -109,22 +105,20 @@ def _replace_files(artifacts: list[Path], previous: set[Path], summary: Path) ->
     staged = artifacts[0].parent
     backup = staged / "previous"
     backup.mkdir()
-    replaced: list[Path] = []
     try:
         for path in sorted(previous, key=lambda path: path != summary):
             path.replace(backup / path.name)
         for path in artifacts:
-            replaced.append(path.replace(summary.with_name(path.name)))
+            path.replace(summary.with_name(path.name))
     except BaseException:
-        try:
-            for path in reversed(replaced):
-                path.replace(staged / path.name)
-            for path in sorted(backup.iterdir(), key=lambda path: path.name == summary.name):
-                path.replace(summary.with_name(path.name))
-        except OSError as error:
-            raise _RecoveryError(
-                f"CSV rollback failed. Recover prior files from {backup}"
-            ) from error
+        # A signal can arrive after a rename but before Python records its return.
+        for path in reversed(artifacts):
+            if not path.exists():
+                summary.with_name(path.name).replace(path)
+        for path in sorted(backup.iterdir(), key=lambda path: path.name == summary.name):
+            path.replace(summary.with_name(path.name))
+        # Only a completed rollback can release the staging directory for cleanup.
+        backup.rmdir()
         raise
 
 
@@ -167,10 +161,15 @@ def csv_publication(output: Path, *, verified: bool) -> Iterator[Path]:
     try:
         yield staged / (base.name if verified else output.name)
         _publish(output, base, staged, verified)
-    except _RecoveryError:
-        raise
-    except BaseException:
-        shutil.rmtree(staged)
+    except BaseException as error:
+        backup = staged / "previous"
+        if backup.is_dir():
+            message = f"CSV rollback failed. Recover prior files from {backup}"
+            if isinstance(error, OSError):
+                raise OSError(message) from error
+            error.add_note(message)
+        else:
+            shutil.rmtree(staged)
         raise
     else:
         shutil.rmtree(staged)

@@ -24,7 +24,46 @@ the repository. The browser fixture was a separate test and documentation issue.
 | 16 | A batch keeps eligible tract CSVs and counts the PDF as unverified if a required boundary fails. | [Batch status](../../tests/unit/test_cli_export_and_batch.py) |
 | Browser | Editing a boundary containing a circular arc updates the advisory preview without changing canonical findings. Incomplete geometry remains unresolved. | [Dashboard](../../tests/browser/test_dashboard_plot_ui.py) |
 
-## Verification record
+## PR #88 review
+
+The review identified nine more issues on `3b9ebec`. The 19 functional
+checks had 12 failures and 7 passing controls before the fixes. All 19
+passed afterward. The whitespace regression has a separate scaling test.
+
+| Finding | Corrected behavior | Regression tests |
+| --- | --- | --- |
+| Wrapped decimals | Four sides written as `for 100.` followed by `50 feet` give 10,100.25 sq ft through verified CSV import. Unresolved splits block export. | [Lengths](../../packages/mp-parse/tests/test_length_number_fractions.py) · [Review](../../packages/mp-review/tests/test_review.py) |
+| Whitespace | The parser scans an uninterrupted run of spaces once when looking for a line break. | [Scaling](../../packages/mp-parse/tests/test_normalizer.py) |
+| Continuing lines | A 90° turn on “the same line” fails parallelism even when a line break splits the phrase or the word “continuing”. The original wording survives. | [Source and verification](../../tests/unit/test_verified_geometry_regressions.py) |
+| Bearing spellings | A structured south bearing paired with azimuth 0° blocks verification across packed, hyphenated, symbolic and word forms. | [Quadrant agreement](../../packages/mp-verify/tests/test_verification_evidence.py) |
+| Bearing tolerance | A difference of exactly one arcsecond passes east and west of north. A difference of 1.0001 arcseconds fails. | [North wrap](../../packages/mp-verify/tests/test_verification_evidence.py) |
+| Page triage | A subset ending at the beginning of a curve triggers a full-document retry, recovering the fourth course in the mocked PDF. | [Pipeline](../../tests/unit/test_ocr_audit_regressions.py) · [Triage](../../packages/mp-ocr/tests/test_skip_norm_and_triage.py) |
+| OCR normalization | Reversing abbreviated or line-wrapped directions causes the processor to retain the earlier text. | [Direction checks](../../packages/mp-ocr/tests/test_normalization_integrity.py) |
+| Batch summaries | A summary cannot overwrite an input PDF or take a reserved output name through a case alias. | [Batch paths](../../tests/unit/test_csv_republication.py) |
+| Interrupted publication | An interrupt after a rename leaves no extra verified tract after rollback. Interrupting rollback itself preserves backups and blocks another writer. | [Recovery](../../packages/mp-export/tests/test_verified_publication.py) |
+
+The [evaluation checkpoint tests](../../tests/unit/test_eval_model_vs_gt.py)
+also cover invalidation of version 3 scores. Version 4 reruns evaluation
+with the corrected extraction rules.
+
+### Review verification
+
+`make pre-commit` and `make ci` passed with Python 3.12 and four pytest
+workers. The root suite passed 9,419 tests at 98.92% coverage. The package
+suite passed 8,942 tests at 98.90%, with every package above 95%. The
+20 plugin tests, five corpus cases and 34 cross-package import tests passed.
+All 16 original audit checks still passed. The reference self-check matched
+87 deeds and 648 courses. All 1,296 source excerpts matched the supplied
+texts and all 224 CSV round trips preserved geometry eligibility.
+
+The separate Chromium runs passed 50 local cases, including the pinned
+Mapbox SDK. The extracted plugin loaded all six engine wheels from its
+locked runtime. It reproduced the correct area for the wrapped square
+and blocked both the contradictory quadrant and the continuing-line turn.
+These checks used mocked OCR. Live Mapbox and native Claude/Cowork
+acceptance were outside the run.
+
+## Verification record for the initial fixes at `3b9ebec`
 
 The local runs used the synced uv environment with offline dependency resolution
 and four pytest workers for coverage. The browser checks ran with Chromium.

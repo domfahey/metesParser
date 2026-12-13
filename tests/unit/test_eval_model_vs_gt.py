@@ -137,7 +137,8 @@ def test_resume_requires_current_input_bytes_and_scoring_version(tmp_path, chang
         if change == "legacy":
             data.pop("inputs", None)
         else:
-            data.setdefault("inputs", {})["scoring_version"] = 0
+            # Version 3 could score just the fractional digits of a wrapped distance.
+            data["inputs"]["scoring_version"] = 3
         checkpoint.write_text(json.dumps(data))
     second = _evaluate_square(mod, gt, client)
     assert client.requests == 2

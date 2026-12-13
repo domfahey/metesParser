@@ -82,6 +82,49 @@ def test_batch_summary_cannot_replace_an_input_or_output(monkeypatch, tmp_path, 
     extract.assert_not_called()
 
 
+def test_batch_summary_refuses_an_alias_of_any_input_before_extraction(monkeypatch, tmp_path):
+    first = tmp_path / "first.pdf"
+    first.write_bytes(b"%PDF-1.4 first")
+    pdf = tmp_path / "deed.pdf"
+    original = b"%PDF-1.4 second"
+    pdf.write_bytes(original)
+    alias = tmp_path / "DEED.PDF"
+    if not alias.exists():
+        # Exercise the same file identity check on case-sensitive filesystems.
+        alias.hardlink_to(pdf)
+    assert alias.samefile(pdf)
+    extract = Mock(side_effect=RuntimeError("unexpected extraction"))
+    monkeypatch.setattr(cli, "_extract_and_publish", extract)
+
+    with pytest.raises(SystemExit) as exc:
+        cli.batch_command([str(first), str(pdf)], str(tmp_path / "out"), summary_json=str(alias))
+
+    assert exc.value.code == 1
+    assert pdf.read_bytes() == alias.read_bytes() == original
+    extract.assert_not_called()
+
+
+def test_batch_summary_checks_the_actual_output_directory(monkeypatch, tmp_path):
+    pdf = tmp_path / "deed.pdf"
+    pdf.write_bytes(b"%PDF-1.4")
+    out = tmp_path / "reports"
+    summary = tmp_path / "REPORTS" / "deed_verified.csv"
+    extract = Mock(side_effect=RuntimeError("fixture extraction failure"))
+    monkeypatch.setattr(cli, "_extract_and_publish", extract)
+
+    with pytest.raises(SystemExit) as exc:
+        cli.batch_command([str(pdf)], str(out), summary_json=str(summary))
+
+    assert exc.value.code == 1
+    if out.samefile(summary.parent):
+        extract.assert_not_called()
+        assert not summary.exists()
+    else:
+        # The two directories really are independent on case-sensitive filesystems.
+        extract.assert_called_once()
+        assert summary.is_file()
+
+
 def test_unverified_audit_log_names_published_files(monkeypatch, tmp_path):
     source = SQUARE.replace("N 0° E 100", "N 0° E 90")
     client = SimpleNamespace(

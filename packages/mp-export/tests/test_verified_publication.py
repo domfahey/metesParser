@@ -136,6 +136,24 @@ def test_publication_rolls_back_if_final_replacement_fails(tmp_path, monkeypatch
     assert _snapshot(tmp_path) == before
 
 
+def test_interrupt_after_rename_does_not_leave_a_new_verified_tract(tmp_path, monkeypatch):
+    output = tmp_path / "parcel.csv"
+    _publish(output, [100, 50])
+    before = _snapshot(tmp_path)
+    replace = Path.replace
+
+    def interrupt_after_rename(self, target):
+        published = replace(self, target)
+        if target == tmp_path / "parcel_verified_tract3.csv":
+            raise KeyboardInterrupt
+        return published
+
+    monkeypatch.setattr(Path, "replace", interrupt_after_rename)
+    with pytest.raises(KeyboardInterrupt):
+        _publish(output, [80, 60, 40])
+    assert _snapshot(tmp_path) == before
+
+
 def test_new_tract_cannot_overwrite_an_unowned_csv(tmp_path):
     output = tmp_path / "parcel.csv"
     _publish(output, [100])
@@ -198,6 +216,38 @@ def test_persistent_failure_preserves_original_files_for_recovery(tmp_path, monk
         assert len(matches) == 1
         if matches[0].parent != tmp_path:
             assert str(matches[0].parent) in str(error.value)
+
+
+@pytest.mark.parametrize("phase", ["unpublish", "restore"])
+def test_interrupt_during_rollback_preserves_originals_and_stops_writers(
+    tmp_path, monkeypatch, phase
+):
+    output = tmp_path / "parcel.csv"
+    _publish(output, [100, 50], audit=True)
+    before = _snapshot(tmp_path)
+    replace = Path.replace
+
+    def interrupt_recovery(self, target):
+        if self.parent.name == "previous":
+            if phase == "restore":
+                raise KeyboardInterrupt
+        elif self.parent == tmp_path and target.parent.name.startswith(".metes-csv-"):
+            if phase == "unpublish":
+                raise KeyboardInterrupt
+        elif target == tmp_path / "parcel_verified.verification.txt":
+            raise OSError("cannot publish summary")
+        return replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", interrupt_recovery)
+    with pytest.raises(KeyboardInterrupt) as exc:
+        _publish(output, [80, 60, 40])
+
+    backups = list(tmp_path.glob(".metes-csv-*/previous"))
+    assert len(backups) == 1
+    assert _snapshot(backups[0]) == before
+    assert any(str(backups[0]) in note for note in exc.value.__notes__)
+    with pytest.raises(ValueError, match="interrupted"):
+        _publish(output, [90])
 
 
 def test_replacing_legacy_multi_tract_data_never_guesses_ownership(tmp_path):

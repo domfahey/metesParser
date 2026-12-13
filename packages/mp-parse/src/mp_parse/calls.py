@@ -154,6 +154,11 @@ from .metadata import (
 from .metadata import PASSING_PIECE as PASSING_PIECE
 from .metadata import bracket_groups as bracket_groups
 from .monuments import classify_monument, classify_monument_status
+from .normalizer import (
+    AMBIGUOUS_DECIMAL_WRAP_ERROR,
+    _has_unresolved_decimal_wrap,
+    _join_decimal_wraps,
+)
 from .normalizer import normalize_legal_description as normalize_legal_description
 from .record_calls import _ADJOINER_BEFORE as _ADJOINER_BEFORE
 from .record_calls import _CONCAVITY_CLAUSE as _CONCAVITY_CLAUSE
@@ -887,7 +892,7 @@ def extract_single_call(
             distance component); a dropped course is never reported as None.
     """
     try:
-        call = _extract_call(call_text, course, distance_unit)[0]
+        call = _extract_call(_join_decimal_wraps(_SourceText(call_text)), course, distance_unit)[0]
     except ValidationError as exc:
         raise _clean_validation_error(exc) from exc
     if call is None and not _BEGINNING_CLAUSE.match(call_text):
@@ -936,6 +941,8 @@ def _extract_call(
 
     record_scan = _scan_record_calls(call_text)
     reading = record_scan.reading
+    if _has_unresolved_decimal_wrap(reading):
+        raise ValueError(AMBIGUOUS_DECIMAL_WRAP_ERROR)
     curve_info = extract_curve_info(reading, distance_unit)
     malformed_curve_error = curve_info.get("malformed_element_error")
     if isinstance(malformed_curve_error, str):

@@ -97,8 +97,15 @@ When you pass `tract=t` to `mp_verify.verify_tract(t.calls, tract=t)`, the verif
 includes the tract's skipped courses and stated area. Extra skips are additive.
 A conflicting positive area override raises `ValueError`.
 
-Complete quadrant bearings must agree with their azimuths to within one
-arcsecond, measured across the 0°/360° boundary. A stated radius conflict or
+The parser reads a line break inside a decimal as part of the measurement when
+the wording establishes a single distance. For example, `N 0° E for 100.`
+followed by `50 feet` means 100.50 feet. Ambiguous splits require review.
+Parallelism checks recognize wrapped phrases such as “the same line” and
+“continuing” while preserving the original `along` wording.
+
+Complete quadrant bearings, including packed and hyphenated DMS, must agree
+with their azimuths to within one arcsecond. The limit is inclusive on both
+sides of the 0°/360° boundary. A stated radius conflict or
 unreadable chord bearing blocks verification even when other measurements
 locate the endpoint. Circular-arc perimeter uses the same radius and sweep
 as the plotted course. A second entry must agree on eligibility as well as
@@ -168,9 +175,9 @@ untracked output, or an older verification summary without an inventory
 stops replacement. Choose a fresh output name to keep both runs.
 
 Only one writer can publish to a given basename at a time. If publication
-fails, the exporter attempts to restore the previous files. If restoration
-fails or the process is interrupted, inspect the reported `.metes-csv-*`
-directory and its `previous/` backups before retrying.
+fails, the exporter attempts to restore the previous files. An interrupted
+or failed rollback leaves the writer lock in place. Inspect the reported
+`.metes-csv-*` directory and its `previous/` backups before retrying.
 
 The exporter also fails closed on description roles: when a deed has more than one
 description and any role was inferred from wording rather than an explicit

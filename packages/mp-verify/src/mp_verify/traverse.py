@@ -7,16 +7,15 @@ area, exception loops and check fallbacks all derive positioning from here.
 from __future__ import annotations
 
 import math
-import re
 from dataclasses import dataclass
 
 from mp_bearing import (
-    bearing_to_azimuth,
     calculate_chord_bearing,
     calculate_deltas,
     cardinal_conflicts_bearing,
     compute_curve_endpoint,
 )
+from mp_bearing.dms import structured_quadrant_to_azimuth
 from mp_models import INDEFINITE_COURSE_NOTE, DeedCall, Point, split_notes
 
 from .tangents import (
@@ -31,17 +30,8 @@ from .tangents import (
     stated_tangent,
 )
 
-# Only a complete quadrant field is redundant numeric evidence. Recognize the
-# alternate DMS spellings used by the text parser, then let mp-bearing check ranges.
-_STRUCTURED_QUADRANT = re.compile(
-    r"(?P<ns>North|South|[NS])\.?\s*+(?P<deg>\d++)"
-    r"(?:\s*+(?:[°º]|d(?:eg(?:rees?)?)?\.?)\s*+,?\s*+"
-    r"(?:(?P<minute>\d++)\s*+(?:['′’]|m(?:in(?:utes?)?)?\.?)\s*+,?\s*+)?"
-    r'(?:(?P<second>\d++(?:\.\d++)?)\s*+(?:["″”]|s(?:ec(?:onds?)?)?\.?))?'
-    r"|-(?P<dash_min>\d++)(?:-(?P<dash_sec>\d++(?:\.\d++)?))?)?"
-    r"\s*+(?P<ew>East|West|[EW])",
-    re.IGNORECASE,
-)
+# One arcsecond, inclusive of floating-point rounding near a full turn.
+_QUADRANT_TOLERANCE_DEG = 1 / 3600 + math.ulp(360.0)
 
 
 def _advance(call: DeedCall, current: Point, chord_azimuth: float | None) -> Point | None:
@@ -159,16 +149,13 @@ def structured_bearing_issue(call: DeedCall) -> str | None:
     azimuth = call.bearing_azimuth_deg_from_north
     if quadrant is None:
         return None
-    token = quadrant.strip().strip(" \t\r\n()[]{}.,;")
-    match = _STRUCTURED_QUADRANT.fullmatch(token)
-    if not match:
-        return None
-    minute = match["minute"] or match["dash_min"] or "0"
-    second = match["second"] or match["dash_sec"] or "0"
-    parsed = bearing_to_azimuth(f"{match['ns']} {match['deg']}°{minute}′{second}″ {match['ew']}")
-    if parsed is None:
+    try:
+        parsed = structured_quadrant_to_azimuth(quadrant)
+    except ValueError:
         return f"Course {call.course}: unparseable stated quadrant {quadrant!r}"
-    if azimuth is None or abs(math.remainder(parsed - azimuth, 360)) <= 1 / 3600:
+    if parsed is None or azimuth is None:
+        return None
+    if abs(math.remainder(parsed - azimuth, 360)) <= _QUADRANT_TOLERANCE_DEG:
         return None
     return (
         f"Course {call.course}: stated quadrant {quadrant!r} disagrees with "

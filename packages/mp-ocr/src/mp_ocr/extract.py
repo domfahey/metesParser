@@ -281,25 +281,52 @@ _NORM_GUARD_CURVE_DIR_RE = re.compile(
 )
 
 _NORM_GUARD_CARDINAL_WORD = rf"(?:{_NORM_GUARD_AXIAL_CARDINAL}|(?:north|south)(?:east|west))"
+_NORM_GUARD_QUALIFIED_CARDINAL = rf"(?:{_NORM_GUARD_CARDINAL_WORD}(?:erly|wardly)|[NSEW]ly)"
 _NORM_GUARD_CARDINAL_TOKEN = (
-    rf"(?:{_NORM_GUARD_CARDINAL_WORD}(?:[ \t]*+-[ \t]*+|\s++by\s++){_NORM_GUARD_CARDINAL_WORD}"
+    rf"(?:{_NORM_GUARD_CARDINAL_WORD}(?:[ \t]*+-{_NORM_GUARD_WRAP}|\s++by\s++){_NORM_GUARD_CARDINAL_WORD}"
     rf"|{_NORM_GUARD_CARDINAL_WORD}|[NS][EW]|[NSEW])"
 )
+_NORM_GUARD_DIRECTION_WRAP = r"-[ \t]*+(?:\r\n?|\n)[ \t]*+"
+_NORM_GUARD_DIRECTION_WRAP_RE = re.compile(_NORM_GUARD_DIRECTION_WRAP)
+_NORM_GUARD_WRAPPED_WORD_RE = re.compile(
+    rf"\b(?:[A-Za-z0-9]{{1,15}}{_NORM_GUARD_DIRECTION_WRAP})+[A-Za-z0-9]{{1,15}}\b"
+)
+_NORM_GUARD_DIRECTION_WORD_RE = re.compile(
+    rf"{_NORM_GUARD_QUALIFIED_CARDINAL}|{_NORM_GUARD_CARDINAL_WORD}|[NS][EW]",
+    re.IGNORECASE,
+)
+_NORM_GUARD_CARDINAL_TAIL = rf"\.?{_NORM_GUARD_WRAP}(?:,{_NORM_GUARD_WRAP})?"
+_NORM_GUARD_APPROXIMATION = (
+    rf"(?:about|approx(?:imately)?\.?|nearly|roughly|circa"
+    rf"|more{_NORM_GUARD_WRAP_REQ}or{_NORM_GUARD_WRAP_REQ}less){_NORM_GUARD_WRAP_REQ}"
+)
+_NORM_GUARD_DISTANCE_LEAD = (
+    rf"(?:for{_NORM_GUARD_WRAP_REQ})?(?:{_NORM_GUARD_APPROXIMATION})?"
+    rf"(?:(?:a|the){_NORM_GUARD_WRAP_REQ}(?:total|length|(?:measured{_NORM_GUARD_WRAP_REQ})?distance)"
+    rf"(?:{_NORM_GUARD_WRAP_REQ}of\b)?{_NORM_GUARD_WRAP_REQ}(?:{_NORM_GUARD_APPROXIMATION})?)?"
+)
+_NORM_GUARD_MOVEMENT = r"(?:along|alg|continuing|partly|forming|parallel|between|on|in|upon|with)"
 _NORM_GUARD_CARDINAL_ONLY_RE = re.compile(
-    rf"\b(?P<qualified>{_NORM_GUARD_CARDINAL_WORD})(?:erly|wardly)\b"
+    rf"\b(?P<qualified>{_NORM_GUARD_QUALIFIED_CARDINAL})\b"
     # Bare compass words and initials also appear in addresses and lot labels.
     # Require a course cue and a following measurement or movement clause.
     r"|(?:\b(?:thence|proceeding|running)\b[ \t,:-]*+\s*+|(?:^|[;\n:,])[ \t]*+)"
     r"(?:[*•-][ \t]++)?(?:(?:\((?:\d+|[a-z])\)|(?:\d+|[a-z])[.)])\s*+)?"
     rf"(?P<bare>{_NORM_GUARD_CARDINAL_TOKEN})\b"
-    rf"(?=\.?{_NORM_GUARD_WRAP}(?:,\s*+)?"
-    r"(?:\d|\.\d|(?:along|continuing|partly|forming|parallel|between|a\s+distance|to|for|by)\b))"
-    rf"|\b(?P<measured>{_NORM_GUARD_CARDINAL_TOKEN})\b\.?{_NORM_GUARD_WRAP}(?:,\s*+)?"
-    r"(?:a\s+distance\s+of\s++)?(?=\d|\.\d)",
+    rf"(?={_NORM_GUARD_CARDINAL_TAIL}(?:{_NORM_GUARD_DISTANCE_LEAD}(?:\d|\.\d)"
+    rf"|(?:{_NORM_GUARD_MOVEMENT}|to|for|by)\b))"
+    rf"|\b(?P<measured>{_NORM_GUARD_CARDINAL_TOKEN})\b",
+    re.IGNORECASE,
+)
+_NORM_GUARD_CARDINAL_MEASUREMENT_RE = re.compile(
+    rf"{_NORM_GUARD_CARDINAL_TAIL}(?:{_NORM_GUARD_MOVEMENT}\b[^.;:\r\n]{{0,160}}?)?"
+    rf"{_NORM_GUARD_DISTANCE_LEAD}(?:{_NORM_GUARD_DISTANCE_RE.pattern}|{_NORM_GUARD_FOOT_MARK_RE.pattern})",
     re.IGNORECASE,
 )
 _NORM_GUARD_CARDINAL_LABEL_RE = re.compile(
-    r"\b(?:lots?|blocks?|tracts?|parcels?|routes?|sections?|units?|pages?)\s*$",
+    r"(?<!\bthe )(?<!\bsaid )(?<!\bthis )(?<!\bthat )(?<!\bsame )"
+    r"\b(?:lots?|blocks?|tracts?|parcels?|routes?|sections?|units?|pages?)\b"
+    r"(?: (?:no\b\.?|number\b))?[ :#]*+$",
     re.IGNORECASE,
 )
 _NORM_GUARD_CARDINAL_ABBR = {
@@ -334,8 +361,13 @@ _TRIAGE_POB_EVIDENCE_RE = re.compile(
     r"(?:is|marks|identifies)\s+)"
     r"(?:(?:the|a)\s+)?(?:said\s+)?(?:first[-\s]+mentioned\s+|true\s+|remote\s+)?"
     r"(?:point\s+(?:(?:and|or)\s+place\s+)?of\s+beginning|place\s+of\s+beginning|"
-    r"point\s+of\s+commencement|beginning|(?:[TR]\.?\s*)?P\.?\s*O\.?\s*B)\b)"
-    r"|(?P<destination>\b(?:to|co)\b)|\b(?P<offset>from|between|near|beyond|short\s+of|not)\b",
+    r"point\s+of\s+commencement|"
+    # Bare "beginning" must identify the start of this description.
+    r"beginning(?!\s++of\b(?!\s++this\s++(?:description|tract|parcel)\b))"
+    r"|(?:[TR]\.?\s*)?P\.?\s*O\.?\s*B)\b)"
+    r"|(?P<destination>\b(?:to|co)\b)"
+    rf"|\b(?P<offset>from|between|near|beyond|short\s+of|not|"
+    rf"(?P<directional_offset>(?:{_NORM_GUARD_QUALIFIED_CARDINAL}|{_NORM_GUARD_CARDINAL_TOKEN})\s++of))\b",
     re.IGNORECASE,
 )
 _TRIAGE_TRAILING_RECITAL_RE = re.compile(
@@ -415,7 +447,9 @@ def _has_pob_return(text: str) -> bool:
             if not _TRIAGE_TURN_TO_AFTER.match(text, match.end()):
                 destination_seen = True
         elif match.group("offset"):
-            offset_reference = True
+            # "East of Main Street" can qualify the course before its destination.
+            if destination_seen or not match.group("directional_offset"):
+                offset_reference = True
         elif not offset_reference:
             return True
     return False
@@ -798,6 +832,17 @@ def _extract_curve_direction_signature(text: str) -> list[str]:
     return [match.group("cdir").lower() for match in _NORM_GUARD_CURVE_DIR_RE.finditer(text)]
 
 
+def _unwrap_normalization_directions(text: str) -> str:
+    """Join wrapped compass words without changing wrapped numbers or units."""
+
+    def unwrap(match: re.Match[str]) -> str:
+        wrapped = match.group()
+        joined = _NORM_GUARD_DIRECTION_WRAP_RE.sub("", wrapped)
+        return joined if _NORM_GUARD_DIRECTION_WORD_RE.fullmatch(joined) else wrapped
+
+    return _NORM_GUARD_WRAPPED_WORD_RE.sub(unwrap, text)
+
+
 def _extract_cardinal_direction_signature(
     text: str, excluded_spans: Sequence[tuple[int, int]]
 ) -> list[tuple[int, str, bool]]:
@@ -811,15 +856,15 @@ def _extract_cardinal_direction_signature(
         overlaps, idx = _overlaps_sorted(start, end, excluded_spans, idx)
         if overlaps:
             continue
-        if group == "measured" and (
-            _NORM_GUARD_CARDINAL_LABEL_RE.search(text[max(0, start - 32) : start])
-            or not (
-                _NORM_GUARD_DISTANCE_RE.match(text, match.end())
-                or _NORM_GUARD_FOOT_MARK_RE.match(text, match.end())
-            )
-        ):
+        if group != "qualified":
+            before = " ".join(text[max(0, start - 48) : start].split())
+            if _NORM_GUARD_CARDINAL_LABEL_RE.search(before):
+                continue
+        if group == "measured" and not _NORM_GUARD_CARDINAL_MEASUREMENT_RE.match(text, end):
             continue
         raw_direction = _canonical_ocr_direction(match.group(group))
+        if group == "qualified":
+            raw_direction = re.sub(r"(?:wardly|erly|ly)$", "", raw_direction)
         direction = _NORM_GUARD_CARDINAL_ABBR.get(raw_direction, raw_direction)
         # An axial course such as "North 100 feet" is read as due north;
         # "Northwardly 100 feet" supplies no exact bearing.
@@ -841,6 +886,8 @@ def verify_normalization_integrity(
     if source_text.strip() and not normalized_text.strip():
         return False, ["empty_normalized_output"]
 
+    source_text = _unwrap_normalization_directions(source_text)
+    normalized_text = _unwrap_normalization_directions(normalized_text)
     src_bearings, src_b_spans = _extract_bearing_signature(source_text)
     norm_bearings, norm_b_spans = _extract_bearing_signature(normalized_text)
     if src_bearings != norm_bearings:

@@ -37,6 +37,7 @@ Notes:
 - `--escalate-provider` and `--escalate-dpi` (1–600, default 300) require `--escalate-policy` other than `never`.
 - `--skip-llm-normalize` defaults to enabled (pass `--no-skip-llm-normalize` to opt into Stage 3 LLM normalization); `--triage-primary-pages` is opt-in (default `False`).
 - `batch` writes `<output-dir>/batch-summary.json` (or `--summary-json`) and exits non-zero if any PDF fails or stops early under `--fail-fast`.
+- Choose a summary path separate from the input PDFs and the reserved output names for each deed. The batch checks file and directory identities before extraction, including case aliases on case-insensitive volumes.
 - A PDF with an unverified main or addition tract counts as `unverified` even if another tract produced a verified CSV. The `tracts` list reports each tract's label, type, status, misclosure, call count, warnings, and failed or blocked checks. Easements and exceptions have status `non_boundary`.
 - `export --format review-handoff` (alias `handoff`) writes a `PlotRequest` handoff consumable by `metes-review plot`.
 

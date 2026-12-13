@@ -4,9 +4,12 @@ import json
 import math
 
 import pytest
+from mp_export import csv_to_calls, export_verified_csv
 from mp_export.csv_writer import calls_to_csv
 from mp_models import DeedCall
+from mp_parse import extract_calls
 from mp_review.api import review_file, review_text
+from mp_verify import verify_closure
 
 from metesparser import cli
 from metesparser.closure_checker import ClosureChecker
@@ -18,6 +21,63 @@ def _parcel(curve):
         f"BEGINNING at a point; THENCE {curve}; THENCE S 0° E 100 feet; "
         "THENCE N 90° W 100 feet to the point of beginning."
     )
+
+
+def _square(second="N 90° E 100 feet"):
+    return (
+        f"BEGINNING at a post; THENCE N 0° E 100 feet; THENCE {second}; "
+        "THENCE S 0° E 100 feet; THENCE N 90° W 100 feet to the point of beginning."
+    )
+
+
+@pytest.mark.parametrize("phrase", ["the same\nline of Smith", "continu-\ning along Smith"])
+def test_verbatim_continuing_line_blocks_export_after_csv_round_trip(tmp_path, phrase):
+    calls, _ = extract_calls(_square(second=f"along {phrase} N 90° E 100 feet"), strict=True)
+    assert phrase in calls[1].along
+    original = tmp_path / "calls.csv"
+    calls_to_csv(calls, str(original))
+    loaded = csv_to_calls(str(original))
+    assert loaded[1].along == calls[1].along
+
+    for candidate in (calls, loaded):
+        result = verify_closure(candidate)
+        parallelism = next(check for check in result.checks if check.name == "parallelism")
+        assert parallelism.status == "failed"
+        with pytest.raises(ValueError):
+            export_verified_csv(candidate, result, str(tmp_path / "parcel.csv"))
+
+
+@pytest.mark.parametrize(
+    "bearing",
+    [
+        "S 00.0000° E",
+        "S 00.00° West",
+        "S 0-00' E",
+        "S 0°00'00'' E",
+        "South 0 degrees, 00 minutes and 00 seconds East",
+        "South 0deg. 00 minutes, and 00 seconds East",
+        "S 0 - 00 - 00 E",
+        "S 0˚ E",
+        "S 0d 00 E",
+        "S 0d. 00 E",
+        "South 0d. 00' 00'' East",
+    ],
+)
+def test_parser_recognized_south_blocks_numeric_north_after_csv_round_trip(tmp_path, bearing):
+    parsed, _ = extract_calls(f"THENCE {bearing} 100 feet to a pin.", strict=True)
+    assert parsed[0].bearing_azimuth_deg_from_north == 180
+    calls, _ = extract_calls(_square(), strict=True)
+    calls[0] = calls[0].model_copy(update={"bearing_quadrant": bearing, "direction_text": bearing})
+    original = tmp_path / "calls.csv"
+    calls_to_csv(calls, str(original))
+    loaded = csv_to_calls(str(original))
+    assert loaded[0].bearing_quadrant == bearing
+
+    for candidate in (calls, loaded):
+        result = verify_closure(candidate)
+        assert any("quadrant" in warning and "disagrees" in warning for warning in result.warnings)
+        with pytest.raises(ValueError):
+            export_verified_csv(candidate, result, str(tmp_path / "parcel.csv"))
 
 
 @pytest.mark.parametrize(

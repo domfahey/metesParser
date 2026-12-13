@@ -18,7 +18,9 @@ from .lengths import (
     _tie_clause_start,
     read_course_length,
 )
-from .source_text import _sub
+from .normalizer import VERBATIM_BEARING as VERBATIM_BEARING
+from .normalizer import _join_decimal_wraps
+from .source_text import _SourceText, _sub, _verbatim_wording
 from .text_boundaries import (
     _before_clause_delimiter,
     _remove_spans,
@@ -98,18 +100,6 @@ _COURSE_CLAUSE_END = re.compile(
 _LEADING_THENCE = re.compile(
     r"\W*(?:(?:and|then|running|continuing|proceeding)\s+)*thence\b", re.IGNORECASE
 )
-# Any bearing form in the deed's own wording (symbols, words, dashes, d/m units).
-# Possessive quantifiers keep long digit runs from backtracking.
-VERBATIM_BEARING = re.compile(
-    r"(?<![A-Za-z])(?:North|South|N|S)\.?(?![A-Za-z])\s*+\d++(?:\.\d++)?"
-    r"(?:\s*+(?:[\u00b0\u00ba'\u2032\u2019\"\u2033\u201d-]|degrees?(?![a-z])|deg(?![a-z])\.?"
-    r"|d(?![a-z])|minutes?(?![a-z])|min(?![a-z])\.?|m(?![a-z])|seconds?(?![a-z])"
-    r"|sec(?![a-z])\.?|s(?![a-z])|\d++(?:\.\d++)?))*+"
-    r"\s*+,?\s*+(?:East|West|E|W)(?![A-Za-z])",
-    re.IGNORECASE,
-)
-
-
 # A passing call ("passing a pipe at 50 feet"): a point passed on the line, ending at a
 # comma, a semicolon, adjoiner wording, the destination or the rest of the course
 # ("in all", "and continuing", "a total distance of").
@@ -418,8 +408,10 @@ def extract_along_to_fields(call_text: str) -> tuple[str, str]:
     Returns:
         Tuple of (along, to) descriptions
     """
+    if "\n" in call_text or "\r" in call_text:
+        call_text = _join_decimal_wraps(_SourceText(str(call_text)))
     clause = extract_course_clause(call_text)
-    return (clause.along, clause.to)
+    return (_verbatim_wording(clause.along), _verbatim_wording(clause.to))
 
 
 def _qualifier_wording(text: str) -> str:

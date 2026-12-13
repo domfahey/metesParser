@@ -1078,16 +1078,21 @@ def batch_command(
     summary_path = Path(summary_json) if summary_json else out_dir / "batch-summary.json"
     try:
         summary_path = _require_safe_output_path(summary_path)
-        if summary_path.resolve() in {pdf.resolve() for pdf in pdf_files}:
+        # On case-insensitive volumes, resolve() can retain two spellings of one file.
+        if summary_path.exists() and any(summary_path.samefile(pdf) for pdf in pdf_files):
             raise ValueError("Batch summary would replace an input PDF")
-        if summary_path.parent.resolve() == out_dir.resolve() and any(
-            is_csv_artifact(Path(csv_name), summary_path.name) for _, csv_name in assigned_pairs
+        out_dir.mkdir(parents=True, exist_ok=True)
+        if (
+            summary_path.parent.exists()
+            and summary_path.parent.samefile(out_dir)
+            and any(
+                is_csv_artifact(Path(csv_name), summary_path.name) for _, csv_name in assigned_pairs
+            )
         ):
             raise ValueError("Batch summary would replace a deed output")
-    except ValueError as exc:
+    except (OSError, ValueError) as exc:
         logger.error("Refusing unsafe batch summary path", path=str(summary_path), error=str(exc))
         sys.exit(1)
-    out_dir.mkdir(parents=True, exist_ok=True)
 
     entries: list[dict[str, Any]] = []
     stopped_early = False

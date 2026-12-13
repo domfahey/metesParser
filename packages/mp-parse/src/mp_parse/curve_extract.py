@@ -29,6 +29,11 @@ from .metadata import (
     _is_malformed_length_prefix,
     extract_witness_trees,
 )
+from .normalizer import (
+    AMBIGUOUS_DECIMAL_WRAP_ERROR,
+    _has_unresolved_decimal_wrap,
+    _join_decimal_wraps,
+)
 from .numbers import COMMA_NUMBER, parse_comma_number
 from .units import (
     LENGTH_NUMBER,
@@ -595,6 +600,10 @@ def extract_curve_info(text: str, distance_unit: str = "feet") -> dict[str, floa
 
     if not CURVE_KEYWORD_PATTERN.search(text):
         return curve_info
+    if "\n" in text or "\r" in text:
+        text = _join_decimal_wraps(text)
+        if _has_unresolved_decimal_wrap(text):
+            return {"malformed_element_error": AMBIGUOUS_DECIMAL_WRAP_ERROR}
 
     match = CURVE_PATTERN.search(text)
     if match and (

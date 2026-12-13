@@ -755,7 +755,15 @@ def test_triage_truncation_hyphenated_linebreaks_and_closure_grammar() -> None:
             "missing_pob_closure",
         ),
         ("a pin on a line extending to the point of beginning", "missing_pob_closure"),
+        ("a point at the beginning of a curve", "missing_pob_closure"),
+        ("the beginning of the next course", "missing_pob_closure"),
+        ("a post at the beginning of the easement", "missing_pob_closure"),
+        ("a stone at the beginning of Lot 9", "missing_pob_closure"),
+        ("a stone 200 feet west of a pin at the P.O.B.", "missing_pob_closure"),
+        ("a pin 100 feet easterly of a monument at the point of beginning", "missing_pob_closure"),
         ("the point of beginning", None),
+        ("the point of beginning of Parcel 1", None),
+        ("a pin at the beginning", None),
         ("a stone at the point and place of beginning", None),
         ("a pin which marks the point of beginning", None),
         ("a pin, returning to the point of beginning", None),
@@ -785,15 +793,18 @@ def test_triage_distinguishes_return_destination_from_offset_reference(
     assert detect_triage_truncation_reason(text, calls) == expected
 
 
-def test_triage_recognizes_return_after_a_course_qualifier() -> None:
+@pytest.mark.parametrize(
+    "qualifier", ["parallel to Main Street", "along a line east of Main Street"]
+)
+def test_triage_recognizes_return_after_a_course_qualifier(qualifier: str) -> None:
     from types import SimpleNamespace
 
     from mp_ocr import detect_triage_truncation_reason
 
     text = (
         "BEGINNING at a pin; THENCE N 0° E 100 ft; THENCE N 90° E 100 ft; "
-        "THENCE S 0° E 100 ft; THENCE N 90° W parallel to Main Street 99 ft "
-        "to the point of beginning."
+        f"THENCE S 0° E 100 ft; THENCE N 90° W {qualifier} 99 ft "
+        "to a pin at the point of beginning."
     )
     assert detect_triage_truncation_reason(text, [SimpleNamespace(to=None)] * 4) is None
 

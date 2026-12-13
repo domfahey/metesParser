@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from time import process_time
+
 from mp_parse.normalizer import merge_line_wrapped_calls
 
 
@@ -15,6 +17,22 @@ def test_decimal_wrap_does_not_join_a_lot_number_and_distance() -> None:
     assert merge_line_wrapped_calls("from Lot 100.\n 50 feet to a stake") == (
         "from Lot 100. 50 feet to a stake"
     )
+
+
+def test_internal_whitespace_without_a_line_break_scales_linearly() -> None:
+    def elapsed(spaces: int) -> float:
+        source = "THENCE N 0° E 100 feet" + " " * spaces + "to a pin."
+        samples = []
+        for _ in range(3):
+            start = process_time()
+            result = merge_line_wrapped_calls(source)
+            samples.append(process_time() - start)
+            assert result == source
+        return min(samples)
+
+    small, large = elapsed(4000), elapsed(16000)
+    # Four times the whitespace should take about four times the work.
+    assert large < max(0.01, 8 * small), (small, large)
 
 
 class TestExpandAbbreviations:

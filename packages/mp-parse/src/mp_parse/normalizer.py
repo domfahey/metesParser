@@ -10,9 +10,22 @@ import re
 from collections.abc import Callable
 from re import Match
 
-from .course_clauses import VERBATIM_BEARING
+from mp_bearing.dms import COMMA_WORD_DMS
+
 from .source_text import _sub
-from .units import LENGTH_NUMBER, LENGTH_UNIT, NUMERIC_DASHES
+from .units import LENGTH_NUMBER, LENGTH_UNIT, NUMERIC_DASHES, VULGAR_FRACTIONS
+
+# Any bearing form in the deed's own wording (symbols, words, dashes, d/m units).
+# Possessive quantifiers keep long digit runs from backtracking.
+VERBATIM_BEARING = re.compile(
+    r"(?<![A-Za-z])(?:North|South|N|S)\.?(?![A-Za-z])\s*+\d++(?:\.\d++)?"
+    r"(?:\s*+(?:[\u00b0\u00ba'\u2032\u2019\"\u2033\u201d-]|degrees?(?![a-z])|deg(?![a-z])\.?"
+    r"|d(?![a-z])|minutes?(?![a-z])|min(?![a-z])\.?|m(?![a-z])|seconds?(?![a-z])"
+    r"|sec(?![a-z])\.?|s(?![a-z])|\d++(?:\.\d++)?))*+"
+    r"\s*+,?\s*+(?:East|West|E|W)(?![A-Za-z])",
+    re.IGNORECASE,
+)
+
 
 # ----- Survey abbreviation table -----
 
@@ -56,8 +69,21 @@ _LINE_START = re.compile(
     re.IGNORECASE,
 )
 _LINE_WRAP = r"[^\S\r\n]*(?:\r\n|\r|\n)[^\S\r\n]*"
-_NUMERIC_WRAP = r"[^\S\r\n]*[\r\n]\s*"
+# Start only at the first character of a horizontal whitespace run. Otherwise
+# a line without a break rescans the rest of the run at every position.
+_NUMERIC_WRAP = r"(?<![^\S\r\n])[^\S\r\n]*+[\r\n]\s*+"
+_WRAP_CONTEXT = 160
+AMBIGUOUS_DECIMAL_WRAP_ERROR = "Ambiguous wrapped decimal in course measurement"
 _DASH = rf"[{re.escape(NUMERIC_DASHES)}]"
+_MEASUREMENT_NOTE = r"\([^()]{0,40}\)"
+# A token after the period with its own decimal point or fraction still needs
+# review, even though its digits cannot be appended to the whole-number part.
+_DECIMAL_WRAP = re.compile(
+    rf"(?<=\d\.){_NUMERIC_WRAP}(?=(?P<sign_or_point>(?:\+|{_DASH})\s*+\.?|\.)?\d++"
+    rf"(?P<extra>(?:(?:[.,/⁄]|\s*+{_DASH}\s*+|\s++)\d++)*+(?:\s*+[{VULGAR_FRACTIONS}])?)"
+    rf"\s*+(?:{_MEASUREMENT_NOTE}\s*+)?(?:{LENGTH_UNIT}|inches?\b|in\b|[\"″]))",
+    re.IGNORECASE,
+)
 _ID_NUMBER_TAIL = re.compile(rf"[^\W\d](?P<number>\d+)(?:{_DASH}|[/⁄])$")
 _STRUCTURAL_LINE_START = re.compile(
     r"(?:THENCE|THEN|PROCEEDING|BEGINNING|COMMENCING|FROM|POB|POINT|TRACT|PARCEL|"
@@ -71,11 +97,74 @@ _DISTANCE_LEAD = re.compile(
     r"(?:thence|then|running|proceeding)\s+(?:due\s+)?(?:north|south|east|west|[NSEW]))$",
     re.IGNORECASE,
 )
+_APPROXIMATE = r"(?:about|approx(?:imately)?\.?|nearly|roughly|more\s+or\s+less)"
+_DECIMAL_LENGTH_LEAD = re.compile(
+    rf"\b(?:a\s+total\s+of|(?:distance|radius|chord|arc|length|width)"
+    rf"(?:\s+of)?\s+{_APPROXIMATE})$",
+    re.IGNORECASE,
+)
+_BEARING_LENGTH_TAIL = re.compile(
+    rf"\b(?:for|along\s+(?:said|this|the)\s+line|on\s+a\s+line)"
+    rf"(?:\s+{_APPROXIMATE})?$",
+    re.IGNORECASE,
+)
+_REFERENCE_NUMBER = re.compile(
+    rf"(?:{_REFERENCE_NOUN}|\b(?:point|station|sta|route|rte|highway|hwy|map|sheet|"
+    r"instrument|deed|file|numbered|number|no|pin|stake|post|monument))\b\.?"
+    r"\s*(?:(?:no\.?|num(?:ber)?)\s*)?(?:#\s*)?"
+    r"[a-z]*\d+(?:[.,+-]\d+)*\.$",
+    re.IGNORECASE,
+)
+_ATTACHED_IDENTIFIER_PREFIX = re.compile(r"\b[^\W\d_]\w*$")
 _PRECEDING_LENGTH = re.compile(rf"{LENGTH_NUMBER}\s*{LENGTH_UNIT}(?:\s+and)?$", re.IGNORECASE)
 
 
 def _ends_with_bearing(text: str) -> bool:
-    return any(bearing.end() == len(text) for bearing in VERBATIM_BEARING.finditer(text))
+    return any(
+        bearing.end() == len(text)
+        for pattern in (VERBATIM_BEARING, COMMA_WORD_DMS)
+        for bearing in pattern.finditer(text)
+    )
+
+
+def _decimal_prefix(before: str) -> str | None:
+    """Wording before a valid whole-number token and its period at the line break."""
+    whole = _DECIMAL_WHOLE.search(before)
+    return before[: whole.start()] if whole else None
+
+
+def _separate_reference_number(match: Match[str]) -> bool:
+    before = match.string[max(0, match.start() - _WRAP_CONTEXT) : match.start()]
+    if _REFERENCE_NUMBER.search(before):
+        return True
+    prefix = _decimal_prefix(before)
+    return bool(prefix and _ATTACHED_IDENTIFIER_PREFIX.search(prefix))
+
+
+def _has_unresolved_decimal_wrap(text: str) -> bool:
+    return any(not _separate_reference_number(match) for match in _DECIMAL_WRAP.finditer(text))
+
+
+def _join_decimal_wraps(text: str) -> str:
+    def join(match: Match[str]) -> str:
+        before = match.string[max(0, match.start() - _WRAP_CONTEXT) : match.start()]
+        prefix = _decimal_prefix(before)
+        if prefix is None or match["sign_or_point"] or match["extra"]:
+            return match[0]
+        lead = prefix.rstrip(" \t\r\n,:=")
+        bearing_tail = _BEARING_LENGTH_TAIL.search(lead)
+        bearing = lead[: bearing_tail.start()].rstrip(" \t\r\n,:") if bearing_tail else lead
+        if (
+            not lead
+            or _DECIMAL_LENGTH_LEAD.search(lead)
+            or _PRECEDING_LENGTH.search(lead)
+            or _DISTANCE_LEAD.search(bearing)
+            or _ends_with_bearing(bearing)
+        ):
+            return ""
+        return match[0]
+
+    return _sub(_DECIMAL_WRAP, join, text)
 
 
 def merge_line_wrapped_calls(text: str) -> str:
@@ -101,7 +190,7 @@ def merge_line_wrapped_calls(text: str) -> str:
     # Join wrapped signs to their digits and wrapped fractions to their denominators.
     # Keeping the dash intact lets the length reader reject unsupported forms.
     def _numeric_wrap(match: Match[str]) -> str:
-        left = match.string[max(0, match.start() - 160) : match.start()]
+        left = match.string[max(0, match.start() - _WRAP_CONTEXT) : match.start()]
         identifier = _ID_NUMBER_TAIL.search(left)
         if identifier is not None:
             lead = left[: identifier.start("number")]
@@ -115,28 +204,15 @@ def merge_line_wrapped_calls(text: str) -> str:
         text,
     )
 
-    def _decimal_wrap(match: Match[str]) -> str:
-        before = match.string[max(0, match.start() - 160) : match.start()]
-        whole = _DECIMAL_WHOLE.search(before)
-        if whole is None:
-            return match[0]
-        lead = before[: whole.start()].rstrip(" \t\r\n,:=")
-        if not lead or _DISTANCE_LEAD.search(lead) or _PRECEDING_LENGTH.search(lead):
-            return ""
-        if _ends_with_bearing(lead):
-            return ""
-        # A reference number ending a sentence can also be followed by a length.
-        return match[0]
-
-    text = _sub(
-        rf"(?<=\d\.){_NUMERIC_WRAP}(?=\d+\s*(?:{LENGTH_UNIT}|inches?\b|in\b|[\"″]))",
-        _decimal_wrap,
-        text,
-        flags=re.IGNORECASE,
-    )
+    text = _join_decimal_wraps(text)
 
     def _line_break(match: Match[str]) -> str:
-        return "\n" if _LINE_START.match(match.string, match.end()) else " "
+        if _LINE_START.match(match.string, match.end()):
+            return "\n"
+        decimal = _DECIMAL_WRAP.match(match.string, match.start())
+        # Keep the evidence of unresolved decimals so readers cannot take only
+        # the fractional digits as a whole length after flattening the source.
+        return "\n" if decimal and not _separate_reference_number(decimal) else " "
 
     return _sub(_NUMERIC_WRAP, _line_break, text.strip())
 
@@ -609,7 +685,7 @@ def split_comma_joined_courses(text: str) -> str:
 
 
 # "704.61 (surveyed as 704.60) feet": the note goes after the unit so the number keeps it.
-_NOTE_BEFORE_UNIT = re.compile(r"(\d)\s*(\([^()]{0,40}\))\s*(feet|foot|ft\b)", re.IGNORECASE)
+_NOTE_BEFORE_UNIT = re.compile(rf"(\d)\s*({_MEASUREMENT_NOTE})\s*(feet|foot|ft\b)", re.IGNORECASE)
 
 
 def move_distance_notes(text: str) -> str:

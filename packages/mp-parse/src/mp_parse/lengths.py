@@ -9,6 +9,7 @@ from typing import NamedTuple
 from mp_bearing import QUADRANT_PATTERN
 from mp_models import ConversionFactors
 
+from .normalizer import _has_unresolved_decimal_wrap, _join_decimal_wraps
 from .units import (
     LENGTH_NUMBER,
     LENGTH_UNIT,
@@ -622,8 +623,13 @@ def read_course_length(text: str) -> CourseLengthReading:
     stated total, are ambiguous: the reading is 0.0 and ``ambiguous`` lists each
     as written, so none is chosen. A compound with a component that cannot be
     summed reads 0.0. Foot marks (') are read only when no unit-word length is
-    the course length.
+    the course length. A line break within a decimal is joined only where its
+    wording establishes a single measurement.
     """
+    if "\n" in text or "\r" in text:
+        text = _join_decimal_wraps(text)
+        if _has_unresolved_decimal_wrap(text):
+            return CourseLengthReading(0.0, "feet")
     runs = _length_runs(text)
     if runs is None or _has_malformed_foot_mark(text):
         return CourseLengthReading(0.0, "feet")
