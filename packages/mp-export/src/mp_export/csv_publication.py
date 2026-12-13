@@ -24,6 +24,10 @@ def csv_namespace_keys(stem: str) -> tuple[str, str]:
     return stem.casefold(), family.casefold()
 
 
+def _filename_key(name: str) -> str:
+    return unicodedata.normalize("NFC", name).casefold()
+
+
 def raw_audit_stem(output: Path) -> str:
     """Keep raw audit files visibly separate from verified sidecars."""
     stem = output.stem if output.suffix.lower() == ".csv" else output.name
@@ -38,25 +42,30 @@ def _verified_base(output: Path) -> Path:
     )
 
 
-def _artifact_names(base: Path, *, raw: bool) -> re.Pattern[str]:
+def _artifact_names(base: Path, *, raw: bool, casefold: bool = False) -> re.Pattern[str]:
+    def literal(name: str) -> str:
+        # Derive names first. Only the exact lowercase suffix changes the raw audit stem.
+        return re.escape(_filename_key(name) if casefold else name)
+
     if raw:
         return re.compile(
-            rf"{re.escape(base.name)}|{re.escape(raw_audit_stem(base))}\.audit\.(?:json|html)"
+            rf"{literal(base.name)}|{literal(raw_audit_stem(base))}\.audit\.(?:json|html)"
         )
     return re.compile(
-        re.escape(base.stem)
-        + rf"(?:(?:_tract[1-9][0-9]*)?{re.escape(base.suffix)}|\.metadata\.txt|\.audit\.(?:json|html))"
+        literal(base.stem)
+        + rf"(?:(?:_tract[1-9][0-9]*)?{literal(base.suffix)}|\.metadata\.txt|\.audit\.(?:json|html))"
     )
 
 
 def is_csv_artifact(output: Path, name: str) -> bool:
     """Is a same-directory filename reserved for this batch item's possible outputs?"""
     base = _verified_base(output)
-    name = unicodedata.normalize("NFC", name).casefold()
+    name = _filename_key(name)
     for path, raw in ((output, True), (base, False)):
-        path = path.with_name(unicodedata.normalize("NFC", path.name).casefold())
-        record = path.with_suffix(".metadata.txt" if raw else ".verification.txt")
-        if name == record.name or _artifact_names(path, raw=raw).fullmatch(name):
+        record_suffix = ".metadata.txt" if raw else ".verification.txt"
+        if name == _filename_key(path.with_suffix(record_suffix).name) or _artifact_names(
+            path, raw=raw, casefold=True
+        ).fullmatch(name):
             return True
     return False
 

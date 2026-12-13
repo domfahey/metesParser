@@ -104,6 +104,23 @@ def test_batch_summary_refuses_an_alias_of_any_input_before_extraction(monkeypat
     extract.assert_not_called()
 
 
+def test_batch_summary_refuses_the_mixed_case_raw_audit_path(monkeypatch, tmp_path):
+    pdf = tmp_path / "deed_VERIFIED.pdf"
+    pdf.write_bytes(b"%PDF-1.4")
+    out = tmp_path / "out"
+    summary = out / "deed_VERIFIED.audit.json"
+    extract = Mock(side_effect=RuntimeError("unexpected extraction"))
+    monkeypatch.setattr(cli, "_extract_and_publish", extract)
+
+    with pytest.raises(SystemExit) as exc:
+        cli.batch_command([str(pdf)], str(out), audit=True, summary_json=str(summary))
+
+    assert exc.value.code == 1
+    assert not summary.exists()
+    assert not list(out.iterdir())
+    extract.assert_not_called()
+
+
 def test_batch_summary_checks_the_actual_output_directory(monkeypatch, tmp_path):
     pdf = tmp_path / "deed.pdf"
     pdf.write_bytes(b"%PDF-1.4")

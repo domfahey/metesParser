@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 from mp_export import csv_to_calls, export_verified_csv
-from mp_export.csv_publication import csv_publication
+from mp_export.csv_publication import csv_publication, is_csv_artifact
 from mp_models import AuditContext, DeedCall, LegalDescription, RunMetadata, Tract
 from mp_verify import verify_closure
 
@@ -54,6 +54,22 @@ def _publish(output, sides, *, audit=False, fail_last=False):
 
 def _snapshot(directory):
     return {p.name: p.read_bytes() for p in directory.iterdir()}
+
+
+@pytest.mark.parametrize(
+    ("output_name", "candidate", "expected"),
+    [
+        ("deed_VERIFIED.csv", "deed_VERIFIED.audit.json", True),
+        ("deed_VERIFIED.csv", "DEED_verified.AUDIT.JSON", True),
+        ("deed_VERIFIED.csv", "deed.audit.json", False),
+        ("deed_verified.csv", "deed.audit.json", True),
+        ("caf\u00e9.csv", "cafe\u0301.audit.json", True),
+    ],
+)
+def test_batch_summary_reserves_actual_raw_audit_names_and_aliases(
+    output_name, candidate, expected
+):
+    assert is_csv_artifact(Path(output_name), candidate) is expected
 
 
 @pytest.mark.parametrize("base", ["parcel.csv", "parcel_verified.csv", "parcel [east].v1.csv"])

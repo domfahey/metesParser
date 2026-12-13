@@ -76,11 +76,10 @@ _WRAP_CONTEXT = 160
 AMBIGUOUS_DECIMAL_WRAP_ERROR = "Ambiguous wrapped decimal in course measurement"
 _DASH = rf"[{re.escape(NUMERIC_DASHES)}]"
 _MEASUREMENT_NOTE = r"\([^()]{0,40}\)"
-# A token after the period with its own decimal point or fraction still needs
-# review, even though its digits cannot be appended to the whole-number part.
+# Capture the entire suffix so a malformed split cannot become a shorter length.
 _DECIMAL_WRAP = re.compile(
-    rf"(?<=\d\.){_NUMERIC_WRAP}(?=(?P<sign_or_point>(?:\+|{_DASH})\s*+\.?|\.)?\d++"
-    rf"(?P<extra>(?:(?:[.,/⁄]|\s*+{_DASH}\s*+|\s++)\d++)*+(?:\s*+[{VULGAR_FRACTIONS}])?)"
+    rf"(?<=\d[.,]){_NUMERIC_WRAP}(?=(?P<tail>(?:(?:\+|{_DASH})\s*+\.?|\.)?\d++"
+    rf"(?:(?:[.,/⁄]|\s*+{_DASH}\s*+|\s++)\d++)*+(?:\s*+[{VULGAR_FRACTIONS}])?)"
     rf"\s*+(?:{_MEASUREMENT_NOTE}\s*+)?(?:{LENGTH_UNIT}|inches?\b|in\b|[\"″]))",
     re.IGNORECASE,
 )
@@ -91,7 +90,7 @@ _STRUCTURAL_LINE_START = re.compile(
     re.IGNORECASE,
 )
 _REFERENCE_NOUN = r"\b(?:lot|block|blk|tract|parcel|plat|page|book|liber|lib|unit|apt|suite|bldg|sec|section|part|pt)"
-_DECIMAL_WHOLE = re.compile(r"(?<![\d.,])(?:\d{1,3}(?:,\d{3})+|\d+)\.$")
+_DECIMAL_WHOLE = re.compile(r"(?<![\d.,])(?:\d{1,3}(?:,\d{3})+|\d+)[.,]$")
 _DISTANCE_LEAD = re.compile(
     r"\b(?:(?:distance|radius|chord(?:\s+length)?|arc(?:\s+length)?|length|width)(?:\s+of)?|"
     r"(?:thence|then|running|proceeding)\s+(?:due\s+)?(?:north|south|east|west|[NSEW]))$",
@@ -112,7 +111,7 @@ _REFERENCE_NUMBER = re.compile(
     rf"(?:{_REFERENCE_NOUN}|\b(?:point|station|sta|route|rte|highway|hwy|map|sheet|"
     r"instrument|deed|file|numbered|number|no|pin|stake|post|monument))\b\.?"
     r"\s*(?:(?:no\.?|num(?:ber)?)\s*)?(?:#\s*)?"
-    r"[a-z]*\d+(?:[.,+-]\d+)*\.$",
+    r"[a-z]*\d+(?:[.,+-]\d+)*[.,]$",
     re.IGNORECASE,
 )
 _ATTACHED_IDENTIFIER_PREFIX = re.compile(r"\b[^\W\d_]\w*$")
@@ -127,8 +126,12 @@ def _ends_with_bearing(text: str) -> bool:
     )
 
 
+def _introduces_length(text: str) -> bool:
+    return bool(_DISTANCE_LEAD.search(text)) or _ends_with_bearing(text)
+
+
 def _decimal_prefix(before: str) -> str | None:
-    """Wording before a valid whole-number token and its period at the line break."""
+    """Wording before a valid whole number and its separator at the line break."""
     whole = _DECIMAL_WHOLE.search(before)
     return before[: whole.start()] if whole else None
 
@@ -138,7 +141,10 @@ def _separate_reference_number(match: Match[str]) -> bool:
     if _REFERENCE_NUMBER.search(before):
         return True
     prefix = _decimal_prefix(before)
-    return bool(prefix and _ATTACHED_IDENTIFIER_PREFIX.search(prefix))
+    # The E in "N 0° E1," belongs to the bearing, unlike the A in "Road A1,".
+    return bool(
+        prefix and _ATTACHED_IDENTIFIER_PREFIX.search(prefix) and not _introduces_length(prefix)
+    )
 
 
 def _has_unresolved_decimal_wrap(text: str) -> bool:
@@ -149,7 +155,8 @@ def _join_decimal_wraps(text: str) -> str:
     def join(match: Match[str]) -> str:
         before = match.string[max(0, match.start() - _WRAP_CONTEXT) : match.start()]
         prefix = _decimal_prefix(before)
-        if prefix is None or match["sign_or_point"] or match["extra"]:
+        # The shared grammar distinguishes a decimal comma from thousands grouping.
+        if prefix is None or not re.fullmatch(LENGTH_NUMBER, before[len(prefix) :] + match["tail"]):
             return match[0]
         lead = prefix.rstrip(" \t\r\n,:=")
         bearing_tail = _BEARING_LENGTH_TAIL.search(lead)
@@ -158,8 +165,7 @@ def _join_decimal_wraps(text: str) -> str:
             not lead
             or _DECIMAL_LENGTH_LEAD.search(lead)
             or _PRECEDING_LENGTH.search(lead)
-            or _DISTANCE_LEAD.search(bearing)
-            or _ends_with_bearing(bearing)
+            or _introduces_length(bearing)
         ):
             return ""
         return match[0]
@@ -194,7 +200,7 @@ def merge_line_wrapped_calls(text: str) -> str:
         identifier = _ID_NUMBER_TAIL.search(left)
         if identifier is not None:
             lead = left[: identifier.start("number")]
-            if not (_ends_with_bearing(lead) or _DISTANCE_LEAD.search(lead)):
+            if not _introduces_length(lead):
                 return match[0]
         return ""
 

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from time import process_time
 
+import pytest
+from mp_parse import extract_calls
 from mp_parse.normalizer import merge_line_wrapped_calls
 
 
@@ -13,10 +15,25 @@ def test_word_wrap_does_not_consume_a_course_opener() -> None:
     )
 
 
-def test_decimal_wrap_does_not_join_a_lot_number_and_distance() -> None:
-    assert merge_line_wrapped_calls("from Lot 100.\n 50 feet to a stake") == (
-        "from Lot 100. 50 feet to a stake"
+@pytest.mark.parametrize("reference", ["Lot 100.", "Lot 100,", "Station 10+00,", "Road A100,"])
+def test_number_wrap_does_not_join_a_reference_and_distance(reference: str) -> None:
+    assert merge_line_wrapped_calls(f"from {reference}\n 50 feet to a stake") == (
+        f"from {reference} 50 feet to a stake"
     )
+
+
+@pytest.mark.parametrize(
+    "wrapped", ["1,\n200", "1,\n200.50", "12,\n345,678", "12,345,\n678", "300,\n07"]
+)
+def test_wrapped_commas_keep_the_same_length_as_inline_text(wrapped: str) -> None:
+    course = f"THENCE N 0° E {wrapped} feet to a pin"
+    assert merge_line_wrapped_calls(course) == course.replace("\n", "")
+
+
+@pytest.mark.parametrize("lead", ["N 0° E", "N 0° E a distance of", "N 45.3000° E"])
+def test_bad_comma_group_attached_to_a_bearing_or_length_cue_is_not_a_reference(lead: str) -> None:
+    with pytest.raises(ValueError, match="Ambiguous wrapped decimal"):
+        extract_calls(f"THENCE {lead}1,\n23 feet to a pin.")
 
 
 def test_internal_whitespace_without_a_line_break_scales_linearly() -> None:

@@ -311,6 +311,21 @@ def test_wrapped_length_can_follow_a_compact_bearing(course: str, distance: floa
     assert call.distance_ft == pytest.approx(distance)
 
 
+@pytest.mark.parametrize("gap", ["", " "])
+def test_packed_dms_bearing_allows_attached_distance(gap: str) -> None:
+    [call], _ = extract_calls(f"THENCE N 45.3000° E{gap}100FT to a pin.")
+    assert call.bearing_azimuth_deg_from_north == 45.5
+    assert call.distance_ft == 100.0
+
+
+def test_identifier_and_malformed_length_guards_remain_for_attached_distances() -> None:
+    with pytest.raises(ValueError, match="Missing boundary course distance"):
+        extract_calls("THENCE N 45.3000° E100.5 1/2FT to a pin.")
+
+    with pytest.raises(ValueError, match="Missing boundary course distance"):
+        extract_calls("THENCE N 45° E along sign A100FT to a pin.")
+
+
 @pytest.mark.parametrize("distance", ["36.50", "36.\n50"])
 def test_attached_distance_after_an_explicit_length_lead_is_not_an_identifier(
     distance: str,

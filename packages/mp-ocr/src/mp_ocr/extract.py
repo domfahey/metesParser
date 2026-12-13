@@ -275,8 +275,10 @@ _NORM_GUARD_AREA_RE = re.compile(
     re.IGNORECASE,
 )
 
+_NORM_GUARD_CURVE_CUE = r"(?:curv(?:e|ed|ing)|arc|turn(?:ing|ed)?)"
+_NORM_GUARD_TURN_SIDE = r"(?:left|right(?!(?:\s*-\s*|\s+)of(?:\s*-\s*|\s+)way\b))"
 _NORM_GUARD_CURVE_DIR_RE = re.compile(
-    r"\b(?:curv(?:e|ed|ing)|arc|turn(?:ing|ed)?)\b[^.;]{0,160}?\b(?P<cdir>left|right(?!(?:\s*-\s*|\s+)of(?:\s*-\s*|\s+)way\b))\b",
+    rf"\b{_NORM_GUARD_CURVE_CUE}\b[^.;]{{0,160}}?\b(?P<cdir>{_NORM_GUARD_TURN_SIDE})\b",
     re.IGNORECASE,
 )
 
@@ -291,8 +293,8 @@ _NORM_GUARD_DIRECTION_WRAP_RE = re.compile(_NORM_GUARD_DIRECTION_WRAP)
 _NORM_GUARD_WRAPPED_WORD_RE = re.compile(
     rf"\b(?:[A-Za-z0-9]{{1,15}}{_NORM_GUARD_DIRECTION_WRAP})+[A-Za-z0-9]{{1,15}}\b"
 )
-_NORM_GUARD_DIRECTION_WORD_RE = re.compile(
-    rf"{_NORM_GUARD_QUALIFIED_CARDINAL}|{_NORM_GUARD_CARDINAL_WORD}|[NS][EW]",
+_NORM_GUARD_COURSE_WORD_RE = re.compile(
+    rf"{_NORM_GUARD_QUALIFIED_CARDINAL}|{_NORM_GUARD_CARDINAL_WORD}|[NS][EW]|{_NORM_GUARD_CURVE_CUE}|left|right",
     re.IGNORECASE,
 )
 _NORM_GUARD_CARDINAL_TAIL = rf"\.?{_NORM_GUARD_WRAP}(?:,{_NORM_GUARD_WRAP})?"
@@ -306,6 +308,17 @@ _NORM_GUARD_DISTANCE_LEAD = (
     rf"(?:{_NORM_GUARD_WRAP_REQ}of\b)?{_NORM_GUARD_WRAP_REQ}(?:{_NORM_GUARD_APPROXIMATION})?)?"
 )
 _NORM_GUARD_MOVEMENT = r"(?:along|alg|continuing|partly|forming|parallel|between|on|in|upon|with)"
+_NORM_GUARD_CURVE_TURN = (
+    rf"{_NORM_GUARD_CURVE_CUE}\b\s*+(?:,\s*+)?"
+    rf"(?:(?:to|towards?)\s++)?(?:the\s++)?{_NORM_GUARD_TURN_SIDE}\b"
+)
+# A decimal point can occur in the same course. Stop at a sentence or the next THENCE.
+_NORM_GUARD_CURVE_MOVEMENT_RE = re.compile(
+    rf"{_NORM_GUARD_CARDINAL_TAIL}(?:{_NORM_GUARD_CURVE_TURN}|"
+    rf"(?:{_NORM_GUARD_MOVEMENT}|curving|turning|following|around)\b"
+    rf"(?:(?!\bthence\b)[^.;]|\.(?=\d)){{0,160}}?\b{_NORM_GUARD_CURVE_TURN})",
+    re.IGNORECASE,
+)
 _NORM_GUARD_CARDINAL_ONLY_RE = re.compile(
     rf"\b(?P<qualified>{_NORM_GUARD_QUALIFIED_CARDINAL})\b"
     # Bare compass words and initials also appear in addresses and lot labels.
@@ -315,7 +328,7 @@ _NORM_GUARD_CARDINAL_ONLY_RE = re.compile(
     rf"(?P<bare>{_NORM_GUARD_CARDINAL_TOKEN})\b"
     rf"(?={_NORM_GUARD_CARDINAL_TAIL}(?:{_NORM_GUARD_DISTANCE_LEAD}(?:\d|\.\d)"
     rf"|(?:{_NORM_GUARD_MOVEMENT}|to|for|by)\b))"
-    rf"|\b(?P<measured>{_NORM_GUARD_CARDINAL_TOKEN})\b",
+    rf"|\b(?P<contextual>{_NORM_GUARD_CARDINAL_TOKEN})\b",
     re.IGNORECASE,
 )
 _NORM_GUARD_CARDINAL_MEASUREMENT_RE = re.compile(
@@ -362,8 +375,8 @@ _TRIAGE_POB_EVIDENCE_RE = re.compile(
     r"(?:(?:the|a)\s+)?(?:said\s+)?(?:first[-\s]+mentioned\s+|true\s+|remote\s+)?"
     r"(?:point\s+(?:(?:and|or)\s+place\s+)?of\s+beginning|place\s+of\s+beginning|"
     r"point\s+of\s+commencement|"
-    # Bare "beginning" must identify the start of this description.
-    r"beginning(?!\s++of\b(?!\s++this\s++(?:description|tract|parcel)\b))"
+    # Check what "beginning [point/corner]" belongs to before treating it as a return.
+    r"beginning(?:\s++(?:point|corner)\b)?+(?!\s++of\b(?!\s++this\s++(?:description|tract|parcel)\b))"
     r"|(?:[TR]\.?\s*)?P\.?\s*O\.?\s*B)\b"
     # An explicit start marker can still identify a curve or course within the boundary.
     r"(?!\.?\s++of\s++(?:(?:a|an|the|this|that|said|another)\s++)?"
@@ -837,12 +850,12 @@ def _extract_curve_direction_signature(text: str) -> list[str]:
 
 
 def _unwrap_normalization_directions(text: str) -> str:
-    """Join wrapped compass words without changing wrapped numbers or units."""
+    """Join wrapped compass and turn words without changing wrapped numbers or units."""
 
     def unwrap(match: re.Match[str]) -> str:
         wrapped = match.group()
         joined = _NORM_GUARD_DIRECTION_WRAP_RE.sub("", wrapped)
-        return joined if _NORM_GUARD_DIRECTION_WORD_RE.fullmatch(joined) else wrapped
+        return joined if _NORM_GUARD_COURSE_WORD_RE.fullmatch(joined) else wrapped
 
     return _NORM_GUARD_WRAPPED_WORD_RE.sub(unwrap, text)
 
@@ -864,12 +877,18 @@ def _extract_cardinal_direction_signature(
             before = " ".join(text[max(0, start - 48) : start].split())
             if _NORM_GUARD_CARDINAL_LABEL_RE.search(before):
                 continue
-        if group == "measured" and not _NORM_GUARD_CARDINAL_MEASUREMENT_RE.match(text, end):
+        curve_movement = _NORM_GUARD_CURVE_MOVEMENT_RE.match(text, end)
+        if group == "contextual" and not (
+            curve_movement or _NORM_GUARD_CARDINAL_MEASUREMENT_RE.match(text, end)
+        ):
             continue
         raw_direction = _canonical_ocr_direction(match.group(group))
         if group == "qualified":
             raw_direction = re.sub(r"(?:wardly|erly|ly)$", "", raw_direction)
         direction = _NORM_GUARD_CARDINAL_ABBR.get(raw_direction, raw_direction)
+        if curve_movement and group != "qualified" and len(direction) == 1:
+            # The curve parser reads "South curving" as a compass cue but omits "S curving".
+            direction = raw_direction
         # An axial course such as "North 100 feet" is read as due north;
         # "Northwardly 100 feet" supplies no exact bearing.
         out.append((idx, direction, group == "qualified" and len(direction) == 1))

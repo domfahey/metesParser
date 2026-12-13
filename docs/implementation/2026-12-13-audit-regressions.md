@@ -43,10 +43,32 @@ passed afterward. The whitespace regression has a separate scaling test.
 | Interrupted publication | An interrupt after a rename leaves no extra verified tract after rollback. Interrupting rollback itself preserves backups and blocks another writer. | [Recovery](../../packages/mp-export/tests/test_verified_publication.py) |
 
 The [evaluation checkpoint tests](../../tests/unit/test_eval_model_vs_gt.py)
-also cover invalidation of scores from versions 3 and 4. Version 5 reruns
-evaluation with the corrected distance and page-triage rules.
+cover invalidation of scores from versions 3, 4 and 5. Version 6 reruns
+evaluation with the updated parsing and OCR rules.
 
-### Review verification
+### Follow-up to `783fac9`
+
+The 17 added or extended regression tests produced 135 cases. With the same
+tests on `783fac9`, 42 failed and 93 passed. All 135 passed after the fixes.
+
+| Finding | Checked behavior | Regression tests |
+| --- | --- | --- |
+| Intermediate endpoints | A pin at the beginning point of a curve or the beginning corner of Lot 2 triggers a full-PDF retry and recovers the fourth course. | [Page triage](../../tests/unit/test_ocr_audit_regressions.py) |
+| Packed bearings | `N 45.3000° E100FT` preserves the 45.5° azimuth and 100-foot distance. A sign labeled `A100` supplies no distance. | [Attached distances](../../packages/mp-parse/tests/test_length_number_fractions.py) |
+| Wrapped commas | Verified CSV re-import gives 1,440,000 sq ft for a square with sides written as `1,` then `200 feet`, and 90,042.0049 sq ft for `300,` then `07 feet`. Ambiguous measurements block export. | [Normalization](../../packages/mp-parse/tests/test_normalizer.py) · [Review](../../packages/mp-review/tests/test_review.py) |
+| OCR direction | A rewrite from `SW curving` to `NE curving` cannot clear a conflict with a northeast chord. The audit retains the rejected response. | [Direction checks](../../packages/mp-ocr/tests/test_normalization_integrity.py) · [Pipeline](../../tests/unit/test_ocr_audit_regressions.py) |
+| Batch output names | Preflight rejects a summary targeting `deed_VERIFIED.audit.json` for `deed_VERIFIED.pdf`, including case aliases. | [Reservations](../../packages/mp-export/tests/test_verified_publication.py) · [Batch CLI](../../tests/unit/test_csv_republication.py) |
+
+`make pre-commit` and `make ci` passed. The root suite passed 9,436 tests
+at 98.92% coverage and the package suite passed 9,006 at 98.96%. All seven
+packages exceeded 95%. The 20 plugin tests, five corpus cases, 50 local
+Chromium tests and the self-check on 87 deeds and 648 courses passed.
+An extracted plugin outside the checkout verified all six engine wheels and
+reproduced the wrapped and packed examples, blocked an ambiguous split and
+detected the audit name collision. OCR was mocked. Live Mapbox and native
+Claude/Cowork acceptance were outside the run.
+
+### Review verification at `783fac9`
 
 The same 247 cases from the 35 new or modified test functions ran against
 isolated copies of the engine. On `3b9ebec`, 148 failed and 99 passed.

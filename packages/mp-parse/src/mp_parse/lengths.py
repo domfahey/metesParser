@@ -7,6 +7,7 @@ from re import Match
 from typing import NamedTuple
 
 from mp_bearing import QUADRANT_PATTERN
+from mp_bearing.dms import PACKED_DMS_PATTERN
 from mp_models import ConversionFactors
 
 from .normalizer import _has_unresolved_decimal_wrap, _join_decimal_wraps
@@ -475,7 +476,10 @@ _SPACED_MINUS_LENGTH_BEFORE = re.compile(
 )
 _PARTIAL_LENGTH_PREFIX = re.compile(rf"\d\s*[{re.escape(NUMERIC_DASHES)}/⁄]\s*$")
 _ATTACHED_LENGTH_LEAD = re.compile(r"\b(?:distance|length)\s+of$", re.IGNORECASE)
-_ATTACHED_BEARING = re.compile(QUADRANT_PATTERN.pattern + r"$", QUADRANT_PATTERN.flags)
+_ATTACHED_BEARING = re.compile(
+    rf"(?:{QUADRANT_PATTERN.pattern}|\b{PACKED_DMS_PATTERN.pattern})$",
+    QUADRANT_PATTERN.flags | PACKED_DMS_PATTERN.flags,
+)
 
 
 def _is_malformed_length_prefix(text: str, start: int) -> bool:

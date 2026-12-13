@@ -502,6 +502,47 @@ class TestPDFProcessorNormalizationGuard:
         mirrored = "THENCE along said line SW 100 feet to an iron pin."
         assert not verify_normalization_integrity(source, mirrored)[0]
 
+    @pytest.mark.parametrize(
+        "curve_clause",
+        [
+            "THENCE {direction} curving to the right",
+            "THENCE {direction} curving to the ri-\nght",
+            "THENCE {direction} curving\n\nto the right",
+            "THENCE {direction} curving, to the right",
+            "THENCE {direction} curving with the line, on a curve to the right",
+            "(2) {direction},\ncurved to the right",
+            "THENCE along said line {direction} turning right",
+        ],
+    )
+    def test_preserves_compass_direction_before_a_curve_turn(self, curve_clause: str) -> None:
+        dimensions = ", with a radius of 100 feet and a delta of 90 degrees."
+        source = curve_clause.format(direction="Southwest") + dimensions
+        abbreviated = curve_clause.format(direction="SW") + dimensions
+        reversed_direction = curve_clause.format(direction="NE") + dimensions
+        assert verify_normalization_integrity(source, abbreviated) == (True, [])
+        ok, reasons = verify_normalization_integrity(source, reversed_direction)
+        assert not ok
+        assert any(reason.startswith("cardinal_direction_mismatch") for reason in reasons)
+
+    @pytest.mark.parametrize("road", ["Curve Road", "Curving Road"])
+    def test_does_not_treat_curve_road_name_as_a_course_direction(self, road: str) -> None:
+        source = f"THENCE North {road} along the boundary, N 45° E 100 feet to a pin."
+        rewritten = source.replace(f"North {road}", f"N. {road.removesuffix('Road')}Rd.")
+        assert verify_normalization_integrity(source, rewritten) == (True, [])
+
+    def test_accepts_unwrapped_curve_verb(self) -> None:
+        source = "THENCE Southwest curv-\ning to the right, with a radius of 100 feet."
+        normalized = "THENCE SW curving to the right, with a radius of 100 ft."
+        assert verify_normalization_integrity(source, normalized) == (True, [])
+
+    def test_curve_cue_stays_with_its_own_course(self) -> None:
+        source = (
+            "THENCE North along the boundary, N 45° E 100 feet to a pin, "
+            "THENCE on a curve to the right, with a radius of 100 feet."
+        )
+        rewritten = source.replace("North along", "N along")
+        assert verify_normalization_integrity(source, rewritten) == (True, [])
+
     @pytest.mark.parametrize("prefix", ["", "due "])
     def test_accepts_known_cardinal_ocr_corrections(self, prefix: str) -> None:
         source = f"THENCE {prefix}N0rth 100 feet; THENCE {prefix}5outh 100 feet to a pin."

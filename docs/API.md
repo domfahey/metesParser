@@ -97,9 +97,14 @@ When you pass `tract=t` to `mp_verify.verify_tract(t.calls, tract=t)`, the verif
 includes the tract's skipped courses and stated area. Extra skips are additive.
 A conflicting positive area override raises `ValueError`.
 
-The parser reads a line break inside a decimal as part of the measurement when
-the wording establishes a single distance. For example, `N 0° E for 100.`
-followed by `50 feet` means 100.50 feet. Ambiguous splits require review.
+The parser rejoins a wrapped distance when the wording establishes a single
+measurement and the complete number is valid. For example, `N 0° E for 100.`
+followed by `50 feet` means 100.50 feet. A break after the comma in `1,200`
+or `300,07` preserves 1,200 feet or 300.07 feet respectively. A lot number
+stays separate from the distance. Ambiguous splits require review.
+Packed bearings can touch the distance. Both `N 45.3000° E100FT` and
+`N 45.3000° E 100FT` give an azimuth of 45.5° and a distance of 100 feet.
+
 Parallelism checks recognize wrapped phrases such as “the same line” and
 “continuing” while preserving the original `along` wording.
 
