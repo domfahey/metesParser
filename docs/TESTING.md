@@ -110,6 +110,21 @@ uv run pytest tests/integration/test_pdf_processing.py::test_process_deed_pdf_cl
 
 The parametrized cases include a 100-foot square, 18 Pennbrook (7,500 sq ft), and 24 Pennbrook (17,750 sq ft). These are software fixtures, not external deed validation.
 
+### Offline model-evaluation self-check
+
+Run `uv run python scripts/eval_model_vs_gt.py --self-check` to parse the
+saved reference text and compare it with expected calls without invoking an
+OCR provider. A deed with skipped courses or a strict parsing error is
+classified as `incomplete_extraction`, even when every recovered row matches.
+Cardinal-only courses retain their direction words for comparison without
+assigning numeric bearings.
+
+The model-evaluation CLI reuses a successful result only when the PDF and
+ground-truth content hashes, scoring version, model and relevant OCR options
+match. Change `SCORING_VERSION` when extraction or comparison changes the
+meaning of an exact result. The self-check measures parser and scoring
+behavior on reference text. Live OCR accuracy requires a separate run.
+
 ## Fixtures and markers
 
 Root fixtures in `tests/conftest.py` include `deed_call_factory`, `sample_legal_text`, and `isolate_logging_state`. Shared legal-description text lives in `tests/fixtures/sample_deeds.py`. Other suites define their own focused fixtures alongside package/plugin tests.

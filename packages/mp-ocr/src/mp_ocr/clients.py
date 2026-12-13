@@ -24,6 +24,21 @@ class LLMConfigurationError(LLMClientError):
     """Raised when the LLM client configuration is invalid."""
 
 
+class _ResponseText(str):
+    """Text with responding-model provenance bound to this particular response."""
+
+    __slots__ = ("model",)
+
+    model: str | None
+
+    def __new__(
+        cls, text: str, model: object = None, *, attempted_model: str | None = None
+    ) -> _ResponseText:
+        response = super().__new__(cls, text)
+        response.model = model if isinstance(model, str) and model.strip() else attempted_model
+        return response
+
+
 def _is_retryable_status(status_code: object) -> bool:
     """Return True for transient HTTP status codes eligible for retry/failover."""
     return (
@@ -203,7 +218,9 @@ class OpenAIClient:
         generate_kwargs.update(self._response_format_kwargs(response_mime_type))
 
         response = self._client.responses.create(**generate_kwargs)
-        return response.output_text or ""
+        return _ResponseText(
+            response.output_text or "", getattr(response, "model", None), attempted_model=self.model
+        )
 
     def generate_text_with_pdf(
         self, prompt: str, pdf_path: str, *, response_mime_type: str | None = None
@@ -233,7 +250,9 @@ class OpenAIClient:
         generate_kwargs.update(self._response_format_kwargs(response_mime_type))
 
         response = self._client.responses.create(**generate_kwargs)
-        return response.output_text or ""
+        return _ResponseText(
+            response.output_text or "", getattr(response, "model", None), attempted_model=self.model
+        )
 
     def generate_text_with_images(
         self,
@@ -265,7 +284,9 @@ class OpenAIClient:
         }
         generate_kwargs.update(self._response_format_kwargs(response_mime_type))
         response = self._client.responses.create(**generate_kwargs)
-        return response.output_text or ""
+        return _ResponseText(
+            response.output_text or "", getattr(response, "model", None), attempted_model=self.model
+        )
 
 
 @dataclass(frozen=True)
@@ -446,7 +467,11 @@ class GeminiClient:
                         contents=contents,
                         config=config,
                     )
-                    return self._collect_response_text(response)
+                    return _ResponseText(
+                        self._collect_response_text(response),
+                        getattr(response, "model_version", None),
+                        attempted_model=model_name,
+                    )
                 except (self._errors.ClientError, self._errors.ServerError) as exc:
                     # google-genai APIError exposes HTTP status on `.code` (not `.status_code`).
                     status_code = getattr(exc, "code", None)
@@ -830,7 +855,11 @@ class OpenRouterClient:
                         continue
                     raise err
 
-                return self._collect_response_text(response)
+                return _ResponseText(
+                    self._collect_response_text(response),
+                    getattr(response, "model", None),
+                    attempted_model=model_name,
+                )
             if round_index < total_rounds - 1 and self.retry_backoff_s > 0:
                 time.sleep(self.retry_backoff_s * (2**round_index))
 

@@ -14,6 +14,7 @@ from mp_bearing import (
 from mp_models import (
     PASSING_CALL_NOTE_PREFIX,
     RECORD_CALL_NOTE_PREFIX,
+    UNREAD_CHORD_BEARING_NOTE_PREFIX,
     Decision,
     DeedCall,
     Transformation,
@@ -36,6 +37,7 @@ from .dms_forms import (
 )
 from .metadata import CourseClause, extract_distance
 from .monuments import MONUMENT_PATTERNS
+from .normalizer import expand_abbreviations
 from .record_calls import (
     _noted_record_calls,
     _parenthetical_notes,
@@ -173,7 +175,8 @@ def _audit_single_call(
     if call.to and call.monument_type:
         # Find which pattern matched
         matched_rule = None
-        to_lower = call.to.lower()
+        monument_text = expand_abbreviations(call.to)
+        to_lower = monument_text.lower()
         for pattern, _mtype in MONUMENT_PATTERNS:
             if re.search(pattern, to_lower):
                 matched_rule = pattern
@@ -184,7 +187,7 @@ def _audit_single_call(
         transformations.append(
             Transformation(
                 step="classify_monument",
-                input=call.to,
+                input=monument_text,
                 output=call.monument_type,
                 rule=matched_rule,
             )
@@ -350,7 +353,7 @@ def _assemble_call_notes(
             note_parts.append("incomplete bearing")
     unread_chord = curve_info.get("chord_bearing_unread") if is_curve else None
     if isinstance(unread_chord, str):
-        note_parts.append(f"chord bearing not read: {unread_chord!r}")
+        note_parts.append(f"{UNREAD_CHORD_BEARING_NOTE_PREFIX}{unread_chord!r}")
     unread_radial = curve_info.get("radial_bearing_unread") if is_curve else None
     if isinstance(unread_radial, str):
         note_parts.append(f"radial bearing not read: {unread_radial!r}")

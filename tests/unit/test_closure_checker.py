@@ -455,7 +455,7 @@ class TestPerimeterCalculation:
         assert math.isclose(result.perimeter_ft, 400.0, abs_tol=1e-6)
 
     def test_perimeter_with_curve(self):
-        """Perimeter uses arc length for curves."""
+        """Perimeter uses the same calculated arc length as the plotted geometry."""
         calls = [
             DeedCall(
                 course=1,
@@ -467,7 +467,7 @@ class TestPerimeterCalculation:
                 course=2,
                 direction_text="East",
                 bearing_azimuth_deg_from_north=90.0,
-                distance_ft=100.0,
+                distance_ft=78.54,
                 curve_dir="right",
                 radius_ft=50.0,
                 delta_deg=90.0,
@@ -477,7 +477,7 @@ class TestPerimeterCalculation:
 
         result = ClosureChecker.verify_closure(calls)
 
-        assert math.isclose(result.perimeter_ft, 178.54, abs_tol=1e-6)
+        assert math.isclose(result.perimeter_ft, 100.0 + 25.0 * math.pi, abs_tol=1e-6)
 
 
 class TestInteriorAngleCheck:
@@ -667,7 +667,7 @@ class TestCurveConsistency:
                 course=1,
                 direction_text="North",
                 bearing_azimuth_deg_from_north=0.0,
-                distance_ft=100.0,
+                distance_ft=expected_arc,
                 curve_dir="right",
                 radius_ft=100.0,
                 delta_deg=90.0,

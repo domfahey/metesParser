@@ -7,6 +7,7 @@ import statistics
 from mp_models import CheckResult, DeedCall, Point
 
 from .tangents import (
+    course_length_ft,
     entry_azimuth,
     exit_azimuth,
     has_determined_direction,
@@ -195,18 +196,7 @@ def check_distance_reasonableness(calls: list[DeedCall]) -> list[str]:
         List of warning messages.
     """
     # A course whose distance is not determined has no length to compare.
-    measured = [
-        (c, length)
-        for c in calls
-        if (
-            length := (
-                c.arc_length_ft
-                if c.is_curve() and c.arc_length_ft is not None and c.arc_length_ft > 0.0
-                else c.distance_ft
-            )
-        )
-        is not None
-    ]
+    measured = [(c, length) for c in calls if (length := course_length_ft(c)) is not None]
     if len(measured) < 2:
         return []
 

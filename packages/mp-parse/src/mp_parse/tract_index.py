@@ -11,6 +11,7 @@ from functools import cached_property, lru_cache
 from mp_models import TractType
 
 from .metadata import STRUCTURE_BREAK, _is_lot_qualifier_except, ends_sentence
+from .source_text import _SourceText
 from .tract_grammar import (
     _ADDITION_START,
     _EASEMENT_OPENER,
@@ -289,8 +290,13 @@ def _introduced_role(
     return None
 
 
-@lru_cache(maxsize=32)
 def _index(text: str) -> _TextIndex:
+    index = _cached_index(str(text))
+    return replace(index, text=text) if isinstance(text, _SourceText) else index
+
+
+@lru_cache(maxsize=32)
+def _cached_index(text: str) -> _TextIndex:
     """Return the clause structure of ``text`` (cached: one computation per text)."""
     except_leads = tuple(_STATED_EXCEPT_LEAD.finditer(text))
     headings = tuple(position for position, _, _ in find_tract_markers(text))

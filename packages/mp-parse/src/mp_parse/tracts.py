@@ -318,7 +318,7 @@ def _split_on_markers(
             if earlier is not None:
                 prev_text, prev_label, prev_type, prev_pos = result[earlier]
                 result[earlier] = (
-                    f"{prev_text} {segment}".strip(),
+                    (prev_text + " " + segment).strip(),
                     prev_label,
                     prev_type,
                     prev_pos,
@@ -334,7 +334,7 @@ def _split_on_markers(
         )
         if same is not None:
             prev_text, prev_label, prev_type, prev_pos = result[same]
-            result[same] = (f"{prev_text} {segment}".strip(), prev_label, prev_type, prev_pos)
+            result[same] = ((prev_text + " " + segment).strip(), prev_label, prev_type, prev_pos)
         elif described:
             # No described tract carries this label (e.g. its heading was OCR-garbled):
             # the recital has no calls, so it is dropped rather than made a tract.

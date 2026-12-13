@@ -220,6 +220,7 @@ def test_generate_html_renders_confidence_badge_llm_stages_skipped_courses_and_e
                 stage="extract_legal_description",
                 provider="openrouter",
                 model="anthropic/claude-haiku-5.5",
+                requested_model="primary<1>",
                 prompt="Prompt with <script>alert(1)</script>",
                 prompt_sha256="a" * 64,
                 response="Response with <b>tag</b>",
@@ -253,6 +254,8 @@ def test_generate_html_renders_confidence_badge_llm_stages_skipped_courses_and_e
     assert "Extraction Confidence:" in out
     assert "confidence-high" in out and "87%" in out
     assert "LLM Stage Provenance" in out
+    assert "primary&lt;1&gt;" in out
+    assert "anthropic/claude-haiku-5.5" in out
     assert "extract_legal_description" in out
     assert "a" * 64 in out and "b" * 64 in out
     assert "<script>alert(1)</script>" not in out

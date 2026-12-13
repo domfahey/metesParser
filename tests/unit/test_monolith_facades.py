@@ -147,6 +147,7 @@ class TestAuditReporterFacade:
             "response_sha256": "b" * 64,
             "provider": "openai",
             "model": "gpt-5.2",
+            "requested_model": "primary",
         }
         mono_ctx = AuditContext(
             run_metadata=RunMetadata(
@@ -179,6 +180,8 @@ class TestAuditReporterFacade:
             ),
         )
         pkg_ctx = mp_models.AuditContext.model_validate(mono_ctx.model_dump())
+        assert pkg_ctx.extraction_record.llm_stages[0].requested_model == "primary"
+        assert pkg_ctx.extraction_record.llm_stages[0].model == "gpt-5.2"
 
         expected_html = pkg_audit_html.generate_html(pkg_ctx)
         pkg_out = tmp_path / "pkg.html"

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -33,6 +34,259 @@ def test_sanitize_slug() -> None:
     mod = _load_module()
     assert mod.sanitize_slug("anthropic/claude-haiku-5.5") == "anthropic_claude-haiku-5.5"
     assert mod.sanitize_slug("  ///  ") == "model"
+
+
+@pytest.mark.parametrize(
+    ("word", "matches"),
+    [("NW", True), ("Northwestwardly", True), ("southeasterly", False), ("unknown", False)],
+)
+def test_cardinal_only_comparison_requires_the_recorded_direction(word, matches):
+    mod = _load_module()
+    expected = [{"course": 1, "direction_text": "northwesterly", "distance_ft": 15}]
+    call = DeedCall(course=1, direction_text=word, distance_ft=15)
+    comparison = mod.compare_calls([call], expected)
+    assert comparison["exact"] is matches
+    assert comparison["matched"] == int(matches)
+    if not matches:
+        assert "direction" in comparison["mismatches"][0]["issues"][0]
+    assert call.bearing_azimuth_deg_from_north is None
+
+
+@pytest.mark.parametrize(
+    ("expected_word", "actual_word", "matches"),
+    [
+        ("North.", "South", False),
+        ("NW.", "northwestwardly", True),
+        ("N", "South", False),
+        ("north", "N.", True),
+        ("South Carolina", "north", True),
+    ],
+)
+def test_cardinal_comparison_recognizes_only_standalone_direction_forms(
+    expected_word, actual_word, matches
+):
+    mod = _load_module()
+    expected = [{"course": 1, "direction_text": expected_word, "distance_ft": 15}]
+    call = DeedCall(course=1, direction_text=actual_word, distance_ft=15)
+    assert mod.compare_calls([call], expected)["exact"] is matches
+    assert call.bearing_azimuth_deg_from_north is None
+
+
+_SQUARE = (
+    "BEGINNING at a pin; THENCE N 0° E 100 feet; THENCE N 90° E 100 feet; "
+    "THENCE S 0° E 100 feet; THENCE N 90° W 100 feet to the POINT OF BEGINNING."
+)
+_SQUARE_WITH_SKIP = _SQUARE.replace("THENCE N 90° E", "THENCE N 10° E; THENCE N 90° E")
+
+
+def _write_square_reference(tmp_path, source=_SQUARE, length=100):
+    gt = tmp_path / "square.ground_truth.json"
+    expected = [
+        {"course": i, "distance_ft": length, "bearing_azimuth_deg_from_north": az}
+        for i, az in enumerate((0, 90, 180, 270), 1)
+    ]
+    gt.write_text(
+        json.dumps({"expected_legal_description": source, "expected_calls": expected}),
+        encoding="utf-8",
+    )
+    return gt
+
+
+class _FixtureClient:
+    model = "fixture"
+
+    def __init__(self, source):
+        self.source = source
+        self.requests = 0
+
+    def generate_text_with_pdf(self, *args, **kwargs):
+        self.requests += 1
+        return self.source
+
+    def generate_text(self, *args, **kwargs):
+        return self.source
+
+
+def _evaluate_square(mod, gt, client):
+    return mod.evaluate_deed(
+        gt,
+        results_dir=gt.parent / "results",
+        cache_dir=None,
+        use_cache=False,
+        expected_primary_model=client.model,
+        client_factory=lambda: (client, client.model),
+    )
+
+
+@pytest.mark.parametrize("change", ["reference", "pdf", "legacy", "scorer"])
+def test_resume_requires_current_input_bytes_and_scoring_version(tmp_path, change):
+    mod = _load_module()
+    gt = _write_square_reference(tmp_path)
+    pdf = tmp_path / "square.pdf"
+    pdf.write_bytes(b"test-pdf-1")
+    client = _FixtureClient(_SQUARE)
+    assert _evaluate_square(mod, gt, client)["norm"]["exact"]
+    if change == "reference":
+        _write_square_reference(tmp_path, length=90)
+    elif change == "pdf":
+        pdf.write_bytes(b"test-pdf-2")
+        client.source = _SQUARE.replace("100 feet", "90 feet")
+    else:
+        checkpoint = tmp_path / "results" / "square.json"
+        data = json.loads(checkpoint.read_text())
+        if change == "legacy":
+            data.pop("inputs", None)
+        else:
+            data.setdefault("inputs", {})["scoring_version"] = 0
+        checkpoint.write_text(json.dumps(data))
+    second = _evaluate_square(mod, gt, client)
+    assert client.requests == 2
+    assert second["norm"]["exact"] is (change in {"legacy", "scorer"})
+    assert _evaluate_square(mod, gt, client) == second
+    assert client.requests == 2
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="Named pipes require a POSIX filesystem")
+def test_fingerprinting_nonregular_pdf_does_not_open_a_blocking_stream(tmp_path, monkeypatch):
+    mod = _load_module()
+    gt = _write_square_reference(tmp_path)
+    pdf = tmp_path / "square.pdf"
+    pdf.write_bytes(b"fixture")
+    client = _FixtureClient(_SQUARE)
+    assert _evaluate_square(mod, gt, client)["norm"]["exact"]
+    pdf.unlink()
+    os.mkfifo(pdf)
+
+    path_open = Path.open
+
+    def reject_blocking_open(path, *args, **kwargs):
+        assert path != pdf, "checkpoint hashing tried a blocking open on a named pipe"
+        return path_open(path, *args, **kwargs)
+
+    os_open = os.open
+
+    def expect_nonblocking_descriptor(path, flags, *args, **kwargs):
+        if Path(path) == pdf:
+            assert flags & os.O_NONBLOCK
+        return os_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", reject_blocking_open)
+    monkeypatch.setattr(os, "open", expect_nonblocking_descriptor)
+    result = _evaluate_square(mod, gt, client)
+    assert result["inputs"]["pdf_sha256"] is None
+    assert client.requests == 2
+
+
+def test_checkpoint_persists_only_supported_ocr_settings(tmp_path):
+    mod = _load_module()
+    gt = _write_square_reference(tmp_path)
+    (tmp_path / "square.pdf").write_bytes(b"fixture")
+    client = _FixtureClient(_SQUARE)
+
+    result = mod.evaluate_deed(
+        gt,
+        results_dir=tmp_path / "results",
+        cache_dir=None,
+        use_cache=False,
+        client_factory=lambda: (client, client.model),
+        ocr_settings={"provider": "mock", "api_key": "non-secret-fixture-placeholder"},
+    )
+    assert result["inputs"]["ocr_settings"]["provider"] == "mock"
+    persisted = (tmp_path / "results" / "square.json").read_text(encoding="utf-8")
+    assert "non-secret-fixture-placeholder" not in persisted
+
+
+@pytest.mark.parametrize(
+    ("initial_flags", "changed_flags"),
+    [
+        (["--provider", "openrouter"], ["--provider", "gemini"]),
+        ([], ["--fallback-model", "fixture/fallback"]),
+        ([], ["--pdf-engine", "pdf-text"]),
+        ([], ["--reasoning-effort", "high"]),
+        (["--provider", "gemini"], ["--provider", "gemini", "--thinking-level", "HIGH"]),
+    ],
+)
+def test_cli_resume_rechecks_changed_ocr_client_settings(
+    tmp_path, monkeypatch, initial_flags, changed_flags
+):
+    mod = _load_module()
+    _write_square_reference(tmp_path)
+    (tmp_path / "square.pdf").write_bytes(b"fixture")
+    client = _FixtureClient(_SQUARE)
+
+    def make_client(**kwargs):
+        client.fallback_model = kwargs["fallback_model"]
+        client.reasoning_effort = kwargs["reasoning_effort"]
+        client.pdf_engine = kwargs["pdf_engine"]
+        client.thinking_level = kwargs["thinking_level"]
+        return client, kwargs["model"]
+
+    monkeypatch.setattr(mod, "build_client", make_client)
+    monkeypatch.setattr(mod, "load_dotenv", lambda _: None)
+    output = tmp_path / "output"
+    command = [
+        "--sample-dir",
+        str(tmp_path),
+        "--output-dir",
+        str(output),
+        "--model",
+        client.model,
+        "--no-cache",
+        "--workers",
+        "1",
+    ]
+    assert mod.main([*command, *initial_flags]) == 0
+    assert client.requests == 1
+
+    client.source = _SQUARE.replace("100 feet", "90 feet")
+    assert mod.main([*command, *changed_flags]) == 0
+    assert client.requests == 2
+    assert not json.loads((output / "results" / "square.json").read_text())["norm"]["exact"]
+    assert mod.main([*command, *changed_flags]) == 0
+    assert client.requests == 2
+
+
+def test_incomplete_extraction_cannot_score_as_exact(tmp_path):
+    mod = _load_module()
+    gt = _write_square_reference(tmp_path, _SQUARE_WITH_SKIP)
+    (tmp_path / "square.pdf").write_bytes(b"fixture")
+    result = _evaluate_square(mod, gt, _FixtureClient(_SQUARE_WITH_SKIP))
+    assert result["n_skips_norm"] == 1 and not result["strict_ok"]
+    assert result["norm"]["matched"] == 4  # Row matches remain separately observable.
+    assert result["classification"] == "incomplete_extraction"
+    assert not result["norm"]["exact"] and not result["legal"]["exact"]
+    assert result["norm"]["mismatches"][0]["type"] == "incomplete_extraction"
+    summary = mod.summarize_results([result], provider="mock", model="fixture", wall_s=0)
+    assert summary["matched_courses_norm"] == 4
+    assert summary["exact_deeds_norm"] == summary["exact_deeds_legal"] == 0
+    assert summary["metes_deeds_exact"] == 0
+    assert "incomplete_extraction" in mod.render_markdown_report(summary, [result])
+
+
+def test_self_check_fails_on_dropped_course(tmp_path):
+    mod = _load_module()
+    _write_square_reference(tmp_path, _SQUARE_WITH_SKIP)
+    assert mod.run_self_check(tmp_path) == 1
+
+
+def test_strict_failure_without_skips_invalidates_exact_score(monkeypatch, tmp_path):
+    mod = _load_module()
+    gt = _write_square_reference(tmp_path)
+    (tmp_path / "square.pdf").write_bytes(b"fixture")
+    original = mod.extract_calls
+
+    def parse(text, *, strict, **kwargs):
+        if strict:
+            raise ValueError("strict parsing failed")
+        return original(text, strict=False, **kwargs)
+
+    monkeypatch.setattr(mod, "extract_calls", parse)
+    result = _evaluate_square(mod, gt, _FixtureClient(_SQUARE))
+    assert result["n_skips_norm"] == 0
+    assert not result["strict_ok"]
+    assert not result["norm"]["exact"]
+    assert result["classification"] == "incomplete_extraction"
+    assert mod.run_self_check(tmp_path) == 1
 
 
 def test_discover_deeds_supports_single_and_multiple_filters(tmp_path: Path) -> None:
@@ -96,6 +350,23 @@ def test_compare_calls_exact_and_edge_cases() -> None:
 def test_classify_result_buckets() -> None:
     mod = _load_module()
     assert mod.classify_result({"status": "error"}) == "api_error"
+    for incomplete in ({"n_skips_norm": 1}, {"strict_ok": False}):
+        previously_scored = {
+            "status": "ok",
+            "classification": "exact",
+            "deed": "sample",
+            "n_exp": 4,
+            "norm": {"exact": True, "matched": 4, "n_ext": 4, "mismatches": []},
+            "legal": {"exact": True, "matched": 4, "n_ext": 4},
+            **incomplete,
+        }
+        assert mod.classify_result(previously_scored) == "incomplete_extraction"
+        summary = mod.summarize_results(
+            [previously_scored], provider="mock", model="fixture", wall_s=0
+        )
+        assert summary["exact_deeds_norm"] == 0
+        assert summary["classifications"] == {"incomplete_extraction": 1}
+        assert "Mistakes (1 deeds)" in mod.render_markdown_report(summary, [previously_scored])
     assert (
         mod.classify_result(
             {

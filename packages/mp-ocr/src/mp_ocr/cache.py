@@ -14,7 +14,7 @@ from typing import Any, cast
 
 import structlog
 
-from .clients import BaseLLMClient, _read_image, _read_pdf, _validate_image_paths
+from .clients import BaseLLMClient, _read_image, _read_pdf, _ResponseText, _validate_image_paths
 
 logger = structlog.get_logger(__name__)
 
@@ -140,7 +140,9 @@ class CachedLLMClient:
             if not isinstance(response, str) or not response.strip():
                 return None
             logger.debug("Cache hit", cache_key=key[:12])
-            return response
+            # Older entries only carry the response text. The cache key identifies
+            # the configured model, which may have failed over to a different model.
+            return _ResponseText(response, data.get("model"))
         except (OSError, json.JSONDecodeError, KeyError, TypeError, UnicodeDecodeError):
             return None
 
@@ -156,6 +158,7 @@ class CachedLLMClient:
             "prompt_preview": prompt_preview[:100],
             "pdf_name": pdf_name,
             "response": response,
+            "model": response.model if isinstance(response, _ResponseText) else self.model_name,
             "timestamp": datetime.now(UTC).isoformat(),
         }
         tmp_path: Path | None = None

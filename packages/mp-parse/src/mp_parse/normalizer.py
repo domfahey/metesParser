@@ -10,6 +10,10 @@ import re
 from collections.abc import Callable
 from re import Match
 
+from .course_clauses import VERBATIM_BEARING
+from .source_text import _sub
+from .units import LENGTH_NUMBER, LENGTH_UNIT, NUMERIC_DASHES
+
 # ----- Survey abbreviation table -----
 
 SURVEY_ABBREVIATIONS: list[tuple[str, str]] = [
@@ -38,13 +42,40 @@ def normalize_dms_symbols(text: str) -> str:
     Returns:
         Text with standardized DMS symbols
     """
-    text = re.sub(r"[°º\u00B0\u00BA]", "°", text)
+    text = _sub(r"[°º\u00B0\u00BA]", "°", text)
 
-    text = re.sub(r"[''\u2018\u2019`\u2032]", "'", text)
+    text = _sub(r"[''\u2018\u2019`\u2032]", "'", text)
 
-    text = re.sub(r"[" "\u201c\u201d\u2033]", '"', text)
+    text = _sub(r"[" "\u201c\u201d\u2033]", '"', text)
 
     return text
+
+
+_LINE_START = re.compile(
+    r"(?:(?:THENCE|BEGINNING|FROM|POB|POINT)\b|\(\d+\)|\([A-Za-z]\)|\d+[.)])(?:\s+|$)",
+    re.IGNORECASE,
+)
+_LINE_WRAP = r"[^\S\r\n]*(?:\r\n|\r|\n)[^\S\r\n]*"
+_NUMERIC_WRAP = r"[^\S\r\n]*[\r\n]\s*"
+_DASH = rf"[{re.escape(NUMERIC_DASHES)}]"
+_ID_NUMBER_TAIL = re.compile(rf"[^\W\d](?P<number>\d+)(?:{_DASH}|[/⁄])$")
+_STRUCTURAL_LINE_START = re.compile(
+    r"(?:THENCE|THEN|PROCEEDING|BEGINNING|COMMENCING|FROM|POB|POINT|TRACT|PARCEL|"
+    r"TO|ALONG|AND|EXCEPT(?:ING)?|PASSING)\b",
+    re.IGNORECASE,
+)
+_REFERENCE_NOUN = r"\b(?:lot|block|blk|tract|parcel|plat|page|book|liber|lib|unit|apt|suite|bldg|sec|section|part|pt)"
+_DECIMAL_WHOLE = re.compile(r"(?<![\d.,])(?:\d{1,3}(?:,\d{3})+|\d+)\.$")
+_DISTANCE_LEAD = re.compile(
+    r"\b(?:(?:distance|radius|chord(?:\s+length)?|arc(?:\s+length)?|length|width)(?:\s+of)?|"
+    r"(?:thence|then|running|proceeding)\s+(?:due\s+)?(?:north|south|east|west|[NSEW]))$",
+    re.IGNORECASE,
+)
+_PRECEDING_LENGTH = re.compile(rf"{LENGTH_NUMBER}\s*{LENGTH_UNIT}(?:\s+and)?$", re.IGNORECASE)
+
+
+def _ends_with_bearing(text: str) -> bool:
+    return any(bearing.end() == len(text) for bearing in VERBATIM_BEARING.finditer(text))
 
 
 def merge_line_wrapped_calls(text: str) -> str:
@@ -59,35 +90,55 @@ def merge_line_wrapped_calls(text: str) -> str:
     Returns:
         Text with wrapped calls merged
     """
-    text = re.sub(r"-\s*\n\s*", "", text)
 
-    lines = text.split("\n")
-    merged = []
-    current = ""
+    def _word_wrap(match: Match[str]) -> str:
+        if _STRUCTURAL_LINE_START.match(match.string, match.end()):
+            return match[0]
+        return ""
 
-    for line in lines:
-        stripped = line.strip()
-        if not stripped:
-            continue
+    text = _sub(rf"(?<=[^\W\d_])-{_LINE_WRAP}(?=[^\W\d_])", _word_wrap, text)
 
-        if re.match(
-            r"^(?:(?:THENCE|BEGINNING|FROM|POB|POINT)\b|\(\d+\)|\([A-Za-z]\)|\d+[.)])(?:\s+|$)",
-            stripped,
-            re.IGNORECASE,
-        ):
-            if current:
-                merged.append(current)
-            current = stripped
-        else:
-            if current:
-                current += " " + stripped
-            else:
-                current = stripped
+    # Join wrapped signs to their digits and wrapped fractions to their denominators.
+    # Keeping the dash intact lets the length reader reject unsupported forms.
+    def _numeric_wrap(match: Match[str]) -> str:
+        left = match.string[max(0, match.start() - 160) : match.start()]
+        identifier = _ID_NUMBER_TAIL.search(left)
+        if identifier is not None:
+            lead = left[: identifier.start("number")]
+            if not (_ends_with_bearing(lead) or _DISTANCE_LEAD.search(lead)):
+                return match[0]
+        return ""
 
-    if current:
-        merged.append(current)
+    text = _sub(
+        rf"(?:(?<={_DASH})|(?<=\d[/⁄])){_NUMERIC_WRAP}(?=\d)",
+        _numeric_wrap,
+        text,
+    )
 
-    return "\n".join(merged)
+    def _decimal_wrap(match: Match[str]) -> str:
+        before = match.string[max(0, match.start() - 160) : match.start()]
+        whole = _DECIMAL_WHOLE.search(before)
+        if whole is None:
+            return match[0]
+        lead = before[: whole.start()].rstrip(" \t\r\n,:=")
+        if not lead or _DISTANCE_LEAD.search(lead) or _PRECEDING_LENGTH.search(lead):
+            return ""
+        if _ends_with_bearing(lead):
+            return ""
+        # A reference number ending a sentence can also be followed by a length.
+        return match[0]
+
+    text = _sub(
+        rf"(?<=\d\.){_NUMERIC_WRAP}(?=\d+\s*(?:{LENGTH_UNIT}|inches?\b|in\b|[\"″]))",
+        _decimal_wrap,
+        text,
+        flags=re.IGNORECASE,
+    )
+
+    def _line_break(match: Match[str]) -> str:
+        return "\n" if _LINE_START.match(match.string, match.end()) else " "
+
+    return _sub(_NUMERIC_WRAP, _line_break, text.strip())
 
 
 def standardize_cardinal_directions(text: str) -> str:
@@ -141,7 +192,7 @@ def standardize_cardinal_directions(text: str) -> str:
     ]
 
     for pattern, replacement in patterns:
-        text = re.sub(pattern, replacement, text, flags=re.IGNORECASE)
+        text = _sub(pattern, replacement, text, flags=re.IGNORECASE)
 
     return text
 
@@ -157,14 +208,14 @@ def clean_ocr_errors(text: str) -> str:
     Returns:
         Cleaned text
     """
-    text = re.sub(r"\b5outh\b", "South", text, flags=re.IGNORECASE)
-    text = re.sub(r"\bN[0O]rth\b", "North", text, flags=re.IGNORECASE)
-    text = re.sub(r"\bEa5t\b", "East", text, flags=re.IGNORECASE)
-    text = re.sub(r"\bWe5t\b", "West", text, flags=re.IGNORECASE)
+    text = _sub(r"\b5outh\b", "South", text, flags=re.IGNORECASE)
+    text = _sub(r"\bN[0O]rth\b", "North", text, flags=re.IGNORECASE)
+    text = _sub(r"\bEa5t\b", "East", text, flags=re.IGNORECASE)
+    text = _sub(r"\bWe5t\b", "West", text, flags=re.IGNORECASE)
     # "UNDER. AND SUBJECT to" (a stray period, 219 Berlin 12799) is one recital.
-    text = re.sub(r"\b(UNDER)\.\s+(AND\s+SUBJECT)\b", r"\1 \2", text, flags=re.IGNORECASE)
+    text = _sub(r"\b(UNDER)\.\s+(AND\s+SUBJECT)\b", r"\1 \2", text, flags=re.IGNORECASE)
 
-    text = re.sub(
+    text = _sub(
         r"\b([NS])\s+(\d{1,3})\s+0\s+(\d{1,2})\s*'(?:\s*(\d{1,2}(?:\.\d+)?)\s*\")?\s*([EW])(?![A-Za-z_])",
         lambda m: (
             f"{m.group(1)} {m.group(2)}°{m.group(3)}'{m.group(4)}\" {m.group(5)}"
@@ -174,7 +225,7 @@ def clean_ocr_errors(text: str) -> str:
         text,
     )
 
-    text = re.sub(
+    text = _sub(
         r"\b(North|South)\s+(\d{1,3})\s+0\s+(\d{1,2})\s*'(?:\s*(\d{1,2}(?:\.\d+)?)\s*\")?\s*(East|West)\b",
         lambda m: (
             f"{m.group(1)} {m.group(2)} degrees {m.group(3)} minutes {m.group(4)} seconds {m.group(5)}"
@@ -198,10 +249,7 @@ _AND_BEARING_RE = re.compile(
 _AND_RUNNING_RE = re.compile(r"\band\s+running\s+" + _BEARING_AHEAD, re.IGNORECASE)
 _POB_START = re.compile(r"\b(?:beginning|commencing|beg\.?)\b", re.IGNORECASE)
 _COURSE_START = re.compile(r"\b(?:thence|then|th\.?|proceeding)\b", re.IGNORECASE)
-_NON_SECONDS_PREFIX = re.compile(
-    r"\b(?:lot|block|blk|tract|parcel|plat|page|book|liber|lib|unit|apt|suite|bldg|sec|section|part|pt)\s+$",
-    re.IGNORECASE,
-)
+_NON_SECONDS_PREFIX = re.compile(_REFERENCE_NOUN + r"\s+$", re.IGNORECASE)
 _TH_ABBREV_RE = re.compile(r"\bTH\.?\s", re.IGNORECASE)
 _TH_WS_RE = re.compile(r"\s*")
 _TH_PREPOSITION_BEFORE = re.compile(
@@ -297,13 +345,13 @@ def expand_assessor_abbreviations(text: str) -> str:
     # --- 1. Fix common OCR typos: NODEG → N0DEG, NOODEG → N00DEG -----------
     # O (letter) used instead of 0 (digit) adjacent to direction letters; require
     # DEG or at least one digit before D so ordinary words like NODE and SOD stay intact.
-    text = re.sub(
+    text = _sub(
         r"\b([NS])O(\d+D\b|\d*DEG\b)",
         lambda m: f"{m.group(1)}0{m.group(2)}",
         text,
         flags=re.IGNORECASE,
     )
-    text = re.sub(
+    text = _sub(
         r"\b([NS])OO(\d+D\b|\d*DEG\b)",
         lambda m: f"{m.group(1)}00{m.group(2)}",
         text,
@@ -313,34 +361,34 @@ def expand_assessor_abbreviations(text: str) -> str:
     # --- 2. Expand DMS bearing notation (DEG/D, M, S/SEC) ------------------
     # Match complete DMS bearing: [cardinal]<deg>(DEG|D) <min>M [<sec>(S|SEC)] [cardinal]
     # Full DMS with seconds (S or SEC)
-    text = re.sub(
+    text = _sub(
         r"(\d{1,3})\s*(?:DEG|D)\s+(\d{1,2})\s*(?:M)\s+(\d{1,2}(?:\.\d+)?)\s*(?:SEC\b\.?|S\b)",
         r"\1 degrees \2 minutes \3 seconds",
         text,
         flags=re.IGNORECASE,
     )
     # DM only (no seconds)
-    text = re.sub(
+    text = _sub(
         r"(\d{1,3})\s*(?:DEG|D)\s+(\d{1,2})\s*(?:M)\b",
         r"\1 degrees \2 minutes",
         text,
         flags=re.IGNORECASE,
     )
     # Degrees only (DEG without M following, or D in bearing context — never "LOT 2D")
-    text = re.sub(
+    text = _sub(
         r"(\d{1,3})\s*DEG\b\.?",
         r"\1 degrees",
         text,
         flags=re.IGNORECASE,
     )
-    text = re.sub(
+    text = _sub(
         r"(\b(?:North|South|[NS])\s*)(\d{1,3})\s*D\b(?:\.(?=\s*\d))?(?=\s*(?:(?:East|West|[EW])(?![A-Za-z_])|\d))",
         r"\1\2 degrees",
         text,
         flags=re.IGNORECASE,
     )
     # Curve/central angle with D suffix (e.g., "delta of 90D", "angle of 45D")
-    text = re.sub(
+    text = _sub(
         r"(\b(?:delta(?:\s+angle)?|(?:central|interior|deflection|chord|curve)\s+angle|angle)"
         r"(?:\s*[:=]\s*|\s+(?:of\s+)?))(\d{1,3}(?:\.\d+)?)\s*D\b\.?",
         r"\1\2 degrees",
@@ -348,7 +396,7 @@ def expand_assessor_abbreviations(text: str) -> str:
         flags=re.IGNORECASE,
     )
     # "deg." → "degrees" (e.g., "26 deg. 00 41")
-    text = re.sub(
+    text = _sub(
         r"(\d{1,3})\s+deg\.\s",
         r"\1 degrees ",
         text,
@@ -357,7 +405,7 @@ def expand_assessor_abbreviations(text: str) -> str:
 
     # --- 3. Expand number+SEC that wasn't already caught (standalone) -------
     # Guard against PLSS/lot references like "LOT 12 SEC 4" or "1/4 SEC 10".
-    text = re.sub(
+    text = _sub(
         r"(?<![/\w])(\d{1,2}(?:\.\d+)?)\s*SEC\b\.?(?!\s*\d)",
         lambda m: (
             m.group(0)
@@ -401,11 +449,11 @@ def expand_assessor_abbreviations(text: str) -> str:
             return m.group(0)
         return "thence "
 
-    text = _TH_ABBREV_RE.sub(_expand_th, text)
+    text = _sub(_TH_ABBREV_RE, _expand_th, text)
 
     # --- 5. FT suffix → feet -----------------------------------------------
     # Handles both "175FT" (no space) and "175 FT" (with space)
-    text = re.sub(
+    text = _sub(
         r"(\d+(?:\.\d+)?)\s*FT\b",
         r"\1 feet",
         text,
@@ -413,45 +461,45 @@ def expand_assessor_abbreviations(text: str) -> str:
     )
 
     # --- 6. Directional abbreviations ---------------------------------------
-    text = re.sub(r"\bSLY\b", "southerly", text, flags=re.IGNORECASE)
-    text = re.sub(r"\bNLY\b", "northerly", text, flags=re.IGNORECASE)
-    text = re.sub(r"\bELY\b", "easterly", text, flags=re.IGNORECASE)
-    text = re.sub(r"\bWLY\b", "westerly", text, flags=re.IGNORECASE)
+    text = _sub(r"\bSLY\b", "southerly", text, flags=re.IGNORECASE)
+    text = _sub(r"\bNLY\b", "northerly", text, flags=re.IGNORECASE)
+    text = _sub(r"\bELY\b", "easterly", text, flags=re.IGNORECASE)
+    text = _sub(r"\bWLY\b", "westerly", text, flags=re.IGNORECASE)
 
     # --- 7. POB variants → point of beginning ------------------------------
     # T.P.O.B. / R.P.O.B. are whole tokens: never expand only their inner P.O.B.
     for letter, word in (("T", "true"), ("R", "remote")):
-        text = re.sub(
+        text = _sub(
             rf"(?<![\w.]){letter}\.P\.O\.B\.(?=\s+(?!thence\b|then\b)(?-i:[A-Z\d(]))",
             f"{word} point of beginning.",
             text,
             flags=re.IGNORECASE,
         )
-        text = re.sub(
+        text = _sub(
             rf"(?<![\w.]){letter}\.P\.O\.B\.?(?!\w)",
             f"{word} point of beginning",
             text,
             flags=re.IGNORECASE,
         )
     # A closing "to the P.O.B." that starts a new sentence keeps its period, as "POB." does.
-    text = re.sub(
+    text = _sub(
         r"(\bto\s+(?:the\s+)?)P\.O\.B\.(?=\s+(?!thence\b|then\b)(?-i:[A-Z\d(]))",
         r"\1point of beginning.",
         text,
         flags=re.IGNORECASE,
     )
-    text = re.sub(r"\bP\.O\.B\.", "point of beginning", text, flags=re.IGNORECASE)
-    text = re.sub(r"\bP\s+OB\b", "point of beginning", text, flags=re.IGNORECASE)
+    text = _sub(r"\bP\.O\.B\.", "point of beginning", text, flags=re.IGNORECASE)
+    text = _sub(r"\bP\s+OB\b", "point of beginning", text, flags=re.IGNORECASE)
     # "N89DEG 05M 23S W 60FT POB": a POB right after a course's distance is reached by it.
-    text = re.sub(
+    text = _sub(
         r"(\d\s*(?:FT|feet)\.?)\s+POB\b", r"\1 to the point of beginning", text, flags=re.IGNORECASE
     )
-    text = re.sub(r"\bPOB\b", "point of beginning", text, flags=re.IGNORECASE)
+    text = _sub(r"\bPOB\b", "point of beginning", text, flags=re.IGNORECASE)
 
     # --- 8. Misc abbreviations ---------------------------------------------
-    text = re.sub(r"\bALG\b", "along", text, flags=re.IGNORECASE)
-    text = re.sub(r"\bCOR\b", "corner", text, flags=re.IGNORECASE)
-    text = re.sub(r"\bBEG\b", "beginning", text, flags=re.IGNORECASE)
+    text = _sub(r"\bALG\b", "along", text, flags=re.IGNORECASE)
+    text = _sub(r"\bCOR\b", "corner", text, flags=re.IGNORECASE)
+    text = _sub(r"\bBEG\b", "beginning", text, flags=re.IGNORECASE)
 
     # --- 9. `&` / `and` as call separators → thence --------------------------
     # Between bearings: "113.41 feet & N 69° 53' 23\" E" or
@@ -478,7 +526,7 @@ def expand_assessor_abbreviations(text: str) -> str:
             return m.group(0)
         return " thence "
 
-    text = _AND_BEARING_RE.sub(_and_separator, text)
+    text = _sub(_AND_BEARING_RE, _and_separator, text)
 
     # --- 10. Bare cardinal + distance → due Cardinal + distance ---------------
     # "thence S 289.81 feet" → "thence due South 289.81 feet"
@@ -534,7 +582,7 @@ def expand_assessor_abbreviations(text: str) -> str:
         full_name = _CARDINAL_MAP[cardinal.lower()]
         return f"{prefix}due {full_name} {number}"
 
-    text = _BARE_CARDINAL_RE.sub(_bare_cardinal_replace, text)
+    text = _sub(_BARE_CARDINAL_RE, _bare_cardinal_replace, text)
 
     return text
 
@@ -556,8 +604,8 @@ _SENTENCE_JOINED_COURSE = re.compile(r"(?<=\bpoint)\.\s+" + _BEARING_AHEAD, re.I
 
 def split_comma_joined_courses(text: str) -> str:
     """Insert thence between two courses joined only by a comma or a sentence break."""
-    text = _COMMA_JOINED_COURSE.sub(" thence ", text)
-    return _SENTENCE_JOINED_COURSE.sub(". thence ", text)
+    text = _sub(_COMMA_JOINED_COURSE, " thence ", text)
+    return _sub(_SENTENCE_JOINED_COURSE, ". thence ", text)
 
 
 # "704.61 (surveyed as 704.60) feet": the note goes after the unit so the number keeps it.
@@ -566,7 +614,12 @@ _NOTE_BEFORE_UNIT = re.compile(r"(\d)\s*(\([^()]{0,40}\))\s*(feet|foot|ft\b)", r
 
 def move_distance_notes(text: str) -> str:
     """Move a parenthetical note between a distance and its unit after the unit."""
-    return _NOTE_BEFORE_UNIT.sub(r"\1 \3 \2", text)
+
+    def _move(match: Match[str]) -> str:
+        measured, parenthetical, unit = (match.string[slice(*match.span(i))] for i in (1, 2, 3))
+        return measured + " " + unit + " " + parenthetical
+
+    return _sub(_NOTE_BEFORE_UNIT, _move, text)
 
 
 def expand_abbreviations(text: str) -> str:
@@ -579,7 +632,7 @@ def expand_abbreviations(text: str) -> str:
         Text with abbreviations expanded
     """
     for pattern, expansion in SURVEY_ABBREVIATIONS:
-        text = re.sub(pattern, expansion, text, flags=re.IGNORECASE)
+        text = _sub(pattern, expansion, text, flags=re.IGNORECASE)
     return text
 
 

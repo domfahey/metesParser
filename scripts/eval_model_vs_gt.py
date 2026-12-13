@@ -23,9 +23,11 @@ Examples:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
+import stat
 import sys
 import tempfile
 import threading
@@ -35,6 +37,7 @@ from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
+from mp_bearing import normalize_cardinal_word
 from mp_ocr import (
     MAX_RENDER_DPI,
     VALID_ESCALATION_POLICIES,
@@ -58,7 +61,11 @@ from mp_verify import verify_closure
 
 DEFAULT_SAMPLE_DIR = Path("sample_deeds")
 DEFAULT_OUTPUT_ROOT = Path("output/model_eval")
+# Bump when extraction or matching rules change the meaning of an exact score.
+SCORING_VERSION = 3
 _MARKDOWN_RE = re.compile(r"\*\*|```|^#{1,6}\s", re.MULTILINE)
+_AXIAL_ABBREVIATIONS = {"n": "north", "s": "south", "e": "east", "w": "west"}
+_OCR_CHECKPOINT_SETTINGS = ("fallback_model", "pdf_engine", "reasoning_effort", "thinking_level")
 _DEFAULT_MODELS: dict[str, str] = {
     "openrouter": "anthropic/claude-haiku-5.5",
     "gemini": "gemini-3.6-flash",
@@ -87,6 +94,11 @@ def angle_diff_deg(a: float, b: float) -> float:
     """Shortest angular difference in degrees between two azimuths (0-360)."""
     diff = abs(a - b) % 360.0
     return min(diff, 360.0 - diff)
+
+
+def _cardinal_direction(value: str) -> str | None:
+    token = value.strip().lower().rstrip(".,")
+    return _AXIAL_ABBREVIATIONS.get(token) or normalize_cardinal_word(token)
 
 
 def compare_calls(
@@ -134,6 +146,9 @@ def compare_calls(
                 )
         elif ext_az is not None:
             issues.append(f"az: got={round(ext_az, 4)} exp=None (cardinal-only)")
+        elif expected_direction := _cardinal_direction(exp.get("direction_text") or ""):
+            if _cardinal_direction(ext.direction_text) != expected_direction:
+                issues.append(f"direction: got={ext.direction_text!r} exp={expected_direction!r}")
 
         exp_curve = exp.get("curve_dir")
         ext_curve = getattr(ext.curve_dir, "value", ext.curve_dir)
@@ -175,10 +190,34 @@ def compare_calls(
     }
 
 
+def _score_extraction(
+    text: str, calls: list[Any], expected: list[dict[str, Any]], skips: list[Any]
+) -> dict[str, Any]:
+    """Keep row-level matches while requiring complete extraction for an exact deed."""
+    comparison = compare_calls(calls, expected)
+    strict_err = None
+    if expected or text.strip():
+        try:
+            extract_calls(text, strict=True)
+        except Exception as exc:
+            strict_err = f"{type(exc).__name__}: {exc}"
+    comparison["strict_err"] = strict_err
+    comparison["n_skips"] = len(skips)
+    if strict_err or skips:
+        comparison["exact"] = False
+        comparison["mismatches"].insert(
+            0,
+            {"type": "incomplete_extraction", "n_skips": len(skips), "strict_err": strict_err},
+        )
+    return comparison
+
+
 def classify_result(rec: dict[str, Any]) -> str:
     """Classify a deed evaluation result into a clear failure bucket or 'exact'."""
     if rec.get("status") != "ok":
         return "api_error"
+    if rec.get("n_skips_norm") or rec.get("strict_ok") is False:
+        return "incomplete_extraction"
     norm = rec["norm"]
     if norm["exact"]:
         return "exact"
@@ -336,11 +375,11 @@ def run_self_check(sample_dir: Path) -> int:
         norm = gt.get("expected_normalized_text") or ""
         text = norm if norm else legal
         calls, _tracts, skips = extract_all_calls(text)
-        cmp = compare_calls(calls, exp)
+        cmp = _score_extraction(text, calls, exp, skips)
         matched_courses += cmp["matched"]
         if not cmp["exact"]:
-            calls_leg, _, _ = extract_all_calls(legal)
-            cmp_leg = compare_calls(calls_leg, exp)
+            calls_leg, _, skips_leg = extract_all_calls(legal)
+            cmp_leg = _score_extraction(legal, calls_leg, exp, skips_leg)
             fails.append((stem, cmp, cmp_leg, len(skips)))
 
     print(
@@ -466,6 +505,21 @@ def _write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
             tmp_path.unlink(missing_ok=True)
 
 
+def _pdf_sha256(path: Path) -> str | None:
+    """Fingerprint a readable regular input without waiting for a FIFO writer."""
+
+    def open_nonblocking(name: str, flags: int) -> int:
+        return os.open(name, flags | getattr(os, "O_NONBLOCK", 0))
+
+    try:
+        with open(path, "rb", opener=open_nonblocking) as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                return None
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+    except OSError:
+        return None
+
+
 def evaluate_deed(
     gt_path: Path,
     *,
@@ -481,6 +535,7 @@ def evaluate_deed(
     expected_primary_model: str | None = None,
     skip_llm_normalize: bool = True,
     triage_primary_pages: bool = False,
+    ocr_settings: dict[str, str | None] | None = None,
 ) -> dict[str, Any]:
     """Run one deed PDF through the OCR pipeline + parser and compare to ground truth."""
     validated_policy = validate_escalation_policy(escalation_policy)
@@ -489,6 +544,18 @@ def evaluate_deed(
     stem = gt_path.name.removesuffix(".ground_truth.json")
     pdf_path = gt_path.with_name(f"{stem}.pdf")
     result_file = results_dir / f"{stem}.json"
+    gt_bytes = gt_path.read_bytes()
+    # An unreadable input cannot authorize reuse. Let extraction report the error.
+    pdf_digest = _pdf_sha256(pdf_path)
+    inputs: dict[str, object] = {
+        "ground_truth_sha256": hashlib.sha256(gt_bytes).hexdigest(),
+        "pdf_sha256": pdf_digest,
+        "scoring_version": SCORING_VERSION,
+    }
+    if ocr_settings is not None:
+        inputs["ocr_settings"] = {
+            name: ocr_settings.get(name) for name in ("provider", *_OCR_CHECKPOINT_SETTINGS)
+        }
 
     if not force and result_file.exists():
         try:
@@ -502,6 +569,8 @@ def evaluate_deed(
         if (
             isinstance(cached, dict)
             and cached.get("status") == "ok"
+            and pdf_digest is not None
+            and cached.get("inputs") == inputs
             and _checkpoint_matches_escalation(
                 cached,
                 escalation_policy=validated_policy,
@@ -514,7 +583,7 @@ def evaluate_deed(
         ):
             return cached
 
-    gt = json.loads(gt_path.read_text(encoding="utf-8"))
+    gt = json.loads(gt_bytes)
     exp_calls = gt.get("expected_calls") or []
 
     client, resolved_model = client_factory()
@@ -577,7 +646,6 @@ def evaluate_deed(
                 }
             )
             calls_norm, tracts_norm, skips_norm = extract_all_calls(norm_text)
-            calls_legal, _tracts_legal, _skips_legal = extract_all_calls(legal_text)
             pri_stated_area = _extract_positive_stated_area_sq_ft(norm_text, tracts_norm)
 
             if is_strict_subset:
@@ -601,7 +669,6 @@ def evaluate_deed(
                     )
                     processor.pop_audit_stage_records()
                     calls_norm, tracts_norm, skips_norm = extract_all_calls(norm_text)
-                    calls_legal, _tracts_legal, _skips_legal = extract_all_calls(legal_text)
                     pri_stated_area = _extract_positive_stated_area_sq_ft(norm_text, tracts_norm)
         else:
             # Stage 1 + Stage 2 (extract_legal_description calls extract_text_from_pdf internally)
@@ -618,7 +685,6 @@ def evaluate_deed(
             processor.pop_audit_stage_records()
 
             calls_norm, tracts_norm, skips_norm = extract_all_calls(norm_text)
-            calls_legal, _tracts_legal, _skips_legal = extract_all_calls(legal_text)
             pri_stated_area = _extract_positive_stated_area_sq_ft(norm_text, tracts_norm)
 
         escalation_meta: dict[str, Any] = {
@@ -680,7 +746,6 @@ def evaluate_deed(
                     )
                     esc_stages = esc_proc.pop_audit_stage_records()
                     esc_calls, esc_tracts, esc_skips = extract_all_calls(esc_norm)
-                    esc_calls_legal, _, _ = extract_all_calls(esc_legal)
                     esc_stated_area = _extract_positive_stated_area_sq_ft(esc_norm, esc_tracts)
 
                     truncated = is_escalated_subset_truncated(
@@ -710,7 +775,6 @@ def evaluate_deed(
                             )
                             esc_stages.extend(esc_proc.pop_audit_stage_records())
                             esc_calls, esc_tracts, esc_skips = extract_all_calls(esc_norm)
-                            esc_calls_legal, _, _ = extract_all_calls(esc_legal)
                             esc_stated_area = _extract_positive_stated_area_sq_ft(
                                 esc_norm, esc_tracts
                             )
@@ -784,24 +848,19 @@ def evaluate_deed(
                     legal_text = esc_legal
                     norm_text = esc_norm
                     calls_norm, tracts_norm, skips_norm = esc_calls, esc_tracts, esc_skips
-                    calls_legal = esc_calls_legal
 
         elapsed_s = round(time.monotonic() - t0, 2)
 
-        cmp_norm = compare_calls(calls_norm, exp_calls)
-        cmp_legal = compare_calls(calls_legal, exp_calls)
-
-        strict_ok = True
-        strict_err = None
-        if len(exp_calls) > 0:
-            try:
-                extract_calls(norm_text, strict=True)
-            except Exception as exc:
-                strict_ok = False
-                strict_err = f"{type(exc).__name__}: {exc}"
+        cmp_norm = _score_extraction(norm_text, calls_norm, exp_calls, skips_norm)
+        if legal_text == norm_text:
+            cmp_legal = cmp_norm
+        else:
+            calls_legal, _, skips_legal = extract_all_calls(legal_text)
+            cmp_legal = _score_extraction(legal_text, calls_legal, exp_calls, skips_legal)
 
         rec: dict[str, Any] = {
             "deed": stem,
+            "inputs": inputs,
             "model": resolved_model,
             "skip_llm_normalize": bool(skip_llm_normalize),
             "triage_primary_pages": bool(triage_primary_pages),
@@ -815,8 +874,8 @@ def evaluate_deed(
             "n_tracts_norm": len(tracts_norm),
             "n_skips_norm": len(skips_norm),
             "skips_norm": [str(s) for s in skips_norm[:5]],
-            "strict_ok": strict_ok,
-            "strict_err": strict_err,
+            "strict_ok": cmp_norm["strict_err"] is None,
+            "strict_err": cmp_norm["strict_err"],
             "escalation": escalation_meta,
             "markdown": {
                 "raw": bool(_MARKDOWN_RE.search(raw_text)),
@@ -858,7 +917,7 @@ def summarize_results(
     """Compute aggregate accuracy, failure bucket counts, token/cost totals."""
     ok = [r for r in results if r.get("status") == "ok"]
     errs = [r for r in results if r.get("status") != "ok"]
-    exact_norm = [r for r in ok if r["norm"]["exact"]]
+    exact_norm = [r for r in ok if classify_result(r) == "exact"]
     exact_legal = [r for r in ok if r["legal"]["exact"]]
     metes_results = [r for r in results if r.get("n_exp", 0) > 0]
     metes_exact = [r for r in exact_norm if r.get("n_exp", 0) > 0]
@@ -867,7 +926,7 @@ def summarize_results(
 
     buckets: dict[str, int] = {}
     for r in results:
-        cls = r.get("classification") or classify_result(r)
+        cls = classify_result(r)
         buckets[cls] = buckets.get(cls, 0) + 1
 
     total_exp = sum(r.get("n_exp", 0) for r in results)
@@ -955,13 +1014,13 @@ def render_markdown_report(summary: dict[str, Any], results: list[dict[str, Any]
     for cls, count in sorted(summary["classifications"].items()):
         lines.append(f"- `{cls}`: {count}")
 
-    misses = [r for r in results if (r.get("classification") or classify_result(r)) != "exact"]
+    misses = [r for r in results if classify_result(r) != "exact"]
     lines.extend(["", f"## Mistakes ({len(misses)} deeds)", ""])
     if not misses:
         lines.append("None (100% exact across all evaluated deeds).")
     else:
         for r in misses:
-            cls = r.get("classification") or classify_result(r)
+            cls = classify_result(r)
             if r.get("status") != "ok":
                 lines.append(f"- **{r['deed']}** (`{cls}`): `{r.get('error', '')}`")
                 continue
@@ -1163,6 +1222,10 @@ def main(argv: list[str] | None = None) -> int:
     # Validate client configuration eagerly before spawning workers
     try:
         probe_client, _ = _make_client()
+        ocr_settings = {
+            "provider": args.provider,
+            **{name: getattr(probe_client, name, None) for name in _OCR_CHECKPOINT_SETTINGS},
+        }
         _close_client(probe_client)
         if esc_client_factory is not None:
             probe_esc, _ = esc_client_factory()
@@ -1204,6 +1267,7 @@ def main(argv: list[str] | None = None) -> int:
                 expected_primary_model=resolved_model,
                 skip_llm_normalize=args.skip_llm_normalize,
                 triage_primary_pages=args.triage_primary_pages,
+                ocr_settings=ocr_settings,
             ): gt_path
             for gt_path in gts
         }

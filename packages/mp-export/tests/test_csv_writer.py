@@ -133,6 +133,34 @@ def test_calls_to_csv_with_metadata(tmp_path):
     assert "source_doc: deed.pdf" in content
 
 
+def test_indefinite_flag_survives_repeated_csv_round_trips(tmp_path):
+    from mp_export.csv_writer import calls_to_csv, csv_to_calls
+    from mp_models import DeedCall
+    from mp_verify import verify_closure
+
+    # Nothing in the otherwise closed geometry lets a reader infer the explicit flag.
+    calls = [
+        DeedCall(
+            course=i,
+            direction_text="boundary",
+            bearing_azimuth_deg_from_north=az,
+            distance_ft=100.0,
+            is_indefinite=i == 1,
+            notes="record call: iron pin; at fence",
+        )
+        for i, az in enumerate((0, 90, 180, 270), 1)
+    ]
+    path = tmp_path / "calls.csv"
+    for _ in range(2):
+        calls_to_csv(calls, str(path))
+        reread = csv_to_calls(str(path))
+        assert [c.is_indefinite for c in reread] == [True, False, False, False]
+        assert not verify_closure(reread).is_fully_verified()
+        assert reread[0].notes == "record call: iron pin; at fence"
+        assert calls == reread
+        calls = reread
+
+
 def test_csv_to_calls_roundtrip(tmp_path):
     """csv_to_calls should reconstruct DeedCall objects from a CSV file."""
     from mp_export.csv_writer import calls_to_csv, csv_to_calls

@@ -379,7 +379,7 @@ CASES: dict[str, Case] = {
             "thence N 90° W 100 feet to the point of beginning.",
             "thence N 90° W 100 feet, except the North 10 feet thereof, to the POB.",
         ),
-        # Normalization reads "POB" as "point of beginning" (as without the strip).
+        closing_to="the POB",
         exceptions=("except the North 10 feet thereof",),
     ),
     "r49_strip_with_purpose_inside_closing_course": Case(
@@ -2094,16 +2094,17 @@ def test_strip_detection(text: str, expected: list[str]) -> None:
 
 
 def test_clause_structure_is_computed_once_per_text() -> None:
-    from mp_parse.tracts import _index, easement_description_spans, stated_exception_spans
+    from mp_parse.tract_index import _cached_index
+    from mp_parse.tracts import easement_description_spans, stated_exception_spans
 
     text = " ".join([SQUARE, *(_GENERATED[name] for name in _GENERATED)])
-    _index.cache_clear()
+    _cached_index.cache_clear()
     stated = stated_exception_spans(text)
     easements = easement_description_spans(text)
     assert len(stated) == len(_GENERATED_EXCEPTIONS)
     assert len(easements) == len(_GENERATED_EASEMENTS)
     # Every EXCEPT lead and easement opener bisects one precomputed structure.
-    assert _index.cache_info().misses == 1
+    assert _cached_index.cache_info().misses == 1
 
 
 # --- r50 #1: the COMMENCING tie reaches the true point of beginning ----------------------

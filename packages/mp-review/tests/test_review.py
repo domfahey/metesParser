@@ -1,6 +1,7 @@
 import hashlib
 import json
 
+import pytest
 from mp_review import review_text, verify_file
 
 SQUARE = """BEGINNING at an iron pin; THENCE N 0° E 100 feet;
@@ -16,6 +17,45 @@ def test_square_artifacts_and_provenance(tmp_path):
     assert (tmp_path / "out/calls_verified.csv").exists()
     audit = json.loads((tmp_path / "out/audit.json").read_text())
     assert audit["provider"] is None and audit["model"] is None
+
+
+@pytest.mark.parametrize("value", ["100-1/2", "100-\n1/2", "100- \r\n\t1/2"])
+def test_fraction_wrap_does_not_change_verified_area_or_export(tmp_path, value):
+    source = SQUARE.replace("100 feet", f"{value} feet")
+    output = tmp_path / "out"
+
+    result = review_text(source, output_dir=output)
+
+    assert result["status"] == "checks_passed"
+    assert result["verification"]["area_sq_ft"] == pytest.approx(10100.25)
+    assert (output / "calls_verified.csv").is_file()
+
+
+def test_wrapped_minus_sign_never_creates_a_verified_positive_length(tmp_path):
+    source = SQUARE.replace("100 feet", "-\n100 feet")
+    output = tmp_path / "out"
+
+    result = review_text(source, output_dir=output)
+
+    assert result["status"] != "checks_passed"
+    assert not (output / "calls_verified.csv").exists()
+
+
+def test_audit_excerpt_and_wording_are_verbatim_in_review_artifacts(tmp_path):
+    excerpt = "North 0 degrees East 100 feet along the R/W\r\n of Smith Road to an IPF"
+    source = SQUARE.replace("N 0° E 100 feet", excerpt)
+    output = tmp_path / "out"
+
+    result = review_text(source, output_dir=output)
+
+    assert result["status"] == "checks_passed"
+    assert result["calls"][0]["along"] == "the R/W\r\n of Smith Road"
+    assert result["calls"][0]["to"] == "an IPF"
+    audit = json.loads((output / "audit.json").read_text())
+    recorded_source = (output / "source.txt").read_bytes().decode("utf-8")
+    assert recorded_source == source
+    assert audit["call_audits"][0]["source_excerpt"] == excerpt
+    assert all(entry["source_excerpt"] in recorded_source for entry in audit["call_audits"])
 
 
 def test_existing_output_refused(tmp_path):

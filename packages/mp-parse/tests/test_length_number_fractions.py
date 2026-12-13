@@ -172,6 +172,91 @@ def test_fractional_lengths_in_extract_calls() -> None:
     assert [c.distance_ft for c in calls] == pytest.approx([100.5, 3960.0, 10 + 6.5 / 12])
 
 
+@pytest.mark.parametrize("break_text", ["\n", " \r\n  ", "\t\n\t"])
+@pytest.mark.parametrize(("start", "end"), [("100-", "1/2"), ("100.", "50"), ("100 1/", "2")])
+def test_wrapped_numeric_lengths_keep_their_value(start: str, break_text: str, end: str) -> None:
+    [call], _ = extract_calls(f"THENCE {_BEARING} {start}{break_text}{end} feet to a pin.")
+    assert call.distance_ft == pytest.approx(100.5)
+
+
+@pytest.mark.parametrize("line_break", ["\n\n", "\r", "\r\n\r\n"])
+def test_unambiguous_decimal_wrap_after_bearing_is_reassembled(line_break: str) -> None:
+    [call], _ = extract_calls(f"THENCE {_BEARING} 100.{line_break}50 feet to a pin.")
+    assert call.distance_ft == pytest.approx(100.5)
+
+
+@pytest.mark.parametrize("bearing", ["N 45-30-00 E", "N 45d30m E", "North 45 degrees East"])
+def test_decimal_wrap_uses_the_existing_bearing_forms(bearing: str) -> None:
+    [call], _ = extract_calls(f"THENCE {bearing} 100.\n50 feet to a pin.")
+    assert call.distance_ft == pytest.approx(100.5)
+
+
+def test_decimal_wrap_in_compound_feet_and_inches() -> None:
+    [call], _ = extract_calls(f"THENCE {_BEARING} 100 feet 6.\n5 inches to a pin.")
+    assert call.distance_ft == pytest.approx(100 + 6.5 / 12)
+
+
+@pytest.mark.parametrize(
+    "identifier", ["Station 100", "point 100", "Road A100", "the road numbered 100"]
+)
+def test_reference_numbers_stay_in_adjoiner_at_a_line_break(identifier: str) -> None:
+    [call], _ = extract_calls(f"THENCE {_BEARING} along {identifier}.\n50 feet to a pin.")
+    assert call.distance_ft == 50.0
+    assert call.along == identifier
+
+
+@pytest.mark.parametrize("token", ["A100-\n1/2", "A100/\n2", "E100-\n1/2"])
+def test_wrapped_fraction_does_not_turn_an_identifier_into_a_distance(token: str) -> None:
+    with pytest.raises(ValueError, match="Missing boundary course distance"):
+        extract_calls(f"THENCE {_BEARING} along the line of sign {token} feet to a pin.")
+
+
+@pytest.mark.parametrize(
+    ("course", "distance"),
+    [
+        ("N45°E100-\n1/2FT", 100.5),
+        ("N45D E100.\r\n50FT", 100.5),
+        ("N45°E100/\n2 feet", 50.0),
+    ],
+)
+def test_wrapped_length_can_follow_a_compact_bearing(course: str, distance: float) -> None:
+    [call], _ = extract_calls(f"THENCE {course} to a pin.")
+    assert call.bearing_azimuth_deg_from_north == 45.0
+    assert call.distance_ft == pytest.approx(distance)
+
+
+@pytest.mark.parametrize("distance", ["36.50", "36.\n50"])
+def test_attached_distance_after_an_explicit_length_lead_is_not_an_identifier(
+    distance: str,
+) -> None:
+    [call], _ = extract_calls(
+        "THENCE Southwestwardly and forming an interior angle of 90 degrees 23 minutes "
+        "20 seconds with the last course and along the division line of Lot herein described "
+        f"and Lot 38 a distance of{distance} feet to a point"
+    )
+    assert call.distance_ft == 36.50
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        "-100",
+        "-\n100",
+        "- \r\n 100",
+        "−\n100",
+        "100-\n50",
+        "100-50",
+        "100 - 50",
+        "100–\n1/2",
+        "having measured -\n100",
+        "having measured –\n100",
+    ],
+)
+def test_signed_or_unreadable_wrapped_lengths_fail_closed(token: str) -> None:
+    with pytest.raises(ValueError, match="Missing boundary course distance"):
+        extract_calls(f"THENCE {_BEARING} {token} feet to a pin.")
+
+
 def test_fractional_tie_length_is_not_the_course_length() -> None:
     call = extract_single_call(
         f"thence {_BEARING} 100 1/2 feet to a pin, said pin being 2 1/2 feet from a wall", 1

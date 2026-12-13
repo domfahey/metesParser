@@ -7,14 +7,17 @@ area, exception loops and check fallbacks all derive positioning from here.
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 
 from mp_bearing import (
+    bearing_to_azimuth,
+    calculate_chord_bearing,
     calculate_deltas,
     cardinal_conflicts_bearing,
     compute_curve_endpoint,
 )
-from mp_models import DeedCall, Point
+from mp_models import INDEFINITE_COURSE_NOTE, DeedCall, Point, split_notes
 
 from .tangents import (
     chord_is_feasible,
@@ -26,6 +29,18 @@ from .tangents import (
     radial_tangent_in,
     stated_sweep,
     stated_tangent,
+)
+
+# Only a complete quadrant field is redundant numeric evidence. Recognize the
+# alternate DMS spellings used by the text parser, then let mp-bearing check ranges.
+_STRUCTURED_QUADRANT = re.compile(
+    r"(?P<ns>North|South|[NS])\.?\s*+(?P<deg>\d++)"
+    r"(?:\s*+(?:[°º]|d(?:eg(?:rees?)?)?\.?)\s*+,?\s*+"
+    r"(?:(?P<minute>\d++)\s*+(?:['′’]|m(?:in(?:utes?)?)?\.?)\s*+,?\s*+)?"
+    r'(?:(?P<second>\d++(?:\.\d++)?)\s*+(?:["″”]|s(?:ec(?:onds?)?)?\.?))?'
+    r"|-(?P<dash_min>\d++)(?:-(?P<dash_sec>\d++(?:\.\d++)?))?)?"
+    r"\s*+(?P<ew>East|West|[EW])",
+    re.IGNORECASE,
 )
 
 
@@ -119,24 +134,55 @@ def _direction_conflict(call: DeedCall, chord_azimuth: float | None) -> bool:
     """Conflicting direction evidence derived from persisted fields only.
 
     A chord-only curve whose chord exceeds the diameter, or a cardinal-only direction
-    word outside its sector around the parsed chord azimuth. The cardinal rule is the
-    parser's: it applies whenever a chord bearing is stated and no numeric course
-    bearing was parsed, even if chord and sweep otherwise fix the direction, so the
-    text and CSV paths agree.
+    word outside its sector around the chord azimuth. The direction of displacement
+    can come from a stated chord or from a non-tangent curve's radial and sweep.
     """
     if call.is_chord_only_curve() and not is_spiral(call) and not chord_is_feasible(call):
         return True
-    return bool(
-        chord_azimuth is not None
-        and call.bearing_azimuth_deg_from_north is None
-        and call.direction_text
-        and cardinal_conflicts_bearing(call.direction_text, chord_azimuth)
+    if call.bearing_azimuth_deg_from_north is not None:
+        return False
+    if call.chord_bearing is None and chord_azimuth is None:
+        radial = radial_tangent_in(call)
+        sweep = curve_sweep(call)
+        if radial is not None and sweep is not None and sweep < 360 and call.curve_dir:
+            chord_azimuth = calculate_chord_bearing(radial, sweep, call.curve_dir)
+    return cardinal_conflicts_bearing(call.direction_text, chord_azimuth)
+
+
+def structured_bearing_issue(call: DeedCall) -> str | None:
+    """Report out-of-range or contradictory structured quadrant bearings.
+
+    Compare only a complete structured quadrant with the stored numeric azimuth,
+    allowing one arcsecond for rounding and comparing modulo a full turn.
+    """
+    quadrant = call.bearing_quadrant
+    azimuth = call.bearing_azimuth_deg_from_north
+    if quadrant is None:
+        return None
+    token = quadrant.strip().strip(" \t\r\n()[]{}.,;")
+    match = _STRUCTURED_QUADRANT.fullmatch(token)
+    if not match:
+        return None
+    minute = match["minute"] or match["dash_min"] or "0"
+    second = match["second"] or match["dash_sec"] or "0"
+    parsed = bearing_to_azimuth(f"{match['ns']} {match['deg']}°{minute}′{second}″ {match['ew']}")
+    if parsed is None:
+        return f"Course {call.course}: unparseable stated quadrant {quadrant!r}"
+    if azimuth is None or abs(math.remainder(parsed - azimuth, 360)) <= 1 / 3600:
+        return None
+    return (
+        f"Course {call.course}: stated quadrant {quadrant!r} disagrees with "
+        f"numeric azimuth {azimuth:.6f}°"
     )
 
 
 def _indefinite(call: DeedCall, direction_conflict: bool) -> bool:
-    """The single indefinite rule: stated by the parser flag, or a detected conflict."""
-    return call.is_indefinite or direction_conflict
+    """The single indefinite rule for the stored flag, its CSV note, and conflicts."""
+    return (
+        call.is_indefinite
+        or direction_conflict
+        or INDEFINITE_COURSE_NOTE in split_notes(call.notes)
+    )
 
 
 def effective_indefinite(call: DeedCall) -> bool:
@@ -163,9 +209,8 @@ class CourseAnalysis:
             spiral): the arc shape, area and perimeter are not determined.
         positioned: The traverse actually produced a vertex for this call.
         determined_direction: The direction is stated or fixed by curve elements.
-        direction_conflict: Verification-detected conflicting direction evidence: a
-            cardinal-only direction word outside its sector around the parsed chord
-            azimuth, or a chord-only chord longer than the diameter.
+        direction_conflict: A cardinal-only direction outside its sector around the
+            chord azimuth, or a chord-only chord longer than the diameter.
     """
 
     index: int

@@ -6,11 +6,13 @@ import re
 from re import Match
 from typing import NamedTuple
 
+from mp_bearing import QUADRANT_PATTERN
 from mp_models import ConversionFactors
 
 from .units import (
     LENGTH_NUMBER,
     LENGTH_UNIT,
+    NUMERIC_DASHES,
     UNIT_TOKEN,
     is_foot_mark,
     normalize_unit_token,
@@ -470,13 +472,25 @@ _SPACED_MINUS_LENGTH_BEFORE = re.compile(
     r")\.?)$",
     re.IGNORECASE,
 )
+_PARTIAL_LENGTH_PREFIX = re.compile(rf"\d\s*[{re.escape(NUMERIC_DASHES)}/⁄]\s*$")
+_ATTACHED_LENGTH_LEAD = re.compile(r"\b(?:distance|length)\s+of$", re.IGNORECASE)
+_ATTACHED_BEARING = re.compile(QUADRANT_PATTERN.pattern + r"$", QUADRANT_PATTERN.flags)
 
 
 def _is_malformed_length_prefix(text: str, start: int) -> bool:
-    """Return True when the token at ``start`` follows unary minus or sci-notation."""
+    """Reject fragments of malformed ranges, fractions, negatives, and exponents."""
     if start <= 0:
         return False
-    if text[start - 1] in "-\u2212" and (
+    prefix_start = max(0, start - 32)
+    if text[start - 1].isalpha() and not (
+        _ATTACHED_LENGTH_LEAD.search(text, prefix_start, start)
+        or _ELEMENT_BEFORE.search(text, prefix_start, start)
+        or _ATTACHED_BEARING.search(text, max(0, start - 64), start)
+    ):
+        return True
+    if _PARTIAL_LENGTH_PREFIX.search(text, prefix_start, start):
+        return True
+    if text[start - 1] in NUMERIC_DASHES and (
         start == 1 or not (text[start - 2].isalnum() or text[start - 2] == ".")
     ):
         return True
@@ -484,8 +498,8 @@ def _is_malformed_length_prefix(text: str, start: int) -> bool:
         idx = start - 1
         while idx >= 0 and text[idx] in " \t":
             idx -= 1
-        if idx >= 0 and text[idx] in "-\u2212":
-            if text[idx] == "\u2212" and (
+        if idx >= 0 and text[idx] in NUMERIC_DASHES:
+            if text[idx] != "-" and (
                 idx == 0 or not (text[idx - 1].isalnum() or text[idx - 1] == ".")
             ):
                 return True

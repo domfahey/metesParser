@@ -740,6 +740,64 @@ def test_triage_truncation_hyphenated_linebreaks_and_closure_grammar() -> None:
     assert detect_triage_truncation_reason(unanchored_poc, four_no_to) == "missing_pob_closure"
 
 
+@pytest.mark.parametrize("use_parsed_destination", [False, True])
+@pytest.mark.parametrize(
+    ("destination", "expected"),
+    [
+        ("a pin 100 feet from the point of beginning", "missing_pob_closure"),
+        ("a stone 12 feet north of the P.O.B.", "missing_pob_closure"),
+        ("a monument from which the point of beginning bears N 30° E", "missing_pob_closure"),
+        ("a pin between the oak and the point of beginning", "missing_pob_closure"),
+        ("a pin 100 feet from a stone at the point of beginning", "missing_pob_closure"),
+        ("a pin 100 feet from a line extending to the point of beginning", "missing_pob_closure"),
+        (
+            "a monument on the line from said monument to the point of beginning",
+            "missing_pob_closure",
+        ),
+        ("a pin on a line extending to the point of beginning", "missing_pob_closure"),
+        ("the point of beginning", None),
+        ("a stone at the point and place of beginning", None),
+        ("a pin which marks the point of beginning", None),
+        ("a pin, returning to the point of beginning", None),
+        ("a point corner to Smith, which last mentioned point is the place of beginning", None),
+        ("a point in the southerly line of Main Street and place of beginning", None),
+    ],
+)
+def test_triage_distinguishes_return_destination_from_offset_reference(
+    use_parsed_destination: bool, destination: str, expected: str | None
+) -> None:
+    from types import SimpleNamespace
+
+    from mp_ocr import detect_triage_truncation_reason
+
+    calls = [SimpleNamespace(to=None) for _ in range(4)]
+    if use_parsed_destination:
+        calls[-1].to = destination
+        ending = "to a monument"
+    else:
+        ending = f"to {destination}"
+
+    # The recorded last leg falls one foot short, even when it states a return.
+    text = (
+        "BEGINNING at a pin; THENCE N 0° E 100 ft; THENCE S 90° E 100 ft; "
+        f"THENCE S 0° W 100 ft; THENCE N 90° W 99 ft {ending}."
+    )
+    assert detect_triage_truncation_reason(text, calls) == expected
+
+
+def test_triage_recognizes_return_after_a_course_qualifier() -> None:
+    from types import SimpleNamespace
+
+    from mp_ocr import detect_triage_truncation_reason
+
+    text = (
+        "BEGINNING at a pin; THENCE N 0° E 100 ft; THENCE N 90° E 100 ft; "
+        "THENCE S 0° E 100 ft; THENCE N 90° W parallel to Main Street 99 ft "
+        "to the point of beginning."
+    )
+    assert detect_triage_truncation_reason(text, [SimpleNamespace(to=None)] * 4) is None
+
+
 def test_triage_truncation_per_tract_numbered_courses_and_trailing_clauses() -> None:
     from types import SimpleNamespace
 

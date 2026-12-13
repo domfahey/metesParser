@@ -241,6 +241,7 @@ from .source_alignment import _SourceMap as _SourceMap
 from .source_alignment import _uncovered_text_gaps as _uncovered_text_gaps
 from .source_alignment import _verbatim_note as _verbatim_note
 from .source_alignment import _with_boundary_notes as _with_boundary_notes
+from .source_text import _source_excerpt, _SourceText, _verbatim_wording
 from .tie_ins import _AND_JOINED as _AND_JOINED
 from .tie_ins import _BEGINNING_BLOCK as _BEGINNING_BLOCK
 from .tie_ins import _BLOCK_LEAD as _BLOCK_LEAD
@@ -306,6 +307,7 @@ def _is_debug_logging_enabled() -> bool:
 def _record_skipped_course(
     call_text: str,
     *,
+    source: str,
     course: int,
     source_course: int,
     error_type: str,
@@ -328,7 +330,7 @@ def _record_skipped_course(
     skip = SkippedCourse(
         course=course,
         source_course=source_course,
-        source_excerpt=call_text,
+        source_excerpt=_source_excerpt(call_text, fallback=source),
         error_type=error_type,
         error=error,
         tract_label=tract_label,
@@ -397,7 +399,14 @@ def _extract_calls_from_text(
     Returns:
         List of DeedCall objects
     """
-    normalized = normalize_legal_description(text) if normalize else text
+    normalized = normalize_legal_description(_SourceText(text)) if normalize else text
+    source = (
+        normalized.source
+        if isinstance(normalized, _SourceText)
+        else source_text.source
+        if isinstance(source_text, _SourceMap)
+        else source_text or text
+    )
     if source_text is None and normalize:
         source_text = text
     unblanked = normalized
@@ -482,7 +491,8 @@ def _extract_calls_from_text(
                 if strict:
                     raise ValueError(f"{COURSE_IN_PREAMBLE_ERROR}: {call_text!s}")
                 _record_skipped_course(
-                    str(call_text),
+                    call_text.text,
+                    source=source,
                     course=course_num,
                     source_course=source_course,
                     error_type="CourseInPreamble",
@@ -522,6 +532,7 @@ def _extract_calls_from_text(
                     ) from exc
                 _record_skipped_course(
                     call_text,
+                    source=source,
                     course=course_num,
                     source_course=source_course,
                     error_type=type(exc).__name__,
@@ -559,6 +570,7 @@ def _extract_calls_from_text(
                         raise ValueError(f"Malformed course {source_course}: {call_text.strip()!r}")
                     _record_skipped_course(
                         call_text,
+                        source=source,
                         course=course_num,
                         source_course=source_course,
                         error_type="UnparsedCourse",
@@ -584,7 +596,7 @@ def _extract_calls_from_text(
                 audit_context.call_audits.append(
                     CallAudit(
                         course=course_num,
-                        source_excerpt=call_text,
+                        source_excerpt=_source_excerpt(call_text, fallback=source),
                         transformations=transformations,
                         decisions=decisions,
                         flags=flags,
@@ -611,6 +623,7 @@ def _extract_calls_from_text(
             # the tract's courses.
             _record_skipped_course(
                 header_text,
+                source=source,
                 course=course_num,
                 source_course=len(call_texts) + 1,
                 error_type="CourseCountMismatch",
@@ -678,7 +691,7 @@ def extract_calls(
 
     from .tracts import sole_description_basis, split_into_tracts_with_basis
 
-    normalized = normalize_legal_description(text)
+    normalized = normalize_legal_description(_SourceText(text))
     # Strip exceptions are set aside first: their EXCEPT never splits a tract.
     working, strips = _set_aside_non_boundary_text(normalized, easements=False)
     # The wording around each description is read before anything was set aside.
@@ -1155,8 +1168,8 @@ def _extract_call(
         arc_length_ft=arc_length_ft,
         chord_bearing=chord_bearing,
         chord_length_ft=chord_length_ft,
-        along=along if along else None,
-        to=to if to else None,
+        along=_verbatim_wording(along) or None,
+        to=_verbatim_wording(to) or None,
         monument_type=monument_type,
         monument_status=monument_status,
         is_exception=False,

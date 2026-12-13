@@ -2,7 +2,33 @@
 
 from __future__ import annotations
 
-from mp_models import DeedCall
+from mp_models import (
+    DESCRIPTION_ROLES_NOTE,
+    INVALID_STATED_AREA_NOTE_PREFIX,
+    NON_BOUNDARY_NOTES,
+    UNAPPLIED_EXCEPTION_NOTE_PREFIX,
+    DeedCall,
+    split_notes,
+)
+
+from .curve_checks import _CURVE_EVIDENCE_NOTE_PREFIXES
+from .traverse import effective_indefinite, structured_bearing_issue
+
+
+def _eligibility_notes(call: DeedCall) -> set[str]:
+    """Evidence in notes that affects canonical geometry eligibility."""
+    return {
+        note
+        for note in split_notes(call.notes)
+        if note in (DESCRIPTION_ROLES_NOTE, *NON_BOUNDARY_NOTES)
+        or note.startswith(
+            (
+                INVALID_STATED_AREA_NOTE_PREFIX,
+                UNAPPLIED_EXCEPTION_NOTE_PREFIX,
+                *_CURVE_EVIDENCE_NOTE_PREFIXES,
+            )
+        )
+    }
 
 
 def _has_curve_fields(call: DeedCall) -> bool:
@@ -104,6 +130,17 @@ def _compare_call_pair(
     if c1.is_meander != c2.is_meander:
         discrepancies.append(
             f"Course {course_num}: Meander flag mismatch - {c1.is_meander} vs {c2.is_meander}"
+        )
+    if effective_indefinite(c1) != effective_indefinite(c2):
+        discrepancies.append(f"Course {course_num}: Indefinite direction mismatch")
+    if bool(structured_bearing_issue(c1)) != bool(structured_bearing_issue(c2)):
+        discrepancies.append(f"Course {course_num}: Structured bearing agreement mismatch")
+    notes1 = _eligibility_notes(c1)
+    notes2 = _eligibility_notes(c2)
+    if notes1 != notes2:
+        discrepancies.append(
+            f"Course {course_num}: Verification evidence mismatch - "
+            f"{sorted(notes1 - notes2)} vs {sorted(notes2 - notes1)}"
         )
 
     curve1 = c1.is_curve()

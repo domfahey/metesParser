@@ -36,7 +36,9 @@ def _csv(calls):
 def test_cardinal_chord_conflict_survives_csv_round_trip():
     parsed = extract_calls(TEXT, strict=False)[0]
     assert parsed and effective_indefinite(parsed[0])
-    reread = csv_text_to_calls(_csv(parsed))
+    assert csv_text_to_calls(_csv(parsed))[0].is_indefinite is True
+    # Simulate a previously exported row that lacks the explicit indefinite marker.
+    reread = csv_text_to_calls(_csv([parsed[0].model_copy(update={"is_indefinite": False})]))
     assert reread[0].is_indefinite is False
     assert effective_indefinite(reread[0]) is True
     assert analyze_courses(reread)[1][0].direction_conflict is True

@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import pytest
 from mp_ocr import PDFProcessor, has_legal_measurement_signals, verify_normalization_integrity
 
 
@@ -447,6 +448,76 @@ class TestVerifyNormalizationIntegrity:
 
 class TestPDFProcessorNormalizationGuard:
     """PDFProcessor falls back to Stage 2 text while preserving audit evidence."""
+
+    @pytest.mark.parametrize(
+        ("first", "opposite"),
+        [("North", "South"), ("NE", "SW"), ("W", "E"), ("N0rth", "5outh"), ("Ea5t", "We5t")],
+    )
+    def test_rejects_reversed_cardinal_only_courses(self, first: str, opposite: str) -> None:
+        source = (
+            "BEGINNING at a point; "
+            f"THENCE {first} 100 feet; THENCE N 90° E 100 feet; "
+            f"THENCE {opposite} 100 feet; THENCE N 90° W 100 feet to the point of beginning."
+        )
+        reflected = (
+            "BEGINNING at a point; "
+            f"THENCE {opposite} 100 feet; THENCE N 90° E 100 feet; "
+            f"THENCE {first} 100 feet; THENCE N 90° W 100 feet to the point of beginning."
+        )
+        processor = PDFProcessor(
+            client=_StubClient(reflected), cache=False, skip_llm_normalize=False
+        )
+
+        assert processor.normalize_legal_description(source, audit=True) == source
+        assert processor.pop_audit_stage_records()[0].response == reflected
+        ok, reasons = verify_normalization_integrity(source, reflected)
+        assert not ok
+        assert any(reason.startswith("cardinal_direction_mismatch") for reason in reasons)
+
+    def test_accepts_equivalent_cardinal_course_spellings(self) -> None:
+        source = (
+            "BEGINNING at an iron pin on the north side of North Street; "
+            "THENCE (1) North 100 feet along the southerly side of North Street; "
+            "(2) Northeast, along the centerline, 200 feet; (3) Due West 100 ft."
+        )
+        normalized = (
+            "BEGINNING at an iron pin on the\nNorth side of North Street; "
+            "(1) N 100 feet along the southerly side of North Street; "
+            "(2) NE, along the centerline, 200 feet; (3) Due W 100 feet."
+        )
+        assert verify_normalization_integrity(source, normalized) == (True, [])
+
+    def test_rejects_promoting_approximate_cardinal_course_to_exact_cardinal(self) -> None:
+        source = "THENCE Northwardly 100 feet to an iron pin."
+        rewritten = "THENCE N 100 feet to an iron pin."
+        assert not verify_normalization_integrity(source, rewritten)[0]
+
+    def test_rejects_reordering_bare_cardinal_and_measured_bearing(self) -> None:
+        source = "THENCE North 100 feet; THENCE N 90° E 100 feet."
+        reordered = "THENCE N 90° E 100 feet; THENCE North 100 feet."
+        assert not verify_normalization_integrity(source, reordered)[0]
+
+    def test_rejects_cardinal_reversal_after_an_adjoining_line_clause(self) -> None:
+        source = "THENCE along said line Northeast 100 feet to an iron pin."
+        mirrored = "THENCE along said line SW 100 feet to an iron pin."
+        assert not verify_normalization_integrity(source, mirrored)[0]
+
+    @pytest.mark.parametrize("prefix", ["", "due "])
+    def test_accepts_known_cardinal_ocr_corrections(self, prefix: str) -> None:
+        source = f"THENCE {prefix}N0rth 100 feet; THENCE {prefix}5outh 100 feet to a pin."
+        normalized = f"THENCE {prefix}N 100 feet; THENCE {prefix}S 100 feet to a pin."
+        assert verify_normalization_integrity(source, normalized) == (True, [])
+
+    @pytest.mark.parametrize(
+        ("source_direction", "rewritten_direction"),
+        [("North for", "South for"), ("Northeast by East", "North by East")],
+    )
+    def test_rejects_changed_compass_words_in_a_course(
+        self, source_direction: str, rewritten_direction: str
+    ) -> None:
+        source = f"THENCE {source_direction} 100 feet to a pin."
+        rewritten = f"THENCE {rewritten_direction} 100 feet to a pin."
+        assert not verify_normalization_integrity(source, rewritten)[0]
 
     def test_falls_back_to_stage2_on_swap_and_keeps_raw_llm_stage_record(
         self, tmp_path: Path

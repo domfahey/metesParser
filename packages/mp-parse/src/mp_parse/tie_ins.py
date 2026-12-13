@@ -230,6 +230,13 @@ COURSE_IN_PREAMBLE_ERROR = "BEGINNING/COMMENCING clause states a course that is 
 class _PreambleCourse(str):
     """A preamble fragment stating a course that cannot be separated from its clause."""
 
+    text: str
+
+    def __new__(cls, text: str) -> _PreambleCourse:
+        fragment = super().__new__(cls, text)
+        fragment.text = text
+        return fragment
+
 
 def _states_boundary_course(text: str) -> bool:
     """Return whether preamble ``text`` states a boundary course.

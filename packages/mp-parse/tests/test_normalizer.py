@@ -2,6 +2,20 @@
 
 from __future__ import annotations
 
+from mp_parse.normalizer import merge_line_wrapped_calls
+
+
+def test_word_wrap_does_not_consume_a_course_opener() -> None:
+    assert merge_line_wrapped_calls("THENCE along a road-\nTHENCE south 20 feet") == (
+        "THENCE along a road-\nTHENCE south 20 feet"
+    )
+
+
+def test_decimal_wrap_does_not_join_a_lot_number_and_distance() -> None:
+    assert merge_line_wrapped_calls("from Lot 100.\n 50 feet to a stake") == (
+        "from Lot 100. 50 feet to a stake"
+    )
+
 
 class TestExpandAbbreviations:
     def test_iron_pin_found(self) -> None:

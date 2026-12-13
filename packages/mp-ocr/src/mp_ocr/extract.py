@@ -33,6 +33,7 @@ from .clients import (
     LLMClientError,
     OpenAIClient,
     OpenRouterClient,
+    _ResponseText,
     _validate_image_paths,
 )
 from .preprocessing import (
@@ -207,8 +208,9 @@ _NORM_GUARD_BEARING_RE = re.compile(
     re.IGNORECASE,
 )
 
+_NORM_GUARD_AXIAL_CARDINAL = r"(?:n[o0]rth|[s5][o0]uth|ea[s5]t|we[s5]t)"
 _NORM_GUARD_DUE_CARDINAL_RE = re.compile(
-    rf"\bdue{_NORM_GUARD_WRAP_REQ}(?P<due_dir>North|South|East|West|[NSEW])\b(?:\.(?!\w))?",
+    rf"\bdue{_NORM_GUARD_WRAP_REQ}(?P<due_dir>{_NORM_GUARD_AXIAL_CARDINAL}|[NSEW])\b(?:\.(?!\w))?",
     re.IGNORECASE,
 )
 
@@ -278,10 +280,38 @@ _NORM_GUARD_CURVE_DIR_RE = re.compile(
     re.IGNORECASE,
 )
 
+_NORM_GUARD_CARDINAL_WORD = rf"(?:{_NORM_GUARD_AXIAL_CARDINAL}|(?:north|south)(?:east|west))"
+_NORM_GUARD_CARDINAL_TOKEN = (
+    rf"(?:{_NORM_GUARD_CARDINAL_WORD}(?:[ \t]*+-[ \t]*+|\s++by\s++){_NORM_GUARD_CARDINAL_WORD}"
+    rf"|{_NORM_GUARD_CARDINAL_WORD}|[NS][EW]|[NSEW])"
+)
 _NORM_GUARD_CARDINAL_ONLY_RE = re.compile(
-    r"\b(?P<card>north(?:east|west)?|south(?:east|west)?|east|west)(?:erly|wardly)\b",
+    rf"\b(?P<qualified>{_NORM_GUARD_CARDINAL_WORD})(?:erly|wardly)\b"
+    # Bare compass words and initials also appear in addresses and lot labels.
+    # Require a course cue and a following measurement or movement clause.
+    r"|(?:\b(?:thence|proceeding|running)\b[ \t,:-]*+\s*+|(?:^|[;\n:,])[ \t]*+)"
+    r"(?:[*•-][ \t]++)?(?:(?:\((?:\d+|[a-z])\)|(?:\d+|[a-z])[.)])\s*+)?"
+    rf"(?P<bare>{_NORM_GUARD_CARDINAL_TOKEN})\b"
+    rf"(?=\.?{_NORM_GUARD_WRAP}(?:,\s*+)?"
+    r"(?:\d|\.\d|(?:along|continuing|partly|forming|parallel|between|a\s+distance|to|for|by)\b))"
+    rf"|\b(?P<measured>{_NORM_GUARD_CARDINAL_TOKEN})\b\.?{_NORM_GUARD_WRAP}(?:,\s*+)?"
+    r"(?:a\s+distance\s+of\s++)?(?=\d|\.\d)",
     re.IGNORECASE,
 )
+_NORM_GUARD_CARDINAL_LABEL_RE = re.compile(
+    r"\b(?:lots?|blocks?|tracts?|parcels?|routes?|sections?|units?|pages?)\s*$",
+    re.IGNORECASE,
+)
+_NORM_GUARD_CARDINAL_ABBR = {
+    "north": "n",
+    "south": "s",
+    "east": "e",
+    "west": "w",
+    "northeast": "ne",
+    "northwest": "nw",
+    "southeast": "se",
+    "southwest": "sw",
+}
 
 _LEGAL_COURSE_CUE_RE = re.compile(r"\b(?:BEGINNING|COMMENCING|THENCE)\b", re.IGNORECASE)
 _TRIAGE_BEGIN_RE = re.compile(r"\b(?:BEGINNING|COMMENCING|STARTING)\b", re.IGNORECASE)
@@ -289,15 +319,23 @@ _TRIAGE_COURSE_START_RE = re.compile(
     r"\bTHENCE\b|(?:^|[\n;:])\s*(?:\(\d+\)|\d+[.)])\s+",
     re.IGNORECASE,
 )
-_TRIAGE_POB_CLOSURE_RE = re.compile(
-    r"(?:"
-    r"point\s+(?:and|or)\s+place\s+of\s+beginning|"
-    r"point\s+of\s+beginning|"
-    r"place\s+of\s+beginning|"
-    r"(?:back\s+)?to\s+(?:the\s+)?(?:said\s+)?(?:first\s+mentioned\s+|true\s+|remote\s+)?beginning\b|"
-    r"(?:returning\s+|back\s+)?to\s+(?:the\s+)?(?:said\s+)?point\s+of\s+commencement\b|"
-    r"\b(?:[TR]\.?\s*)?P\.?\s*O\.?\s*B\.?\b"
-    r")",
+_TRIAGE_RELATED_TO_BEFORE = re.compile(
+    r"\b(?:parallel|perpendicular|tangent|radial|adjacent|next|contiguous|corner|"
+    r"according|subject|not|right\s+angles?)\s+$",
+    re.IGNORECASE,
+)
+_TRIAGE_TURN_TO_AFTER = re.compile(r"\s+the\s+(?:right|left)\b", re.IGNORECASE)
+_TRIAGE_POB_EVIDENCE_RE = re.compile(
+    # Match a destination or an appositive identifying it. A point named in a
+    # clause such as "100 feet from the point of beginning" is a reference.
+    r"(?P<return>(?:(?P<reentry>\b(?:returning|back)\s+)?\b(?P<direct>to|co)\s+"
+    r"|\b(?:at|and)\s+|[,(]\s*(?:being\s+)?"
+    r"|\b(?:which|that)\s+(?:(?:last[-\s]+mentioned\s+)?(?:point|corner|monument|pin|stake)\s+)?"
+    r"(?:is|marks|identifies)\s+)"
+    r"(?:(?:the|a)\s+)?(?:said\s+)?(?:first[-\s]+mentioned\s+|true\s+|remote\s+)?"
+    r"(?:point\s+(?:(?:and|or)\s+place\s+)?of\s+beginning|place\s+of\s+beginning|"
+    r"point\s+of\s+commencement|beginning|(?:[TR]\.?\s*)?P\.?\s*O\.?\s*B)\b)"
+    r"|(?P<destination>\b(?:to|co)\b)|\b(?P<offset>from|between|near|beyond|short\s+of|not)\b",
     re.IGNORECASE,
 )
 _TRIAGE_TRAILING_RECITAL_RE = re.compile(
@@ -358,11 +396,29 @@ def _call_to_closes_at_pob(to_value: str | None) -> bool:
     unwrapped = _unwrap_linebreaks(to_value).strip()
     if not unwrapped:
         return False
-    # mp_parse strips leading "to " from call.to (e.g. "the beginning",
-    # "the point of commencement"), so check both raw and "to "-prefixed forms.
-    return bool(
-        _TRIAGE_POB_CLOSURE_RE.search(unwrapped) or _TRIAGE_POB_CLOSURE_RE.search(f"to {unwrapped}")
-    )
+    # mp_parse strips the destination's leading "to " from call.to.
+    return _has_pob_return(f"to {unwrapped}")
+
+
+def _has_pob_return(text: str) -> bool:
+    """Find an explicit return or an endpoint identified as the starting point."""
+    destination_seen = False
+    offset_reference = False
+    for match in _TRIAGE_POB_EVIDENCE_RE.finditer(text):
+        if match.group("direct") or match.group("destination"):
+            if _TRIAGE_RELATED_TO_BEFORE.search(text, max(0, match.start() - 48), match.start()):
+                continue
+            if match.group("direct") and (
+                not destination_seen or (match.group("reentry") and not offset_reference)
+            ):
+                return True
+            if not _TRIAGE_TURN_TO_AFTER.match(text, match.end()):
+                destination_seen = True
+        elif match.group("offset"):
+            offset_reference = True
+        elif not offset_reference:
+            return True
+    return False
 
 
 def _find_description_openers(text: str) -> list[int]:
@@ -443,7 +499,7 @@ def _segment_has_pob_closure(segment: str, calls: Sequence[Any]) -> bool:
         prefix_courses = list(_TRIAGE_COURSE_START_RE.finditer(prefix))
         if len(prefix_courses) > num_tie_ins:
             tail = _unwrap_linebreaks(prefix[prefix_courses[-1].end() :])
-            if _TRIAGE_POB_CLOSURE_RE.search(tail):
+            if _has_pob_return(tail):
                 return True
 
     courses = list(_TRIAGE_COURSE_START_RE.finditer(dehyph))
@@ -455,7 +511,7 @@ def _segment_has_pob_closure(segment: str, calls: Sequence[Any]) -> bool:
     recital_in_tail = _TRIAGE_TRAILING_RECITAL_RE.search(tail_raw)
     if recital_in_tail is not None:
         tail_raw = tail_raw[: recital_in_tail.start()]
-    return bool(_TRIAGE_POB_CLOSURE_RE.search(_unwrap_linebreaks(tail_raw)))
+    return _has_pob_return(_unwrap_linebreaks(tail_raw))
 
 
 def detect_triage_truncation_reason(
@@ -578,6 +634,11 @@ def _overlaps_sorted(
     return overlaps, idx
 
 
+def _canonical_ocr_direction(text: str) -> str:
+    direction = " ".join(text.lower().replace("0", "o").replace("5", "s").split())
+    return re.sub(r"\s*-\s*", "-", direction)
+
+
 def _extract_bearing_signature(
     text: str,
 ) -> tuple[list[tuple[str, float, int, float, str]], list[tuple[int, int]]]:
@@ -618,7 +679,7 @@ def _extract_bearing_signature(
         entries.append((match.start(), (ns, round(deg, 6), mins, round(secs, 4), ew), match.span()))
 
     for match in _NORM_GUARD_DUE_CARDINAL_RE.finditer(text):
-        due_dir = match.group("due_dir")[0].upper()
+        due_dir = _canonical_ocr_direction(match.group("due_dir"))[0].upper()
         entries.append((match.start(), ("DUE", 0.0, 0, 0.0, due_dir), match.span()))
 
     entries.sort(key=lambda item: item[0])
@@ -739,16 +800,30 @@ def _extract_curve_direction_signature(text: str) -> list[str]:
 
 def _extract_cardinal_direction_signature(
     text: str, excluded_spans: Sequence[tuple[int, int]]
-) -> list[str]:
-    """Return ordered non-due cardinal direction words outside bearing spans."""
-    out: list[str] = []
+) -> list[tuple[int, str, bool]]:
+    """Return cardinal directions with their positions among measured bearings."""
+    out: list[tuple[int, str, bool]] = []
     idx = 0
     for match in _NORM_GUARD_CARDINAL_ONLY_RE.finditer(text):
-        start, end = match.span()
+        group = match.lastgroup
+        assert group is not None
+        start, end = match.span(group)
         overlaps, idx = _overlaps_sorted(start, end, excluded_spans, idx)
         if overlaps:
             continue
-        out.append(match.group("card").lower())
+        if group == "measured" and (
+            _NORM_GUARD_CARDINAL_LABEL_RE.search(text[max(0, start - 32) : start])
+            or not (
+                _NORM_GUARD_DISTANCE_RE.match(text, match.end())
+                or _NORM_GUARD_FOOT_MARK_RE.match(text, match.end())
+            )
+        ):
+            continue
+        raw_direction = _canonical_ocr_direction(match.group(group))
+        direction = _NORM_GUARD_CARDINAL_ABBR.get(raw_direction, raw_direction)
+        # An axial course such as "North 100 feet" is read as due north;
+        # "Northwardly 100 feet" supplies no exact bearing.
+        out.append((idx, direction, group == "qualified" and len(direction) == 1))
     return out
 
 
@@ -1579,7 +1654,8 @@ class PDFProcessor:
             return
         inner = self._unwrap_client(self.client)
         provider = self._provider_name_for(inner)
-        model = self._get_model_name()
+        requested_model = self.model_name
+        model = response.model if isinstance(response, _ResponseText) else requested_model
         self._audit_stage_records.append(
             LLMStageRecord(
                 stage=stage,
@@ -1588,7 +1664,8 @@ class PDFProcessor:
                 response=response,
                 response_sha256=sha256(response.encode("utf-8")).hexdigest(),
                 provider=provider,
-                model=model,
+                model=model or "unknown",
+                requested_model=requested_model,
             )
         )
 

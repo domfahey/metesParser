@@ -8,6 +8,7 @@ from bisect import bisect_left, bisect_right
 from mp_models import TractType
 
 from .metadata import CONDITIONAL_EXCEPT_AFTER, _is_lot_qualifier_except, ends_sentence
+from .source_text import _join
 from .tract_grammar import (
     _ADDITION_START,
     _EASEMENT_OPENER,
@@ -211,7 +212,7 @@ def _separate_easements(
             kept.append(segment[cursor:start])
             cursor = end
         kept.append(segment[cursor:])
-        remainder = " ".join(part.strip() for part in kept if part.strip())
+        remainder = _join(" ", [part.strip() for part in kept if part.strip()])
         if remainder:
             result.append((remainder, label, tract_type, basis))
         result.extend(

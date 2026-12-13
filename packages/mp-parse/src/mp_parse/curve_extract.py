@@ -14,7 +14,7 @@ from mp_bearing import (
     cardinal_conflicts_bearing,
     degree_of_curvature_to_radius,
 )
-from mp_models import ConversionFactors
+from mp_models import RADIUS_CONFLICT_NOTE_PREFIX, ConversionFactors
 
 from .dms_forms import (
     _CARDINAL_ONLY_PATTERN,
@@ -532,7 +532,7 @@ _RADIAL_RADIUS_AFTER_BEARING = re.compile(
     re.IGNORECASE,
 )
 RADIUS_CONFLICT_NOTE = (
-    "radius conflict: radius of {stated:g} ft stated; radial bearing clause gives "
+    RADIUS_CONFLICT_NOTE_PREFIX + "radius of {stated:g} ft stated; radial bearing clause gives "
     "{radial:g} ft (stated radius kept)"
 )
 

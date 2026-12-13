@@ -221,31 +221,72 @@ def test_map_controls_scenario_edit_and_reset_preserve_frozen_placement(open_das
     assert page._dashboard_errors == []
 
 
-@pytest.mark.parametrize("kind", ["partial", "arc"])
-def test_partial_and_arc_baselines_remain_visible_without_browser_editing(
-    open_dashboard, kind, tmp_path
-):
+@pytest.mark.parametrize("kind", ["missing-bearing", "spiral"])
+def test_unresolved_scenarios_keep_the_available_baseline_visible(open_dashboard, kind):
     value = fixture_data()
     value["scenarios"] = []
-    if kind == "partial":
+    if kind == "missing-bearing":
         value["calls"][1]["call"]["bearing_azimuth_deg_from_north"] = None
     else:
-        value["calls"] = value["calls"][:1]
-        value["calls"][0]["call"].update(curve_dir="right", radius_ft=100, delta_deg=90)
+        value["calls"][1]["call"].update(curve_type="spiral", arc_length_ft=50)
     page = open_dashboard(value)
     assert page.locator('[data-baseline-plot="calc-one"]').is_visible()
     assert page.locator('[data-plot-call="call-one"]').evaluate(
         "node => node.getTotalLength() > 0 && getComputedStyle(node).stroke !== 'none'"
     )
     assert page.locator('[data-plot-call="call-two"]').count() == 0
-    if kind == "partial":
-        assert page.locator('[data-unresolved-call="call-two"]').count() == 1
-    else:
-        assert "A 100 100" in page.locator('[data-plot-call="call-one"]').get_attribute("d")
+    assert page.locator('[data-unresolved-call="call-two"]').count() == 1
+    assert page.locator('[data-scenario-layer="calc-one"] path').count() == 0
     assert "Unresolved browser scenario" in page.locator("#scenario-status").inner_text()
     page.locator('[data-baseline-plot="calc-one"]').screenshot(
         path=str(SCREENSHOTS / f"{kind}.png")
     )
+    assert page._dashboard_remote == []
+    assert page._dashboard_errors == []
+
+
+def test_circular_arc_scenario_can_close_without_changing_canonical_findings(open_dashboard):
+    value = fixture_data()
+    value["scenarios"] = []
+    value["calls"] = value["calls"][:3]
+    value["occurrences"][0]["transcript"] = (
+        "BEGINNING; a 90° curve right with north tangent, radius 100 feet and arc 157.08 feet; "
+        "South 100 feet; West 99 feet."
+    )
+    arc, south, west = value["calls"]
+    arc.update(quote="Course 1: 90° curve right, arc 157.08 feet.", distance_text="157.08 feet")
+    arc["call"].update(
+        curve_dir="right",
+        radius_ft=100,
+        delta_deg=90,
+        arc_length_ft=50 * math.pi,
+        distance_ft=50 * math.pi,
+    )
+    south.update(quote="Course 2: South 100 feet.", distance_text="100 feet")
+    south["call"].update(
+        direction_text="South", distance_ft=100, bearing_azimuth_deg_from_north=180
+    )
+    west.update(quote="Course 3: West 99 feet.", distance_text="99 feet")
+    west["call"].update(direction_text="West", distance_ft=99, bearing_azimuth_deg_from_north=270)
+
+    page = open_dashboard(value)
+    baseline = page.locator('[data-baseline-layer="calc-one"]')
+    assert "A 100 100" in baseline.locator('[data-plot-call="call-one"]').get_attribute("d")
+    findings = page.locator('[data-record-result="calc-one"]')
+    assert "needs_review" in findings.inner_text()
+    baseline_html, findings_html = baseline.inner_html(), findings.inner_html()
+    scenario = page.locator('[data-scenario-layer="calc-one"] path')
+    assert " A 100 100 " in scenario.get_attribute("d")
+    misclosure = page.locator("#scenario-metrics .metric").filter(has_text="Misclosure (ft)")
+    assert float(misclosure.locator("strong").inner_text()) == pytest.approx(1)
+
+    page.get_by_label("call-three: Distance in feet", exact=True).fill("100")
+    assert float(misclosure.locator("strong").inner_text()) == pytest.approx(0)
+    status = page.locator("#scenario-status").inner_text()
+    assert "Browser advisory · straight and circular-arc courses" in status
+    assert "not engine verification" in status
+    assert baseline.inner_html() == baseline_html
+    assert findings.inner_html() == findings_html
     assert page._dashboard_remote == []
     assert page._dashboard_errors == []
 

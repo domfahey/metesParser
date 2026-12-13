@@ -154,6 +154,14 @@ def skips_for_tract(
     )
 
 
+def _resolve_tract_stated_area(tract: Tract, stated_area_sq_ft: float) -> float:
+    if tract.stated_area_sq_ft is None:
+        return stated_area_sq_ft
+    if stated_area_sq_ft > 0 and not stated_areas_match(stated_area_sq_ft, tract.stated_area_sq_ft):
+        raise ValueError("stated_area_sq_ft conflicts with boundary tract stated_area_sq_ft.")
+    return tract.stated_area_sq_ft
+
+
 def verify_tract(
     calls: list[DeedCall],
     *,
@@ -166,9 +174,9 @@ def verify_tract(
 ) -> ClosureResult:
     """Check one independent tract using every standard verification guardrail.
 
-    When ``tract`` is supplied, its role checks are derived from the tract itself
-    (``tract_type`` and ``role_basis``) so they can never be omitted or mismatched by
-    the caller: a tract whose role was inferred from wording is blocked even alone.
+    When ``tract`` is supplied, use its roles and stated area, and include its skipped
+    courses alongside any explicitly supplied skips. An explicitly supplied positive
+    area must agree with the tract's stated area.
     Without it, the calls' own marks block them: the role-review mark every call of a
     blocked deed carries, and the note every easement/exception tract's call carries.
     """
@@ -210,6 +218,8 @@ def _verify_tract(
         if check is not None
     ]
     if tract is not None:
+        stated_area_sq_ft = _resolve_tract_stated_area(tract, stated_area_sq_ft)
+        skipped_courses = _merge_skips(tract.skipped_courses, skipped_courses or [])
         treat_exceptions_as_boundary = tract.tract_type == TractType.EXCEPTION
     else:
         non_tie = [c for c in calls if not c.is_tie_in]
@@ -247,13 +257,9 @@ def _verify_multi_tract(
     # Deed-level stated_area_sq_ft applies to a sole boundary tract only when no
     # EXCEPTION tract exists (with an exception, deed-level area is net, not gross).
     sole_boundary = boundary_tracts[0] if len(boundary_tracts) == 1 and not has_exception else None
-    if (
-        stated_area_sq_ft > 0.0
-        and sole_boundary is not None
-        and sole_boundary.stated_area_sq_ft is not None
-        and not stated_areas_match(stated_area_sq_ft, sole_boundary.stated_area_sq_ft)
-    ):
-        raise ValueError("stated_area_sq_ft conflicts with boundary tract stated_area_sq_ft.")
+    if sole_boundary is not None:
+        # Reject conflicting input before changing the supplied audit context.
+        _resolve_tract_stated_area(sole_boundary, stated_area_sq_ft)
     if audit_context is not None:
         # Reflect only the latest multi-tract run: drop the single-tract audit too.
         audit_context.verification_audit = None
@@ -284,16 +290,9 @@ def _verify_multi_tract(
             if audit_context is not None
             else None
         )
-        tract_stated_area = (
-            tract.stated_area_sq_ft
-            if tract.stated_area_sq_ft is not None
-            else stated_area_sq_ft
-            if stated_area_sq_ft > 0.0 and tract is sole_boundary
-            else 0.0
-        )
         result = _verify_tract(
             tract.calls,
-            stated_area_sq_ft=tract_stated_area,
+            stated_area_sq_ft=stated_area_sq_ft if tract is sole_boundary else 0.0,
             closure_tolerance_ft=tolerance,
             double_entry_calls=tract_double_entry,
             double_entry_override_errors=deed_double_entry_mismatch,
@@ -347,7 +346,7 @@ def verify_closure(
     audit_context: AuditContext | None = None,
     skipped_courses: list[SkippedCourse] | None = None,
 ) -> ClosureResult | list[ClosureResult]:
-    """Verify traverse closure and perform all validation checks."""
+    """Verify geometry and optionally check a matching independent entry's geometry."""
     stated_area_sq_ft = _validate_non_negative_float("stated_area_sq_ft", stated_area_sq_ft)
     tolerance = _validate_non_negative_float(
         "closure_tolerance_ft", closure_tolerance_ft, default=CLOSURE_TOLERANCE_FT
@@ -432,6 +431,29 @@ def _verify_single(
     tolerance = _validate_non_negative_float(
         "closure_tolerance_ft", closure_tolerance_ft, default=CLOSURE_TOLERANCE_FT
     )
+    discrepancies = double_entry_override_errors
+    if discrepancies is None and double_entry_calls is not None:
+        discrepancies = compare_double_entry(calls, double_entry_calls)
+        if not discrepancies:
+            # Small accepted per-course differences can accumulate beyond closure tolerance.
+            independent = _verify_single(
+                double_entry_calls,
+                stated_area_sq_ft=stated_area,
+                closure_tolerance_ft=tolerance,
+                audit_context=None,
+                skipped_courses=None,
+                treat_exceptions_as_boundary=treat_exceptions_as_boundary,
+            )
+            if not independent.is_fully_verified():
+                details = [
+                    f"{check.name}: {check.detail}"
+                    for check in independent.checks
+                    if check.status in {"failed", "blocked"}
+                ]
+                details.extend(
+                    warning for warning in independent.warnings if warning not in details
+                )
+                discrepancies.append("Independent entry failed verification: " + "; ".join(details))
     inputs = _prepare_single_inputs(
         calls,
         stated_area_sq_ft=stated_area,
@@ -459,15 +481,13 @@ def _verify_single(
     warnings.extend(metrics.warnings)
 
     check_results, angle_check_passed, curve_consistency_passed = _assemble_check_results(
-        calls=calls,
         inputs=inputs,
         points=points,
         records=records,
         summary=summary,
         metrics=metrics,
         warnings=warnings,
-        double_entry_calls=double_entry_calls,
-        double_entry_override_errors=double_entry_override_errors,
+        double_entry_discrepancies=discrepancies,
     )
 
     return _finalize_closure_result(

@@ -16,12 +16,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 from mp_models import DESCRIPTION_ROLES_NOTE, coerce_bool_field
 
 from metesparser import cli
+from metesparser.csv_builder import CSVBuilder
 from metesparser.models import (
     AuditContext as MonolithAuditContext,
 )
@@ -579,7 +580,7 @@ def test_extract_command_multi_tract_unverified_fallback(
     legal_desc = MonolithLegalDescription(
         calls=[], tracts=tracts, source_doc="multi_unverified.pdf"
     )
-    unverified_exports: list[tuple[MonolithLegalDescription, str]] = []
+    raw_writer = Mock(wraps=CSVBuilder.legal_description_to_csv)
     verified_exports: list[object] = []
 
     monkeypatch.setattr(
@@ -594,17 +595,15 @@ def test_extract_command_multi_tract_unverified_fallback(
         "metesparser.csv_builder.CSVBuilder.export_verified_csv",
         lambda *args, **kwargs: verified_exports.append((args, kwargs)),
     )
-    monkeypatch.setattr(
-        "metesparser.csv_builder.CSVBuilder.legal_description_to_csv",
-        lambda ld, path: unverified_exports.append((ld, path)),
-    )
+    monkeypatch.setattr(CSVBuilder, "legal_description_to_csv", raw_writer)
     monkeypatch.setattr("metesparser.cli.RUNS_DIR", tmp_path / "runs")
 
     cli.extract_command(str(pdf), output=str(output))
 
     assert verified_exports == []
-    assert len(unverified_exports) == 1
-    assert unverified_exports[0][1] == str(output)
+    raw_writer.assert_called_once()
+    assert Path(raw_writer.call_args.args[1]).name == output.name
+    assert len(CSVBuilder.csv_to_calls(str(output))) == len(legal_desc.all_calls)
 
 
 def test_extract_command_inferred_role_blocks_verified_export_and_marks_calls(
@@ -630,7 +629,7 @@ def test_extract_command_inferred_role_blocks_verified_export_and_marks_calls(
         ),
     ]
     legal_desc = MonolithLegalDescription(calls=square, tracts=tracts, source_doc="inferred.pdf")
-    unverified_exports: list[MonolithLegalDescription] = []
+    raw_writer = Mock(wraps=CSVBuilder.legal_description_to_csv)
     verified_exports: list[object] = []
 
     monkeypatch.setattr(
@@ -645,17 +644,16 @@ def test_extract_command_inferred_role_blocks_verified_export_and_marks_calls(
         "metesparser.csv_builder.CSVBuilder.export_verified_csv",
         lambda *args, **kwargs: verified_exports.append((args, kwargs)),
     )
-    monkeypatch.setattr(
-        "metesparser.csv_builder.CSVBuilder.legal_description_to_csv",
-        lambda ld, _path: unverified_exports.append(ld),
-    )
+    monkeypatch.setattr(CSVBuilder, "legal_description_to_csv", raw_writer)
     monkeypatch.setattr("metesparser.cli.RUNS_DIR", tmp_path / "runs")
 
     cli.extract_command(str(pdf), output=str(output))
 
     assert verified_exports == []
-    assert len(unverified_exports) == 1
-    exported_ld = unverified_exports[0]
+    raw_writer.assert_called_once()
+    exported_ld = raw_writer.call_args.args[0]
+    restored = CSVBuilder.csv_to_calls(str(output))
+    assert restored and all(DESCRIPTION_ROLES_NOTE in (c.notes or "") for c in restored)
     assert all(DESCRIPTION_ROLES_NOTE in (c.notes or "") for c in exported_ld.calls)
     assert all(
         DESCRIPTION_ROLES_NOTE in (c.notes or "")

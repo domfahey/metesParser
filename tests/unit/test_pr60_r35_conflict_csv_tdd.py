@@ -59,7 +59,9 @@ def test_helper_sector_rule():
 def test_text_and_csv_paths_agree_on_conflict():
     calls = package_extract_calls(DEED, strict=False)[0]
     assert calls[1].is_indefinite is True
-    trip = _roundtrip(calls)
+    assert _roundtrip(calls)[1].is_indefinite is True
+    # Older CSVs predate the transport note. They must still block by geometry alone.
+    trip = _roundtrip([c.model_copy(update={"is_indefinite": False}) for c in calls])
     assert trip[1].is_indefinite is False
     text_flags, text_warn, text_conf = _summary(calls)
     csv_flags, csv_warn, csv_conf = _summary(trip)

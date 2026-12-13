@@ -93,6 +93,16 @@ The composable package API `mp_parse.extract_calls(text, strict=True)` returns
 verification. The legacy `CallExtractor.extract_calls()` retains its list return
 value. For independent tracts, use `mp_verify.verify_closure(calls, tracts=tracts)`;
 each tract runs the same geometric guardrails as a single description.
+When you pass `tract=t` to `mp_verify.verify_tract(t.calls, tract=t)`, the verifier
+includes the tract's skipped courses and stated area. Extra skips are additive.
+A conflicting positive area override raises `ValueError`.
+
+Complete quadrant bearings must agree with their azimuths to within one
+arcsecond, measured across the 0°/360° boundary. A stated radius conflict or
+unreadable chord bearing blocks verification even when other measurements
+locate the endpoint. Circular-arc perimeter uses the same radius and sweep
+as the plotted course. A second entry must agree on eligibility as well as
+geometry and must pass its own checks.
 
 Boundary topology checks include straight segments and circular arcs. The audit
 entry `boundary_intersections` replaces `straight_boundary_intersections` and
@@ -148,6 +158,19 @@ CSV also clears its old generated sidecars when replacement inputs are omitted.
 In multi-tract exports, every tract reported as verified is checked against its
 actual calls before any output is written; unsuccessful tracts are skipped, and
 easement and exception tracts are never exported.
+
+Verified exports and CLI extractions stage a complete set of files before
+replacing a previous run. The verification summary, or the metadata file for
+an unverified CLI extraction, ends with a SHA-256 inventory. Reusing the same
+output name retires unchanged files from that inventory, including dropped
+tracts and omitted audit reports. A modified file, a collision with an
+untracked output, or an older verification summary without an inventory
+stops replacement. Choose a fresh output name to keep both runs.
+
+Only one writer can publish to a given basename at a time. If publication
+fails, the exporter attempts to restore the previous files. If restoration
+fails or the process is interrupted, inspect the reported `.metes-csv-*`
+directory and its `previous/` backups before retrying.
 
 The exporter also fails closed on description roles: when a deed has more than one
 description and any role was inferred from wording rather than an explicit
@@ -361,6 +384,10 @@ if result.is_fully_verified():
 ### Pipeline & PipelineResult
 
 High-level orchestrator chaining `mp-ocr` → `mp-parse` → `mp-verify` without writing CSV, audit, or manifest files.
+
+With auditing enabled, each OCR stage records the configured model in
+`requested_model` and the responding model in `model`. Cache replay preserves
+the responding model. Older entries without that information report `unknown`.
 
 ```python
 from pathlib import Path

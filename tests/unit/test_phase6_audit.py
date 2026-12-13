@@ -192,9 +192,7 @@ class TestSourceExcerptCapture:
         assert len(calls) == 4
         assert len(ctx.call_audits) == 4
         assert ctx.call_audits[0].course == 1
-        # Text is normalized before splitting into calls, so the excerpt
-        # contains the normalized form (e.g., "N 45° E" not "North 45 degrees East")
-        assert ctx.call_audits[0].source_excerpt == "N 45° E 100.00 feet to a point"
+        assert ctx.call_audits[0].source_excerpt == "North 45 degrees East 100.00 feet to a point"
 
     def test_extract_calls_no_audit_context(self):
         text = (
@@ -280,7 +278,7 @@ class TestTransformationRecording:
         assert calls[0].bearing_azimuth_deg_from_north == pytest.approx(45.0)
         assert len(ctx.call_audits) == 1
         assert ctx.call_audits[0].course == 1
-        assert ctx.call_audits[0].source_excerpt == "N 45° E 100.00 feet"
+        assert ctx.call_audits[0].source_excerpt == "North 45 degrees East 100.00 feet"
 
 
 # ---------------------------------------------------------------------------
@@ -840,10 +838,10 @@ class TestPDFProcessorAudit:
         # The sample text has 4 bearing calls — all should have CallAudit entries
         assert len(ctx.call_audits) == len(legal_desc.calls) == 4
         assert [ca.source_excerpt for ca in ctx.call_audits] == [
-            "S 33° E 60.00 feet to a point",
-            "S 56° W 125.00 feet to corner",
-            "N 33° W 60.00 feet to a point",
-            "N 56° E 125.00 feet to the POINT OF BEGINNING.",
+            "South 33 degrees East 60.00 ft to a point",
+            "South 56 degrees West 125.00 ft to corner",
+            "North 33 degrees West 60.00 ft to a point",
+            "North 56 degrees East 125.00 ft to the POINT OF BEGINNING.",
         ]
 
         # Each call audit records the exact deterministic parsing transformation steps

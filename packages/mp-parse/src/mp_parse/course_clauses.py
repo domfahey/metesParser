@@ -18,9 +18,11 @@ from .lengths import (
     _tie_clause_start,
     read_course_length,
 )
+from .source_text import _sub
 from .text_boundaries import (
     _before_clause_delimiter,
     _remove_spans,
+    _trim_clause_tail,
     _unmatched_close,
     bracket_groups,
 )
@@ -335,7 +337,7 @@ def extract_course_clause(
         segment = segment[begin:].strip()
         if destination is None:
             segment = _before_clause_delimiter(segment)
-        along = segment.strip(" ,;.")
+        along = _trim_clause_tail(segment.lstrip(" ,;."))
     else:
         along = _qualifier_wording(_remove_spans(course, passing_spans + dropped))
 
@@ -377,11 +379,11 @@ def extract_course_clause(
                 shift = adjoiner.end() - tail_start
                 along_cuts = [(max(s - shift, 0), e - shift) for s, e in cuts if e > shift]
                 wording = _remove_spans(clause[adjoiner.end() : tail_end], along_cuts)
-                along = _TRAILING_SEPARATOR.sub("", _CLAUSE_TRAILER.sub("", wording.strip()))
-                along = along.strip(" ,;.")
+                along = _sub(_TRAILING_SEPARATOR, "", _sub(_CLAUSE_TRAILER, "", wording.strip()))
+                along = _trim_clause_tail(along.lstrip(" ,;."))
         to_cuts = [(s, min(e, to_end - tail_start)) for s, e in cuts if s < to_end - tail_start]
         tail = _remove_spans(clause[tail_start:to_end], to_cuts)
-        to = _TRAILING_SEPARATOR.sub("", _CLAUSE_TRAILER.sub("", tail.strip()))
+        to = _sub(_TRAILING_SEPARATOR, "", _sub(_CLAUSE_TRAILER, "", tail.strip()))
         # "to a pin; passing a monument at 30 feet": a ';'-separated passing call
         # after the destination belongs to this course; kept verbatim, never dropped.
         # Course wording there ("; along a line 10 feet from ...") cannot be
@@ -431,5 +433,7 @@ def _qualifier_wording(text: str) -> str:
         begin = offset.start()
     wording = _before_clause_delimiter(text[begin:])
     # "a distance of N feet" is the course's own length, not part of the qualifier.
-    wording = re.split(r"\s+(?:a\s+)?distance\s+of\b", wording, maxsplit=1, flags=re.I)[0]
-    return wording.strip(" ,;.")
+    length_lead = re.search(r"\s+(?:a\s+)?distance\s+of\b", wording, re.I)
+    if length_lead:
+        wording = wording[: length_lead.start()]
+    return _trim_clause_tail(wording.lstrip(" ,;."))
