@@ -66,6 +66,130 @@ def _make_audit_context() -> AuditContext:
     )
 
 
+def test_original_course_wording_is_preserved_across_normalization() -> None:
+    excerpt = "North 0º East 100-\r\n 1/2 feet ALG the R/W of Smith Road to IPF"
+    source = f"BEGINNING at a point; THENCE {excerpt}; THENCE S 0° E 100 feet to IRS."
+    audit = _make_audit_context()
+
+    calls, _ = extract_calls(source, audit_context=audit)
+
+    assert calls[0].along == "the R/W of Smith Road"
+    assert calls[0].to == "IPF"
+    assert calls[1].to == "IRS"
+    assert [entry.source_excerpt for entry in audit.call_audits] == [
+        excerpt,
+        "S 0° E 100 feet to IRS",
+    ]
+
+
+def test_line_wrap_keeps_destination_opener_and_verbatim_excerpt() -> None:
+    excerpt = "North 0º East 100 feet ALG the R/W-\r\n TO IPF"
+    source = f"BEGINNING at a point; THENCE {excerpt}; THENCE S 0° E 100 feet to IRS."
+    audit = _make_audit_context()
+
+    calls, _ = extract_calls(source, audit_context=audit)
+
+    assert calls[0].to == "IPF"
+    assert audit.call_audits[0].source_excerpt == excerpt
+
+
+def test_original_wording_keeps_lexical_periods_without_sentence_punctuation() -> None:
+    excerpt = "North 0º East 100 feet along the R/W of José Martí Dr. to a stone at Main St."
+    source = f"BEGINNING at a point; THENCE {excerpt}; THENCE S 0° E 100 feet to a pin."
+    audit = _make_audit_context()
+
+    calls, _ = extract_calls(source, audit_context=audit)
+
+    assert calls[0].along == "the R/W of José Martí Dr."
+    assert calls[0].to == "a stone at Main St."
+    assert calls[1].to == "a pin"
+    assert [entry.source_excerpt for entry in audit.call_audits] == [
+        excerpt,
+        "S 0° E 100 feet to a pin",
+    ]
+
+
+def test_point_of_beginning_abbreviation_keeps_its_period_in_each_tract() -> None:
+    source = "\n".join(
+        f"TRACT {i}: BEGINNING at a point; THENCE {excerpt}; THENCE S 45° W 100 feet to P.O.B."
+        for i, excerpt in enumerate(("N 45° E 100 feet to IPF", "N 45° E 100 feet to IRS"), 1)
+    )
+    audit = _make_audit_context()
+
+    _, tracts = extract_calls(source, audit_context=audit)
+
+    assert [tract.calls[-1].to for tract in tracts] == ["P.O.B.", "P.O.B."]
+    assert [entry.source_excerpt for entry in audit.call_audits[1::2]] == [
+        "S 45° W 100 feet to P.O.B.",
+        "S 45° W 100 feet to P.O.B.",
+    ]
+
+
+def test_each_tract_restores_its_own_wording_after_identical_normalization() -> None:
+    excerpts = (
+        "N 45° E 100 feet along R/W to IPF",
+        "N 45° E 100 feet along right-of-way to iron pin found",
+    )
+    source = "\n".join(
+        f"TRACT {i}: BEGINNING at a point; THENCE {excerpt}; THENCE S 45° W 100 feet to P.O.B."
+        for i, excerpt in enumerate(excerpts, 1)
+    )
+    audit = _make_audit_context()
+
+    _, tracts = extract_calls(source, audit_context=audit)
+
+    assert [(tract.calls[0].along, tract.calls[0].to) for tract in tracts] == [
+        ("R/W", "IPF"),
+        ("right-of-way", "iron pin found"),
+    ]
+    assert [entry.source_excerpt for entry in audit.call_audits[::2]] == list(excerpts)
+
+
+@pytest.mark.parametrize(
+    "recital", ["CONTAINING 10,000 square feet.", "BEING THE SAME PREMISES recorded in Book 200."]
+)
+def test_repeated_tract_label_keeps_course_source_spans_when_recital_is_folded(
+    recital: str,
+) -> None:
+    source_excerpts = (
+        "North 0º East 100 feet along the R/W of Rue de l’Église to IPF",
+        "North 0º East 100 feet along the right-of-way of Rue de l’Église to iron pin found",
+    )
+    remaining = (
+        "THENCE N 90° E 100 feet; THENCE S 0° E 100 feet; "
+        "THENCE N 90° W 100 feet to the point of beginning."
+    )
+    source = "\n".join(
+        [
+            f"TRACT {i}: BEGINNING at a point; THENCE {excerpt}; {remaining}"
+            for i, excerpt in enumerate(source_excerpts, 1)
+        ]
+        + [f"TRACT 1: {recital}"]
+    )
+    audit = _make_audit_context()
+
+    _, tracts = extract_calls(source, audit_context=audit)
+
+    assert [(tract.calls[0].along, tract.calls[0].to) for tract in tracts] == [
+        ("the R/W of Rue de l’Église", "IPF"),
+        ("the right-of-way of Rue de l’Église", "iron pin found"),
+    ]
+    assert [entry.source_excerpt for entry in audit.call_audits[::4]] == list(source_excerpts)
+    assert all("TRACT" not in entry.source_excerpt for entry in audit.call_audits)
+
+
+def test_recovery_audit_keeps_original_wording_of_the_skipped_course() -> None:
+    invalid = "North 45 degrees East ALG the R/W to an IPF"
+    source = f"THENCE N 10° E 100 feet; THENCE {invalid}; THENCE S 10° W 100 feet to POB."
+    audit = _make_audit_context()
+
+    calls, _ = extract_calls(source, strict=False, audit_context=audit)
+
+    assert [call.course for call in calls] == [1, 3]
+    assert [skip.source_excerpt for skip in audit.skipped_courses] == [invalid]
+    assert calls[-1].to == "POB"
+
+
 # ---------------------------------------------------------------------------
 # 1. Malformed curve elements (fail-closed)
 # ---------------------------------------------------------------------------

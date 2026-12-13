@@ -71,7 +71,7 @@ def test_unparseable_chord_with_stated_delta_is_unpositioned_not_run_by_tangent(
         course=2,
         direction_text="recorded",
         bearing_azimuth_deg_from_north=90.0,
-        distance_ft=100.0,
+        distance_ft=87.27,
         curve_dir="right",
         radius_ft=500.0,
         delta_deg=10.0,

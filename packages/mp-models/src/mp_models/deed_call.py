@@ -54,6 +54,9 @@ SEPARATE_EASEMENT_NOTE_PREFIX = "easement, not part of the boundary: "
 RECORD_CALL_NOTE_PREFIX = "record call: "
 PASSING_CALL_NOTE_PREFIX = "passing call: "
 PARENTHETICAL_NOTE_PREFIX = "parenthetical: "
+# A radius conflict quotes both measurements and an unread bearing can include punctuation.
+RADIUS_CONFLICT_NOTE_PREFIX = "radius conflict: "
+UNREAD_CHORD_BEARING_NOTE_PREFIX = "chord bearing not read: "
 # A note with one of these prefixes carries deed wording verbatim, which may itself
 # hold "; " ("EXCEPTING the West 10 feet thereof; conveyed to the County"). Such a
 # note runs to the next "; " that starts another verbatim note (or the fixed
@@ -69,6 +72,8 @@ VERBATIM_NOTE_PREFIXES: tuple[str, ...] = (
 # Fixed notes the system writes (exact text; some hold "; "). Every fixed note is
 # registered here so a verbatim note never swallows the note that follows it.
 LEGACY_CURVE_NOTE = "curve type not recorded (legacy CSV); treated as circular"
+# Carry an explicit parser or caller flag through the fixed 22-column CSV schema.
+INDEFINITE_COURSE_NOTE = "indefinite course - requires review"
 # The role-review mark (``mp_models.roles_need_review``): every flat call of a deed
 # whose description roles need review carries it, so the calls stay blocked from
 # verified export when re-imported from CSV or JSON without their tracts.
@@ -99,6 +104,7 @@ FIXED_NOTES: tuple[str, ...] = (
     "radius not stated",
     "chord length exceeds twice the radius",
     LEGACY_CURVE_NOTE,
+    INDEFINITE_COURSE_NOTE,
     DESCRIPTION_ROLES_NOTE,
     *NON_BOUNDARY_NOTES,
 )
@@ -106,15 +112,20 @@ INVALID_STATED_AREA_NOTE_PREFIX = "invalid stated area: "
 # Fixed notes that carry a measured or quoted value after the prefix.
 FIXED_NOTE_PREFIXES: tuple[str, ...] = (
     "stated direction ",
-    "chord bearing not read: ",
+    UNREAD_CHORD_BEARING_NOTE_PREFIX,
     "radial bearing not read: ",
-    "radius conflict: ",
+    RADIUS_CONFLICT_NOTE_PREFIX,
     "curve length ambiguous: ",
     "course length ambiguous: ",
     INVALID_STATED_AREA_NOTE_PREFIX,
 )
 _FIXED_NOTES_LONGEST_FIRST = tuple(sorted(FIXED_NOTES, key=len, reverse=True))
 _NOTE_BOUNDARY_PREFIXES = (*VERBATIM_NOTE_PREFIXES, *FIXED_NOTE_PREFIXES)
+_EMBEDDED_PUNCTUATION_PREFIXES = (
+    *VERBATIM_NOTE_PREFIXES,
+    RADIUS_CONFLICT_NOTE_PREFIX,
+    UNREAD_CHORD_BEARING_NOTE_PREFIX,
+)
 
 
 def _starts_note(text: str) -> bool:
@@ -126,9 +137,9 @@ def _starts_note(text: str) -> bool:
 def split_notes(notes: str | None) -> list[str]:
     """Split a call's ``notes`` into its notes, keeping verbatim deed wording whole.
 
-    Notes are joined with "; ". A registered fixed note is taken whole; a verbatim
-    note (``VERBATIM_NOTE_PREFIXES``) ends only at a "; " followed by another
-    registered note; any other note ends at the next "; ".
+    A registered fixed note is taken whole. Verbatim notes and curve evidence
+    containing punctuation end only at a "; " followed by another registered
+    note. Any other note ends at the next "; ".
     ``"; ".join(split_notes(notes)) == notes``.
     """
     parts: list[str] = []
@@ -142,10 +153,10 @@ def split_notes(notes: str | None) -> list[str]:
             end = len(fixed)
         else:
             end = len(rest)
-            verbatim = rest.startswith(VERBATIM_NOTE_PREFIXES)
+            allow_punctuation = rest.startswith(_EMBEDDED_PUNCTUATION_PREFIXES)
             at = rest.find("; ")
             while at != -1:
-                if not verbatim or _starts_note(rest[at + 2 :]):
+                if not allow_punctuation or _starts_note(rest[at + 2 :]):
                     end = at
                     break
                 at = rest.find("; ", at + 2)

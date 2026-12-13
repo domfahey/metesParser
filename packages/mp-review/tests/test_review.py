@@ -1,6 +1,7 @@
 import hashlib
 import json
 
+import pytest
 from mp_review import review_text, verify_file
 
 SQUARE = """BEGINNING at an iron pin; THENCE N 0° E 100 feet;
@@ -16,6 +17,91 @@ def test_square_artifacts_and_provenance(tmp_path):
     assert (tmp_path / "out/calls_verified.csv").exists()
     audit = json.loads((tmp_path / "out/audit.json").read_text())
     assert audit["provider"] is None and audit["model"] is None
+
+
+@pytest.mark.parametrize("value", ["100-1/2", "100-\n1/2", "100- \r\n\t1/2"])
+def test_fraction_wrap_does_not_change_verified_area_or_export(tmp_path, value):
+    source = SQUARE.replace("100 feet", f"{value} feet")
+    output = tmp_path / "out"
+
+    result = review_text(source, output_dir=output)
+
+    assert result["status"] == "checks_passed"
+    assert result["verification"]["area_sq_ft"] == pytest.approx(10100.25)
+    assert (output / "calls_verified.csv").is_file()
+
+
+@pytest.mark.parametrize(
+    ("distance", "feet"),
+    [
+        ("for 100.\r\n50 feet", 100.50),
+        ("a distance of about 100.\r\n50 feet", 100.50),
+        ("along said line 100.\r\n50 feet", 100.50),
+        ("a distance of 1,\n200 feet", 1200),
+        ("a distance of 300,\n07 feet", 300.07),
+        ("for 1, \r\n\t200.50 feet", 1200.50),
+    ],
+)
+def test_number_wrap_preserves_verified_area_and_original_excerpt(tmp_path, distance, feet):
+    source = SQUARE.replace("100 feet", distance)
+    output = tmp_path / "out"
+
+    result = review_text(source, output_dir=output)
+
+    assert result["status"] == "checks_passed"
+    assert result["verification"]["area_sq_ft"] == pytest.approx(feet**2)
+    assert [call["distance_ft"] for call in result["calls"]] == [feet] * 4
+    assert verify_file(output / "calls_verified.csv")["verification"][
+        "area_sq_ft"
+    ] == pytest.approx(feet**2)
+    audit = json.loads((output / "audit.json").read_text())
+    assert all(distance in entry["source_excerpt"] for entry in audit["call_audits"])
+
+
+@pytest.mark.parametrize(
+    "distance",
+    [
+        "along the line of Smith 100.\n50 feet",
+        "along the line of Smith 100,\n50 feet",
+        "for 1,\n23 feet",
+        "a distance of 1,\n200.50.25 feet",
+    ],
+)
+def test_ambiguous_number_wrap_cannot_make_a_verified_square(tmp_path, distance):
+    source = SQUARE.replace("100 feet", distance)
+    output = tmp_path / "out"
+
+    result = review_text(source, output_dir=output)
+
+    assert result["status"] != "checks_passed"
+    assert not (output / "calls_verified.csv").exists()
+
+
+def test_wrapped_minus_sign_never_creates_a_verified_positive_length(tmp_path):
+    source = SQUARE.replace("100 feet", "-\n100 feet")
+    output = tmp_path / "out"
+
+    result = review_text(source, output_dir=output)
+
+    assert result["status"] != "checks_passed"
+    assert not (output / "calls_verified.csv").exists()
+
+
+def test_audit_excerpt_and_wording_are_verbatim_in_review_artifacts(tmp_path):
+    excerpt = "North 0 degrees East 100 feet along the R/W\r\n of Smith Road to an IPF"
+    source = SQUARE.replace("N 0° E 100 feet", excerpt)
+    output = tmp_path / "out"
+
+    result = review_text(source, output_dir=output)
+
+    assert result["status"] == "checks_passed"
+    assert result["calls"][0]["along"] == "the R/W\r\n of Smith Road"
+    assert result["calls"][0]["to"] == "an IPF"
+    audit = json.loads((output / "audit.json").read_text())
+    recorded_source = (output / "source.txt").read_bytes().decode("utf-8")
+    assert recorded_source == source
+    assert audit["call_audits"][0]["source_excerpt"] == excerpt
+    assert all(entry["source_excerpt"] in recorded_source for entry in audit["call_audits"])
 
 
 def test_existing_output_refused(tmp_path):

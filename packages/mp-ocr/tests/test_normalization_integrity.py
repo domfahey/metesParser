@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import pytest
 from mp_ocr import PDFProcessor, has_legal_measurement_signals, verify_normalization_integrity
 
 
@@ -447,6 +448,209 @@ class TestVerifyNormalizationIntegrity:
 
 class TestPDFProcessorNormalizationGuard:
     """PDFProcessor falls back to Stage 2 text while preserving audit evidence."""
+
+    @pytest.mark.parametrize(
+        ("first", "opposite"),
+        [("North", "South"), ("NE", "SW"), ("W", "E"), ("N0rth", "5outh"), ("Ea5t", "We5t")],
+    )
+    def test_rejects_reversed_cardinal_only_courses(self, first: str, opposite: str) -> None:
+        source = (
+            "BEGINNING at a point; "
+            f"THENCE {first} 100 feet; THENCE N 90° E 100 feet; "
+            f"THENCE {opposite} 100 feet; THENCE N 90° W 100 feet to the point of beginning."
+        )
+        reflected = (
+            "BEGINNING at a point; "
+            f"THENCE {opposite} 100 feet; THENCE N 90° E 100 feet; "
+            f"THENCE {first} 100 feet; THENCE N 90° W 100 feet to the point of beginning."
+        )
+        processor = PDFProcessor(
+            client=_StubClient(reflected), cache=False, skip_llm_normalize=False
+        )
+
+        assert processor.normalize_legal_description(source, audit=True) == source
+        assert processor.pop_audit_stage_records()[0].response == reflected
+        ok, reasons = verify_normalization_integrity(source, reflected)
+        assert not ok
+        assert any(reason.startswith("cardinal_direction_mismatch") for reason in reasons)
+
+    def test_accepts_equivalent_cardinal_course_spellings(self) -> None:
+        source = (
+            "BEGINNING at an iron pin on the north side of North Street; "
+            "THENCE (1) North 100 feet along the southerly side of North Street; "
+            "(2) Northeast, along the centerline, 200 feet; (3) Due West 100 ft."
+        )
+        normalized = (
+            "BEGINNING at an iron pin on the\nNorth side of North Street; "
+            "(1) N 100 feet along the southerly side of North Street; "
+            "(2) NE, along the centerline, 200 feet; (3) Due W 100 feet."
+        )
+        assert verify_normalization_integrity(source, normalized) == (True, [])
+
+    def test_rejects_promoting_approximate_cardinal_course_to_exact_cardinal(self) -> None:
+        source = "THENCE Northwardly 100 feet to an iron pin."
+        rewritten = "THENCE N 100 feet to an iron pin."
+        assert not verify_normalization_integrity(source, rewritten)[0]
+
+    def test_rejects_reordering_bare_cardinal_and_measured_bearing(self) -> None:
+        source = "THENCE North 100 feet; THENCE N 90° E 100 feet."
+        reordered = "THENCE N 90° E 100 feet; THENCE North 100 feet."
+        assert not verify_normalization_integrity(source, reordered)[0]
+
+    def test_rejects_cardinal_reversal_after_an_adjoining_line_clause(self) -> None:
+        source = "THENCE along said line Northeast 100 feet to an iron pin."
+        mirrored = "THENCE along said line SW 100 feet to an iron pin."
+        assert not verify_normalization_integrity(source, mirrored)[0]
+
+    @pytest.mark.parametrize(
+        "curve_clause",
+        [
+            "THENCE {direction} curving to the right",
+            "THENCE {direction} curving to the ri-\nght",
+            "THENCE {direction} curving\n\nto the right",
+            "THENCE {direction} curving, to the right",
+            "THENCE {direction} curving with the line, on a curve to the right",
+            "(2) {direction},\ncurved to the right",
+            "THENCE along said line {direction} turning right",
+        ],
+    )
+    def test_preserves_compass_direction_before_a_curve_turn(self, curve_clause: str) -> None:
+        dimensions = ", with a radius of 100 feet and a delta of 90 degrees."
+        source = curve_clause.format(direction="Southwest") + dimensions
+        abbreviated = curve_clause.format(direction="SW") + dimensions
+        reversed_direction = curve_clause.format(direction="NE") + dimensions
+        assert verify_normalization_integrity(source, abbreviated) == (True, [])
+        ok, reasons = verify_normalization_integrity(source, reversed_direction)
+        assert not ok
+        assert any(reason.startswith("cardinal_direction_mismatch") for reason in reasons)
+
+    @pytest.mark.parametrize("road", ["Curve Road", "Curving Road"])
+    def test_does_not_treat_curve_road_name_as_a_course_direction(self, road: str) -> None:
+        source = f"THENCE North {road} along the boundary, N 45° E 100 feet to a pin."
+        rewritten = source.replace(f"North {road}", f"N. {road.removesuffix('Road')}Rd.")
+        assert verify_normalization_integrity(source, rewritten) == (True, [])
+
+    def test_accepts_unwrapped_curve_verb(self) -> None:
+        source = "THENCE Southwest curv-\ning to the right, with a radius of 100 feet."
+        normalized = "THENCE SW curving to the right, with a radius of 100 ft."
+        assert verify_normalization_integrity(source, normalized) == (True, [])
+
+    def test_curve_cue_stays_with_its_own_course(self) -> None:
+        source = (
+            "THENCE North along the boundary, N 45° E 100 feet to a pin, "
+            "THENCE on a curve to the right, with a radius of 100 feet."
+        )
+        rewritten = source.replace("North along", "N along")
+        assert verify_normalization_integrity(source, rewritten) == (True, [])
+
+    @pytest.mark.parametrize("prefix", ["", "due "])
+    def test_accepts_known_cardinal_ocr_corrections(self, prefix: str) -> None:
+        source = f"THENCE {prefix}N0rth 100 feet; THENCE {prefix}5outh 100 feet to a pin."
+        normalized = f"THENCE {prefix}N 100 feet; THENCE {prefix}S 100 feet to a pin."
+        assert verify_normalization_integrity(source, normalized) == (True, [])
+
+    @pytest.mark.parametrize(
+        ("source_direction", "rewritten_direction"),
+        [
+            ("North for", "South for"),
+            ("Northeast by East", "North by East"),
+            ("NLY", "SLY"),
+            ("NLY along the highway a distance of", "SLY along the highway a distance of"),
+            ("north-\nwest", "south-\nwest"),
+            ("north-\rwest", "south-\rwest"),
+            ("north-\neasterly", "south-\neasterly"),
+            ("north-\nwardly", "south-\nwardly"),
+            ("along Main Street North for", "along Main Street South for"),
+            (
+                "along Main Street North, along said line,",
+                "along Main Street South, along said line,",
+            ),
+            ("along the street North, along Lot 1 for", "along the street South, along Lot 1 for"),
+            ("along said lot northerly", "along said lot southerly"),
+            (
+                "along said line North along the easterly line",
+                "along said line North along the westerly line",
+            ),
+            (
+                "parallel with Oak Street North, for a distance of",
+                "parallel with Oak Street South, for a distance of",
+            ),
+            ("North, in a straight line", "South, in a straight line"),
+            ("North a measured distance of", "South a measured distance of"),
+            ("North a total of", "South a total of"),
+        ],
+    )
+    def test_rejects_changed_compass_words_in_a_course(
+        self, source_direction: str, rewritten_direction: str
+    ) -> None:
+        source = f"THENCE {source_direction} 100 feet to a pin."
+        rewritten = f"THENCE {rewritten_direction} 100 feet to a pin."
+        ok, reasons = verify_normalization_integrity(source, rewritten)
+        assert not ok
+        assert any(reason.startswith("cardinal_direction_mismatch") for reason in reasons)
+        processor = PDFProcessor(
+            client=_StubClient(rewritten), cache=False, skip_llm_normalize=False
+        )
+        assert processor.normalize_legal_description(source) == source
+
+    @pytest.mark.parametrize(
+        ("source_direction", "rewritten_direction"),
+        [
+            ("NLY", "Northerly"),
+            ("north-\nwest", "NW"),
+            ("north-\neasterly", "northeasterly"),
+            ("north-\nwardly", "northwardly"),
+            ("along Main Street North, for", "along Main Street N for"),
+        ],
+    )
+    def test_accepts_unwrapped_and_equivalent_course_directions(
+        self, source_direction: str, rewritten_direction: str
+    ) -> None:
+        source = f"THENCE {source_direction} 100 feet to a pin."
+        rewritten = f"THENCE {rewritten_direction} 100 ft to a pin."
+        assert verify_normalization_integrity(source, rewritten) == (True, [])
+
+    @pytest.mark.parametrize("adjoiner", ["", "along Main Street "])
+    @pytest.mark.parametrize(
+        "distance_lead",
+        [
+            "about",
+            "approx.",
+            "approximately",
+            "more or less",
+            "nearly",
+            "roughly",
+            "a distance of about",
+            "for approximately",
+            "a distance approximately",
+            "with the line of Smith for approx.",
+        ],
+    )
+    def test_rejects_changed_bare_direction_before_an_approximate_distance(
+        self, adjoiner: str, distance_lead: str
+    ) -> None:
+        source = f"THENCE {adjoiner}North {distance_lead} 100 feet to a pin."
+        rewritten = f"THENCE {adjoiner}South {distance_lead} 100 feet to a pin."
+        ok, reasons = verify_normalization_integrity(source, rewritten)
+        assert not ok
+        assert any(reason.startswith("cardinal_direction_mismatch") for reason in reasons)
+        processor = PDFProcessor(
+            client=_StubClient(rewritten), cache=False, skip_llm_normalize=False
+        )
+        assert processor.normalize_legal_description(source) == source
+
+    @pytest.mark.parametrize("adjoiner", ["", "along Main Street "])
+    def test_accepts_equivalent_direction_and_approximate_distance_formatting(
+        self, adjoiner: str
+    ) -> None:
+        source = f"THENCE {adjoiner}N0rth, approx.\n100 feet to a pin."
+        rewritten = f"THENCE {adjoiner}N approximately 100 ft to a pin."
+        assert verify_normalization_integrity(source, rewritten) == (True, [])
+
+    def test_does_not_treat_an_adjoining_lot_label_as_a_course_direction(self) -> None:
+        source = "THENCE North along Lot No. [N] for 100 feet to a pin."
+        rewritten = "THENCE N along Lot No. N\nfor 100 ft to a pin."
+        assert verify_normalization_integrity(source, rewritten) == (True, [])
 
     def test_falls_back_to_stage2_on_swap_and_keeps_raw_llm_stage_record(
         self, tmp_path: Path

@@ -24,7 +24,6 @@ from mp_parse.metadata import (
     extract_area_statement,
     extract_poc_and_pob,
     infer_distance_unit,
-    split_into_calls,
 )
 from mp_parse.normalizer import normalize_legal_description
 from mp_parse.parcels import detect_parcel_markers
@@ -73,7 +72,7 @@ def prepare_text(text: str, *, audit_context: AuditContext | None = None) -> Pre
         )
     )
     audit_start = len(audit.call_audits)
-    extracted, tracts = extract_calls(normalized, audit_context=audit)
+    extracted, tracts = extract_calls(text, audit_context=audit)
     boundary_tracts = [tract for tract in tracts if is_boundary_tract(tract.tract_type)]
     if len(boundary_tracts) > 1:
         raise ValueError(MULTIPLE_PARCELS)
@@ -167,21 +166,10 @@ def prepare_text(text: str, *, audit_context: AuditContext | None = None) -> Pre
         stated_area_sq_ft=legal_stated_area_sq_ft,
         stated_area_approximate=legal_stated_area_approx,
     )
-    # Normalization changes bearing notation and abbreviations. Never present the
-    # normalized parser excerpt as a verbatim quotation of the user's source.
-    candidates = split_into_calls(text)
-    quotes = []
-    cursor = 0
-    for entry in audit.call_audits[audit_start:]:
-        quote = text
-        for index in range(cursor, len(candidates)):
-            candidate = candidates[index]
-            normalized_parts = split_into_calls(normalize_legal_description(candidate))
-            if normalized_parts == [entry.source_excerpt] and candidate in text:
-                quote = candidate
-                cursor = index + 1
-                break
-        quotes.append(quote)
+    quotes = tuple(
+        entry.source_excerpt if entry.source_excerpt in text else text
+        for entry in audit.call_audits[audit_start:]
+    )
     has_commencement = bool(
         re.search(r"\b(?:COMMENCING|STARTING|POINT\s+OF\s+COMMENCEMENT|POC)\b", normalized, re.I)
     )
@@ -199,7 +187,7 @@ def prepare_text(text: str, *, audit_context: AuditContext | None = None) -> Pre
     return PreparedText(
         normalized_text=normalized,
         legal_description=legal,
-        quotes=tuple(quotes),
+        quotes=quotes,
         multiple_tracts=bool(tracts),
         unresolved_commencement=unresolved_commencement,
         inferred_distance_unit=inferred_unit,

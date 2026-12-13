@@ -110,6 +110,8 @@ def _build_extraction_section(ctx: AuditContext) -> str:
             parts.append(
                 f"<p>Provider: {html.escape(stage.provider)}; Model: {html.escape(stage.model)}</p>"
             )
+            if stage.requested_model and stage.requested_model != stage.model:
+                parts.append(f"<p>Requested model: {html.escape(stage.requested_model)}</p>")
             parts.append(f"<p>Prompt SHA-256: {html.escape(stage.prompt_sha256)}</p>")
             parts.append(f"<h4>Rendered Prompt</h4><pre>{html.escape(stage.prompt)}</pre>")
             parts.append(f"<p>Response SHA-256: {html.escape(stage.response_sha256)}</p>")

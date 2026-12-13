@@ -14,7 +14,7 @@ from mp_bearing import (
     cardinal_conflicts_bearing,
     degree_of_curvature_to_radius,
 )
-from mp_models import ConversionFactors
+from mp_models import RADIUS_CONFLICT_NOTE_PREFIX, ConversionFactors
 
 from .dms_forms import (
     _CARDINAL_ONLY_PATTERN,
@@ -28,6 +28,11 @@ from .metadata import (
     _SCI_UNIT_LENGTH,
     _is_malformed_length_prefix,
     extract_witness_trees,
+)
+from .normalizer import (
+    AMBIGUOUS_DECIMAL_WRAP_ERROR,
+    _has_unresolved_decimal_wrap,
+    _join_decimal_wraps,
 )
 from .numbers import COMMA_NUMBER, parse_comma_number
 from .units import (
@@ -532,7 +537,7 @@ _RADIAL_RADIUS_AFTER_BEARING = re.compile(
     re.IGNORECASE,
 )
 RADIUS_CONFLICT_NOTE = (
-    "radius conflict: radius of {stated:g} ft stated; radial bearing clause gives "
+    RADIUS_CONFLICT_NOTE_PREFIX + "radius of {stated:g} ft stated; radial bearing clause gives "
     "{radial:g} ft (stated radius kept)"
 )
 
@@ -595,6 +600,10 @@ def extract_curve_info(text: str, distance_unit: str = "feet") -> dict[str, floa
 
     if not CURVE_KEYWORD_PATTERN.search(text):
         return curve_info
+    if "\n" in text or "\r" in text:
+        text = _join_decimal_wraps(text)
+        if _has_unresolved_decimal_wrap(text):
+            return {"malformed_element_error": AMBIGUOUS_DECIMAL_WRAP_ERROR}
 
     match = CURVE_PATTERN.search(text)
     if match and (

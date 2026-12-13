@@ -9,10 +9,10 @@ from mp_models import DeedCall, Point
 
 from .checks import check_boundary_intersections, check_curve_consistency
 from .tangents import (
+    course_length_ft,
     determined_arc_sweep,
     has_determined_direction,
     is_circular_curve,
-    stated_tangent,
 )
 from .topology import CLOSURE_TOLERANCE_FT
 from .traverse import CourseAnalysis, traverse_positions
@@ -86,17 +86,10 @@ def calculate_perimeter(calls: list[DeedCall]) -> float:
     """
     perimeter = 0.0
     for call in calls:
-        if call.is_curve() and call.arc_length_ft is not None and call.arc_length_ft > 0.0:
-            perimeter += call.arc_length_ft
-        elif stated_tangent(call) is None and (delta := determined_arc_sweep(call)) is not None:
-            # Tangent-less curve positioned by its chord (or a non-tangent curve by its
-            # radial bearing): arc = R * delta is determined.
-            assert call.radius_ft is not None
-            perimeter += call.radius_ft * math.radians(delta)
-        elif call.distance_ft is None:
+        length = course_length_ft(call)
+        if length is None:
             raise ValueError(f"Course {call.course}: distance not determined")
-        else:
-            perimeter += call.distance_ft
+        perimeter += length
     return perimeter
 
 

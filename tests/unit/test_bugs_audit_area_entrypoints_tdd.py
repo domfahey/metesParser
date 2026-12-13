@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from metesparser import cli
+from metesparser.csv_builder import CSVBuilder
 from metesparser.models import DeedCall, LegalDescription
 from metesparser.pipeline import Pipeline
 
@@ -75,17 +76,12 @@ def test_cli_extract_exports_unverified_csv_when_stated_area_mismatches(monkeypa
     pdf = tmp_path / "deed.pdf"
     pdf.write_text("mocked PDF")
     description = _square_description()
-    exports: list[str] = []
+    output = tmp_path / "out.csv"
 
     monkeypatch.setattr(
         "metesparser.pdf_processor.PDFProcessor",
         lambda **_: SimpleNamespace(process_deed_pdf=lambda _path: description),
     )
-    monkeypatch.setattr(
-        "metesparser.csv_builder.CSVBuilder.legal_description_to_csv",
-        lambda _description, output_path: exports.append(output_path),
-    )
-
     verified_exports: list[str] = []
     monkeypatch.setattr(
         "metesparser.csv_builder.CSVBuilder.export_verified_csv",
@@ -93,7 +89,8 @@ def test_cli_extract_exports_unverified_csv_when_stated_area_mismatches(monkeypa
     )
     monkeypatch.setattr(cli, "RUNS_DIR", tmp_path / "runs")
 
-    cli.extract_command(str(pdf), output=str(tmp_path / "out.csv"))
+    cli.extract_command(str(pdf), output=str(output))
 
-    assert exports == [str(tmp_path / "out.csv")]
+    assert CSVBuilder.csv_to_calls(str(output)) == description.calls
+    assert not list(tmp_path.glob("out_verified*"))
     assert verified_exports == []

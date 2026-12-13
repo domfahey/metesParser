@@ -740,6 +740,89 @@ def test_triage_truncation_hyphenated_linebreaks_and_closure_grammar() -> None:
     assert detect_triage_truncation_reason(unanchored_poc, four_no_to) == "missing_pob_closure"
 
 
+@pytest.mark.parametrize("use_parsed_destination", [False, True])
+@pytest.mark.parametrize(
+    ("destination", "expected"),
+    [
+        ("a pin 100 feet from the point of beginning", "missing_pob_closure"),
+        ("a stone 12 feet north of the P.O.B.", "missing_pob_closure"),
+        ("a monument from which the point of beginning bears N 30° E", "missing_pob_closure"),
+        ("a pin between the oak and the point of beginning", "missing_pob_closure"),
+        ("a pin 100 feet from a stone at the point of beginning", "missing_pob_closure"),
+        ("a pin 100 feet from a line extending to the point of beginning", "missing_pob_closure"),
+        (
+            "a monument on the line from said monument to the point of beginning",
+            "missing_pob_closure",
+        ),
+        ("a pin on a line extending to the point of beginning", "missing_pob_closure"),
+        ("a point at the beginning of a curve", "missing_pob_closure"),
+        ("the point of beginning of a curve", "missing_pob_closure"),
+        ("the point of beginning of the curve", "missing_pob_closure"),
+        ("the point of beginning of a circular curve", "missing_pob_closure"),
+        ("the point of beginning of a non-tangent curve", "missing_pob_closure"),
+        ("the point of beginning of a spiral curve", "missing_pob_closure"),
+        ("the point and place of beginning of the next circular arc", "missing_pob_closure"),
+        ("the point of beginning of the next course", "missing_pob_closure"),
+        ("the P.O.B. of the curve", "missing_pob_closure"),
+        ("the beginning of the next course", "missing_pob_closure"),
+        ("a post at the beginning of the easement", "missing_pob_closure"),
+        ("a stone at the beginning of Lot 9", "missing_pob_closure"),
+        ("a pin at the beginning\npoint of a curve", "missing_pob_closure"),
+        ("a pin at the beginning corner of Lot 2", "missing_pob_closure"),
+        ("a stone 200 feet west of a pin at the P.O.B.", "missing_pob_closure"),
+        ("a pin 100 feet easterly of a monument at the point of beginning", "missing_pob_closure"),
+        ("the point of beginning", None),
+        ("the point of beginning of Parcel 1", None),
+        ("the point of beginning of this tract", None),
+        ("the P.O.B. of Parcel 1", None),
+        ("a pin at the beginning", None),
+        ("a pin at the beginning point", None),
+        ("a pin at the beginning corner of this tract", None),
+        ("a stone at the point and place of beginning", None),
+        ("a pin which marks the point of beginning", None),
+        ("a pin, returning to the point of beginning", None),
+        ("a point corner to Smith, which last mentioned point is the place of beginning", None),
+        ("a point in the southerly line of Main Street and place of beginning", None),
+    ],
+)
+def test_triage_distinguishes_return_destination_from_offset_reference(
+    use_parsed_destination: bool, destination: str, expected: str | None
+) -> None:
+    from types import SimpleNamespace
+
+    from mp_ocr import detect_triage_truncation_reason
+
+    calls = [SimpleNamespace(to=None) for _ in range(4)]
+    if use_parsed_destination:
+        calls[-1].to = destination
+        ending = "to a monument"
+    else:
+        ending = f"to {destination}"
+
+    # The recorded last leg falls one foot short, even when it states a return.
+    text = (
+        "BEGINNING at a pin; THENCE N 0° E 100 ft; THENCE S 90° E 100 ft; "
+        f"THENCE S 0° W 100 ft; THENCE N 90° W 99 ft {ending}."
+    )
+    assert detect_triage_truncation_reason(text, calls) == expected
+
+
+@pytest.mark.parametrize(
+    "qualifier", ["parallel to Main Street", "along a line east of Main Street"]
+)
+def test_triage_recognizes_return_after_a_course_qualifier(qualifier: str) -> None:
+    from types import SimpleNamespace
+
+    from mp_ocr import detect_triage_truncation_reason
+
+    text = (
+        "BEGINNING at a pin; THENCE N 0° E 100 ft; THENCE N 90° E 100 ft; "
+        f"THENCE S 0° E 100 ft; THENCE N 90° W {qualifier} 99 ft "
+        "to a pin at the point of beginning."
+    )
+    assert detect_triage_truncation_reason(text, [SimpleNamespace(to=None)] * 4) is None
+
+
 def test_triage_truncation_per_tract_numbered_courses_and_trailing_clauses() -> None:
     from types import SimpleNamespace
 

@@ -956,7 +956,8 @@ class LLMStageRecord(_Model):
     response: str = Field(..., description="Verbatim provider response")
     response_sha256: str = Field(..., description="SHA-256 of the provider response")
     provider: str = Field(..., description="Provider name, or unknown")
-    model: str = Field(..., description="Model name, or unknown")
+    model: str = Field(..., description="Responding model, or unknown")
+    requested_model: str | None = Field(default=None, description="Configured model for this stage")
 
 
 class ExtractionRecord(_Model):

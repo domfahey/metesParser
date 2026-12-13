@@ -11,6 +11,7 @@ from functools import lru_cache
 
 from mp_bearing import (
     bearing_to_azimuth,
+    calculate_curve_properties,
     delta_uncertainty_rad,
 )
 from mp_models import DeedCall
@@ -89,6 +90,19 @@ def curve_sweep(call: DeedCall) -> float | None:
     if delta is None or not math.isfinite(delta) or not 0.0 < delta <= 360.0:
         return None
     return delta
+
+
+def course_length_ft(call: DeedCall) -> float | None:
+    """Boundary length shared with the plot's circular-arc calculation."""
+    if call.is_curve():
+        if not is_spiral(call) and curve_sweep(call) is not None:
+            assert call.radius_ft is not None
+            return calculate_curve_properties(
+                call.radius_ft, delta_deg=call.delta_deg, arc_length_ft=call.arc_length_ft
+            )["arc_length_ft"]
+        if call.arc_length_ft is not None and call.arc_length_ft > 0:
+            return call.arc_length_ft
+    return call.distance_ft
 
 
 @lru_cache(maxsize=4096)

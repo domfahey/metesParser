@@ -29,14 +29,13 @@ from .checks import (
     check_interior_angles,
     check_parallelism,
     chord_only_delta_detail,
-    compare_double_entry,
     evaluate_description_roles,
     evaluate_non_boundary_marks,
 )
 from .closure_metrics import _TraverseMetrics
 from .confidence import calculate_confidence_score
 from .tangents import has_determined_direction, is_spiral
-from .traverse import CourseAnalysis
+from .traverse import CourseAnalysis, structured_bearing_issue
 
 # The role checks ``verify_tract`` derives from a tract; each only ever blocks.
 _ROLE_CHECK_NAMES = frozenset({NON_BOUNDARY_CHECK, DESCRIPTION_ROLES_CHECK})
@@ -155,6 +154,7 @@ def _collect_course_warnings(
         for call in calls
         for detail in invalid_stated_area_notes(call.notes)
     )
+    warnings.extend(issue for call in calls if (issue := structured_bearing_issue(call)))
     for record in summary.bad_chords:
         warnings.append(
             f"Course {record.call.course}: unparseable chord bearing {record.call.chord_bearing!r}; "
@@ -211,7 +211,6 @@ def _collect_course_warnings(
 
 def _collect_advisory_warnings(
     *,
-    calls: list[DeedCall],
     main_calls: list[DeedCall],
     exception_calls: list[DeedCall],
     records: list[CourseAnalysis],
@@ -219,9 +218,8 @@ def _collect_advisory_warnings(
     stated_area_sq_ft: float,
     area_sq_ft: float,
     area_available: bool,
-    double_entry_calls: list[DeedCall] | None,
-    double_entry_override_errors: list[str] | None,
-) -> tuple[bool, list[str]]:
+    double_entry_discrepancies: list[str],
+) -> None:
     meander_calls = [c for c in main_calls if c.is_meander]
     if meander_calls:
         course_nums = ", ".join(str(c.course) for c in meander_calls)
@@ -237,16 +235,7 @@ def _collect_advisory_warnings(
             f"(courses {course_nums}) have vague direction without precise bearing"
         )
 
-    discrepancies: list[str] = []
-    double_entry_performed = False
-    if double_entry_override_errors is not None:
-        double_entry_performed = True
-        discrepancies = list(double_entry_override_errors)
-        warnings.extend(f"Double-entry discrepancy: {d}" for d in discrepancies)
-    elif double_entry_calls is not None:
-        double_entry_performed = True
-        discrepancies = compare_double_entry(calls, double_entry_calls)
-        warnings.extend(f"Double-entry discrepancy: {d}" for d in discrepancies)
+    warnings.extend(f"Double-entry discrepancy: {d}" for d in double_entry_discrepancies)
 
     if stated_area_sq_ft > 0 and area_available:
         area_diff_pct = abs(area_sq_ft - stated_area_sq_ft) / stated_area_sq_ft * 100
@@ -267,7 +256,6 @@ def _collect_advisory_warnings(
             warnings.append(
                 f"Exception tract has {len(exception_incomplete)} incomplete bearing(s)"
             )
-    return double_entry_performed, discrepancies
 
 
 def _build_curve_blocks(
@@ -311,15 +299,13 @@ def _build_curve_blocks(
 
 def _assemble_check_results(
     *,
-    calls: list[DeedCall],
     inputs: _PreparedSingleInputs,
     points: list[Point],
     records: list[CourseAnalysis],
     summary: _CourseRecordSummary,
     metrics: _TraverseMetrics,
     warnings: list[str],
-    double_entry_calls: list[DeedCall] | None,
-    double_entry_override_errors: list[str] | None,
+    double_entry_discrepancies: list[str] | None,
 ) -> tuple[list[CheckResult], bool, bool]:
     angle_check_passed = check_interior_angles(inputs.main_calls, points)
     curve_consistency_passed, curve_warnings = check_curve_consistency(
@@ -337,8 +323,8 @@ def _assemble_check_results(
     distance_warnings = check_distance_reasonableness(inputs.main_calls)
     warnings.extend(distance_warnings)
 
-    double_entry_performed, discrepancies = _collect_advisory_warnings(
-        calls=calls,
+    discrepancies = double_entry_discrepancies or []
+    _collect_advisory_warnings(
         main_calls=inputs.main_calls,
         exception_calls=inputs.exception_calls,
         records=records,
@@ -346,8 +332,7 @@ def _assemble_check_results(
         stated_area_sq_ft=inputs.stated_area_sq_ft,
         area_sq_ft=metrics.area_sq_ft,
         area_available=metrics.area_available,
-        double_entry_calls=double_entry_calls,
-        double_entry_override_errors=double_entry_override_errors,
+        double_entry_discrepancies=discrepancies,
     )
     check_results = build_verification_checks(
         inputs.main_calls,
@@ -364,7 +349,7 @@ def _assemble_check_results(
         area_available=metrics.area_available,
         misclosure_available=metrics.misclosure_available,
         positioned=summary.positioned,
-        double_entry_performed=double_entry_performed,
+        double_entry_performed=double_entry_discrepancies is not None,
         discrepancies=discrepancies,
         curve_issues=curve_warnings,
     )

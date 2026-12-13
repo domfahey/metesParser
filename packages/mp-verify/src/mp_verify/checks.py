@@ -56,6 +56,9 @@ from .course_checks import (
     check_parallelism as check_parallelism,
 )
 from .course_checks import (
+    continuing_line_indices,
+)
+from .course_checks import (
     evaluate_interior_angles as evaluate_interior_angles,
 )
 from .curve_checks import (
@@ -311,14 +314,7 @@ def _build_curve_consistency_check(
 
 
 def _build_parallelism_check(calls: list[DeedCall], parallel_warnings: list[str]) -> CheckResult:
-    continuing = [
-        i
-        for i, call in enumerate(calls)
-        # Course 0 has no predecessor, so it cannot form a continuing-line pair.
-        if i > 0
-        and call.along
-        and ("continuing" in call.along.lower() or "same line" in call.along.lower())
-    ]
+    continuing = continuing_line_indices(calls)
     parallel_blocked = any(
         entry_azimuth(calls[i]) is None or exit_azimuth(calls[i - 1]) is None for i in continuing
     )

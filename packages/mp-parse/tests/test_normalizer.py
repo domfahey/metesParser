@@ -2,6 +2,55 @@
 
 from __future__ import annotations
 
+from time import process_time
+
+import pytest
+from mp_parse import extract_calls
+from mp_parse.normalizer import merge_line_wrapped_calls
+
+
+def test_word_wrap_does_not_consume_a_course_opener() -> None:
+    assert merge_line_wrapped_calls("THENCE along a road-\nTHENCE south 20 feet") == (
+        "THENCE along a road-\nTHENCE south 20 feet"
+    )
+
+
+@pytest.mark.parametrize("reference", ["Lot 100.", "Lot 100,", "Station 10+00,", "Road A100,"])
+def test_number_wrap_does_not_join_a_reference_and_distance(reference: str) -> None:
+    assert merge_line_wrapped_calls(f"from {reference}\n 50 feet to a stake") == (
+        f"from {reference} 50 feet to a stake"
+    )
+
+
+@pytest.mark.parametrize(
+    "wrapped", ["1,\n200", "1,\n200.50", "12,\n345,678", "12,345,\n678", "300,\n07"]
+)
+def test_wrapped_commas_keep_the_same_length_as_inline_text(wrapped: str) -> None:
+    course = f"THENCE N 0° E {wrapped} feet to a pin"
+    assert merge_line_wrapped_calls(course) == course.replace("\n", "")
+
+
+@pytest.mark.parametrize("lead", ["N 0° E", "N 0° E a distance of", "N 45.3000° E"])
+def test_bad_comma_group_attached_to_a_bearing_or_length_cue_is_not_a_reference(lead: str) -> None:
+    with pytest.raises(ValueError, match="Ambiguous wrapped decimal"):
+        extract_calls(f"THENCE {lead}1,\n23 feet to a pin.")
+
+
+def test_internal_whitespace_without_a_line_break_scales_linearly() -> None:
+    def elapsed(spaces: int) -> float:
+        source = "THENCE N 0° E 100 feet" + " " * spaces + "to a pin."
+        samples = []
+        for _ in range(3):
+            start = process_time()
+            result = merge_line_wrapped_calls(source)
+            samples.append(process_time() - start)
+            assert result == source
+        return min(samples)
+
+    small, large = elapsed(4000), elapsed(16000)
+    # Four times the whitespace should take about four times the work.
+    assert large < max(0.01, 8 * small), (small, large)
+
 
 class TestExpandAbbreviations:
     def test_iron_pin_found(self) -> None:

@@ -37,6 +37,15 @@ def test_fixed_note_containing_semicolon_stays_whole() -> None:
     ]
 
 
+def test_curve_evidence_with_internal_semicolons_stays_whole() -> None:
+    notes = [
+        "radius conflict: radius of 100 ft stated; radial bearing clause gives 200 ft",
+        "chord bearing not read: 'N 91°; E'",
+        "indefinite course - requires review",
+    ]
+    assert split_notes("; ".join(notes)) == notes
+
+
 def test_registered_notes_round_trip() -> None:
     verbatim = [
         f"{prefix}{wording}"

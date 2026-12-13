@@ -10,11 +10,13 @@ import math
 from dataclasses import dataclass
 
 from mp_bearing import (
+    calculate_chord_bearing,
     calculate_deltas,
     cardinal_conflicts_bearing,
     compute_curve_endpoint,
 )
-from mp_models import DeedCall, Point
+from mp_bearing.dms import structured_quadrant_to_azimuth
+from mp_models import INDEFINITE_COURSE_NOTE, DeedCall, Point, split_notes
 
 from .tangents import (
     chord_is_feasible,
@@ -27,6 +29,9 @@ from .tangents import (
     stated_sweep,
     stated_tangent,
 )
+
+# One arcsecond, inclusive of floating-point rounding near a full turn.
+_QUADRANT_TOLERANCE_DEG = 1 / 3600 + math.ulp(360.0)
 
 
 def _advance(call: DeedCall, current: Point, chord_azimuth: float | None) -> Point | None:
@@ -119,24 +124,52 @@ def _direction_conflict(call: DeedCall, chord_azimuth: float | None) -> bool:
     """Conflicting direction evidence derived from persisted fields only.
 
     A chord-only curve whose chord exceeds the diameter, or a cardinal-only direction
-    word outside its sector around the parsed chord azimuth. The cardinal rule is the
-    parser's: it applies whenever a chord bearing is stated and no numeric course
-    bearing was parsed, even if chord and sweep otherwise fix the direction, so the
-    text and CSV paths agree.
+    word outside its sector around the chord azimuth. The direction of displacement
+    can come from a stated chord or from a non-tangent curve's radial and sweep.
     """
     if call.is_chord_only_curve() and not is_spiral(call) and not chord_is_feasible(call):
         return True
-    return bool(
-        chord_azimuth is not None
-        and call.bearing_azimuth_deg_from_north is None
-        and call.direction_text
-        and cardinal_conflicts_bearing(call.direction_text, chord_azimuth)
+    if call.bearing_azimuth_deg_from_north is not None:
+        return False
+    if call.chord_bearing is None and chord_azimuth is None:
+        radial = radial_tangent_in(call)
+        sweep = curve_sweep(call)
+        if radial is not None and sweep is not None and sweep < 360 and call.curve_dir:
+            chord_azimuth = calculate_chord_bearing(radial, sweep, call.curve_dir)
+    return cardinal_conflicts_bearing(call.direction_text, chord_azimuth)
+
+
+def structured_bearing_issue(call: DeedCall) -> str | None:
+    """Report out-of-range or contradictory structured quadrant bearings.
+
+    Compare only a complete structured quadrant with the stored numeric azimuth,
+    allowing one arcsecond for rounding and comparing modulo a full turn.
+    """
+    quadrant = call.bearing_quadrant
+    azimuth = call.bearing_azimuth_deg_from_north
+    if quadrant is None:
+        return None
+    try:
+        parsed = structured_quadrant_to_azimuth(quadrant)
+    except ValueError:
+        return f"Course {call.course}: unparseable stated quadrant {quadrant!r}"
+    if parsed is None or azimuth is None:
+        return None
+    if abs(math.remainder(parsed - azimuth, 360)) <= _QUADRANT_TOLERANCE_DEG:
+        return None
+    return (
+        f"Course {call.course}: stated quadrant {quadrant!r} disagrees with "
+        f"numeric azimuth {azimuth:.6f}°"
     )
 
 
 def _indefinite(call: DeedCall, direction_conflict: bool) -> bool:
-    """The single indefinite rule: stated by the parser flag, or a detected conflict."""
-    return call.is_indefinite or direction_conflict
+    """The single indefinite rule for the stored flag, its CSV note, and conflicts."""
+    return (
+        call.is_indefinite
+        or direction_conflict
+        or INDEFINITE_COURSE_NOTE in split_notes(call.notes)
+    )
 
 
 def effective_indefinite(call: DeedCall) -> bool:
@@ -163,9 +196,8 @@ class CourseAnalysis:
             spiral): the arc shape, area and perimeter are not determined.
         positioned: The traverse actually produced a vertex for this call.
         determined_direction: The direction is stated or fixed by curve elements.
-        direction_conflict: Verification-detected conflicting direction evidence: a
-            cardinal-only direction word outside its sector around the parsed chord
-            azimuth, or a chord-only chord longer than the diameter.
+        direction_conflict: A cardinal-only direction outside its sector around the
+            chord azimuth, or a chord-only chord longer than the diameter.
     """
 
     index: int

@@ -18,6 +18,7 @@ from mp_ocr import (
     LLMConfigurationError,
     OpenAIClient,
     OpenRouterClient,
+    PDFProcessor,
 )
 
 
@@ -508,6 +509,77 @@ def _install_fake_openrouter_openai(monkeypatch: pytest.MonkeyPatch, handler):
     module.APIConnectionError = FakeAPIConnectionError  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "openai", module)
     return client_inits, create_calls, FakeAPIStatusError, FakeAPITimeoutError
+
+
+@pytest.mark.parametrize("provider", ["gemini", "openrouter"])
+def test_audit_records_responding_models_per_stage_and_replays_provenance(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, provider: str
+) -> None:
+    responses = ["raw PDF evidence", "legal description evidence", "image evidence"]
+    attempts: list[str] = []
+    next_stage = 0
+
+    def respond(model: str, fail: Exception) -> SimpleNamespace:
+        nonlocal next_stage
+        attempts.append(model)
+        if next_stage != 1 and model == "primary":
+            raise fail
+        text = responses[next_stage]
+        reported_model = "serving-model-version" if next_stage == 1 else None
+        next_stage += 1
+        return SimpleNamespace(
+            text=text,
+            candidates=[],
+            model_version=reported_model,
+            model=reported_model,
+            choices=[SimpleNamespace(message=SimpleNamespace(content=text), finish_reason="stop")],
+        )
+
+    client: BaseLLMClient
+    if provider == "gemini":
+        _install_fake_gemini(
+            monkeypatch, lambda *, model, server_error, **kwargs: respond(model, server_error(503))
+        )
+        client = GeminiClient(api_key="offline", model="primary", fallback_model="fallback")
+    else:
+        _install_fake_openrouter_openai(
+            monkeypatch,
+            lambda *, kwargs, **errors: respond(
+                kwargs["model"], json.JSONDecodeError("offline fixture", "", 0)
+            ),
+        )
+        client = OpenRouterClient(api_key="offline", model="primary", fallback_model="fallback")
+
+    pdf = tmp_path / "deed.pdf"
+    pdf.write_bytes(b"%PDF-1.4\n%%EOF\n")
+    image = tmp_path / "deed.png"
+    image.write_bytes(b"mocked image bytes")
+    cache_dir = tmp_path / "cache"
+
+    def extract_and_check(expected_models: list[str]) -> None:
+        processor = PDFProcessor(client=client, cache=True, cache_dir=cache_dir)
+        assert processor.extract_legal_description(str(pdf), audit=True) == responses[1]
+        stages = processor.pop_audit_stage_records()
+        assert processor.extract_text_from_images([image], audit=True) == responses[2]
+        stages += processor.pop_audit_stage_records()
+        assert [stage.response for stage in stages] == responses
+        assert [stage.model for stage in stages] == expected_models
+        assert [stage.requested_model for stage in stages] == ["primary"] * 3
+
+    responding_models = ["fallback", "serving-model-version", "fallback"]
+    extract_and_check(responding_models)
+    assert attempts == ["primary", "fallback", "primary", "primary", "fallback"]
+    attempts.clear()
+    extract_and_check(responding_models)
+    assert attempts == []
+
+    # Legacy cache entries still provide OCR text, with no known responding model.
+    for path in cache_dir.glob("*.json"):
+        entry = json.loads(path.read_text(encoding="utf-8"))
+        legacy_keys = ("key", "prompt_preview", "pdf_name", "response", "timestamp")
+        path.write_text(json.dumps({key: entry[key] for key in legacy_keys}), encoding="utf-8")
+    extract_and_check(["unknown"] * 3)
+    assert attempts == []
 
 
 def test_openrouter_client_requires_api_key_and_validates_config(

@@ -37,6 +37,8 @@ Notes:
 - `--escalate-provider` and `--escalate-dpi` (1–600, default 300) require `--escalate-policy` other than `never`.
 - `--skip-llm-normalize` defaults to enabled (pass `--no-skip-llm-normalize` to opt into Stage 3 LLM normalization); `--triage-primary-pages` is opt-in (default `False`).
 - `batch` writes `<output-dir>/batch-summary.json` (or `--summary-json`) and exits non-zero if any PDF fails or stops early under `--fail-fast`.
+- Choose a summary path separate from the input PDFs and the reserved output names for each deed. The batch checks file and directory identities before extraction, including case aliases on case-insensitive volumes.
+- A PDF with an unverified main or addition tract counts as `unverified` even if another tract produced a verified CSV. The `tracts` list reports each tract's label, type, status, misclosure, call count, warnings, and failed or blocked checks. Easements and exceptions have status `non_boundary`.
 - `export --format review-handoff` (alias `handoff`) writes a `PlotRequest` handoff consumable by `metes-review plot`.
 
 ### `metes-review` (deterministic; no OCR/provider dependency)
@@ -143,7 +145,7 @@ non_tangent,radial_bearing,notes,curve_type
 - `is_exception` / `is_meander` / `is_tie_in` / `non_tangent`: booleans (CSV `"true"`/`"false"`)
 - `radial_bearing`: string for non-tangent curves, empty string if N/A
 - `curve_type`: `simple`, `compound`, `reverse`, `spiral`, or empty; exported so a spiral is never read back as a circular arc
-- `is_indefinite`, `quality`: model-only fields, not exported
+- `is_indefinite` travels in `notes` as the reserved marker `indefinite course - requires review`. Import restores the flag and removes the transport marker. Keep it intact when moving CSV data between systems. `quality` remains model-only.
 - Import: strict (default) raises on any invalid row; non-strict import records each rejected row as `(row_number, error)` in a caller-supplied `rejected_rows` list and raises when none is supplied, so a course is never dropped silently
 - `precision_ratio`, `confidence_score`: on `ClosureResult`, not `DeedCall`; not exported
 - `AuditContext`: separate `.audit.json` sidecar, not part of the CSV

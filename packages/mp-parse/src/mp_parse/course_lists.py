@@ -10,7 +10,8 @@ from re import Match
 from typing import NamedTuple
 
 from .course_clauses import PASSING_PIECE
-from .text_boundaries import _METADATA_BOUNDARY, split_outside_brackets
+from .source_text import _join, _split, _sub
+from .text_boundaries import _METADATA_BOUNDARY, _trim_clause_tail, split_outside_brackets
 
 _COUNT_WORDS = {
     word: number
@@ -385,7 +386,7 @@ def analyze_course_lists(
             while cursor < len(text) and text[cursor] == " ":
                 cursor += 1
     pieces.append(text[cursor:])
-    broken = "".join(pieces)
+    broken = _join("", pieces)
     return CourseListAnalysis(
         source=text,
         text=broken,
@@ -434,7 +435,7 @@ def _enumerated_parts(analysis: CourseListAnalysis) -> list[str]:
         following = bounds[index + 1][0] if index + 1 < len(bounds) else None
         within = index == 0 or start in analysis.item_starts or following in analysis.list_starts
         if within:
-            parts.extend(_THENCE.split(part))
+            parts.extend(_split(_THENCE, part))
         else:
             parts.append(part)
     return parts
@@ -506,9 +507,9 @@ def split_call_fragments(
     if analysis.item_starts:
         parts = _enumerated_parts(analysis)
     elif _NUMBERED_LINE.search(text):
-        parts = _NUMBERED_SPLIT.split(text)
+        parts = _split(_NUMBERED_SPLIT, text)
     elif _THENCE.search(text):
-        parts = _split_header_led_parts(_THENCE.split(text))
+        parts = _split_header_led_parts(_split(_THENCE, text))
     else:
         parts = split_outside_brackets(text)
 
@@ -522,7 +523,7 @@ def split_call_fragments(
             calls.append(CallFragment(cleaned, preamble=True))
             continue
 
-        cleaned = re.sub(r"^(?:\(\d+\)|\([A-Za-z]\)|\d+[.)])\s+", "", cleaned)
+        cleaned = _sub(r"^(?:\(\d+\)|\([A-Za-z]\)|\d+[.)])\s+", "", cleaned)
 
         # Truncate at metadata section boundaries (e.g., "THE ABOVE DESCRIBED",
         # "CONTAINING", "BEING the same").  The pattern is sentence-boundary
@@ -531,12 +532,12 @@ def split_call_fragments(
         if boundary:
             cleaned = cleaned[: boundary.start()]
 
-        cleaned = re.sub(r"[;,\.\s]+$", "", cleaned)
+        cleaned = _trim_clause_tail(cleaned)
 
         if cleaned and calls and not calls[-1].preamble and PASSING_PIECE.match(cleaned):
             # A ';'-separated passing call belongs to the course before it; with no
             # course before it, it stays a fragment of its own and fails closed.
-            calls[-1] = CallFragment(f"{calls[-1].text}; {cleaned}")
+            calls[-1] = CallFragment(calls[-1].text + "; " + cleaned)
         elif cleaned:
             calls.append(CallFragment(cleaned))
 

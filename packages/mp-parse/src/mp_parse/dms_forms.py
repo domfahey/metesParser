@@ -9,6 +9,7 @@ from mp_bearing import (
     COMPASS_POINTS,
     QUADRANT_PATTERN,
     bearing_to_azimuth,
+    dms,
     due_cardinal_to_azimuth,
     parse_packed_dms,
 )
@@ -18,32 +19,24 @@ from .metadata import read_course_length
 from .normalizer import standardize_cardinal_directions
 from .units import normalize_unit_token
 
+# Keep existing parser aliases for the shared bearing grammar.
+PACKED_DMS_PATTERN = dms.PACKED_DMS_PATTERN
+_MARK_END = dms.MARK_END
+_DEG_MARK = dms.DEGREE_MARK
+_MIN_MARK = dms.MINUTE_MARK
+_SEC_MARK = dms.SECOND_MARK
+_COMMA_WORD_DMS = dms.COMMA_WORD_DMS
+_COMPACT_DMS_BEARING = dms.COMPACT_DMS_BEARING
+_HYPHEN_MARKED_DMS_BEARING = dms.HYPHEN_MARKED_DMS_BEARING
+_MARKED_DMS_BEARING = dms.MARKED_DMS_BEARING
+
 _CARDINAL_ONLY_PATTERN = re.compile(
     r"(north|south|east|west|northeast|northwest|southeast|southwest|NE|NW|SE|SW)(?:erly|wardly)?",
     re.IGNORECASE,
 )
 
-# A decimal with a degree sign is read as packed DD.MM[SS[.s]] only when it has two
-# decimals (minutes) or four or more (minutes, seconds, decimal seconds): "N 46.1631\u00b0 E"
-# = 46\u00b016'31" (bug #43 tests pin these forms; no sample deed uses them). A one- or
-# three-decimal value ("N 45.5\u00b0 E") cannot be minutes/seconds and may be decimal
-# degrees, so it is never converted: azimuth stays None with
-# AMBIGUOUS_DECIMAL_DEGREES_NOTE.
-PACKED_DMS_PATTERN = re.compile(
-    r"(N|S)\s+(\d{1,3}\.\d+)\u00b0\s*(E|W)",
-    re.IGNORECASE,
-)
-
 AMBIGUOUS_DECIMAL_DEGREES_NOTE = "incomplete bearing - ambiguous decimal degrees"
 _AMBIGUOUS_DECIMAL_DEGREES = re.compile(r"(?:N|S)\s+\d{1,3}\.(?:\d|\d{3})\u00b0\s*(?:E|W)", re.I)
-
-
-_COMPACT_DMS_BEARING = re.compile(
-    r"\b([NS])\s*(\d{1,3})\s*(?:-|d\b|d(?=\d)|deg\.?|degrees?)\s*"
-    r"(?:(\d{1,2})\s*(?:-|m\b|m(?=\d)|min\.?|minutes?)\s*)?"
-    r"(?:(\d{1,2}(?:\.\d+)?)\s*(s\b|sec\.?|seconds?)?\s*)?([EW])\b",
-    re.IGNORECASE,
-)
 
 
 # A number group right after an identifier word ("Lot N 12-3 E", "Route N 9-1 E")
@@ -95,32 +88,12 @@ def _expand_compact_dms(text: str) -> str:
             _ends_with(_DASHED_LABEL_BEFORE, text, m.start())
         ):
             return m.group(0)
-        minute_value, second_value = m.group(3), m.group(4)
-        if minute_value is None and second_value is not None and m.group(5) is None:
-            # Two parts ("N 45-30 E", "N 45d 30 E"): the trailing number is minutes,
-            # unless an explicit seconds marker says otherwise.
-            minute_value, second_value = second_value, None
+        minute_value, second_value = dms.compact_dms_parts(m)
         minutes = f"{minute_value}'" if minute_value else ""
         seconds = f'{second_value}"' if second_value else ""
         return f"{m.group(1).upper()} {m.group(2)}\u00b0{minutes}{seconds} {m.group(6).upper()}"
 
     return _COMPACT_DMS_BEARING.sub(_repl, text)
-
-
-# Every degree/minute/second marker may be combined with any other (``North 34 degrees
-# 02' 00" West``). Each number must carry its own marker, so a unit is never guessed.
-# A marker may run straight into the closing cardinal (``North 45\u00b030'East``) but
-# never into another word.
-_MARK_END = r"(?!(?!(?:East|West|E|W)\b)[a-z])"
-_DEG_MARK = rf"(?:\u00b0|\u00ba|\u02da|degrees?|deg\.?|d){_MARK_END}"
-_MIN_MARK = rf"(?:'|\u2019|\u2032|minutes?|min\.?|m){_MARK_END}"
-_SEC_MARK = rf"(?:\"|\u2033|\u201d|''|\u2019\u2019|seconds?|sec\.?|s){_MARK_END}"
-_MARKED_DMS_BEARING = re.compile(
-    rf"\b(N|S|North|South)\.?\s*(\d{{1,3}})\s*{_DEG_MARK}\s*"
-    rf"(?:(\d{{1,2}})\s*{_MIN_MARK}\s*)?"
-    rf"(?:(\d{{1,2}}(?:\.\d+)?)\s*{_SEC_MARK}\s*)?(E|W|East|West)\b",
-    re.IGNORECASE,
-)
 
 
 def _expand_marked_dms(text: str) -> str:
@@ -134,16 +107,6 @@ def _expand_marked_dms(text: str) -> str:
         )
 
     return _MARKED_DMS_BEARING.sub(_repl, text)
-
-
-# A hyphen between degrees and minutes with marked minutes/seconds: ``N 45-30' 15" E``,
-# ``N 45-30'-15" E``, ``S 10-15' W``. The minute mark makes the hyphen a degree
-# separator; a number group after an identifier word ("Lot N 12-3' E") stays a label.
-_HYPHEN_MARKED_DMS_BEARING = re.compile(
-    r"\b([NS])\.?\s*(\d{1,3})\s*-\s*(\d{1,2})\s*(?:'|\u2019|\u2032)\s*-?\s*"
-    r"(?:(\d{1,2}(?:\.\d+)?)\s*(?:\"|\u2033|\u201d|''|\u2019\u2019)\s*)?([EW])\b",
-    re.IGNORECASE,
-)
 
 
 def _expand_hyphen_marked_dms(text: str) -> str:
@@ -183,15 +146,6 @@ def _expand_curve_labels(text: str) -> str:
     for pattern, words in _CURVE_LABEL_PATTERNS:
         text = pattern.sub(words, text)
     return text
-
-
-# "North 29 degrees, 23 minutes, 50 seconds West", "North 71 degrees 54 minutes, 20 seconds
-# West": commas between a word bearing's parts.
-_COMMA_WORD_DMS = re.compile(
-    r"\b(North|South)\s+(\d{1,3})\s+degrees?\s*,?\s*(\d{1,2})\s+minutes?\s*,?\s*"
-    r"(?:(?:and\s+)?(\d{1,2}(?:\.\d+)?)\s+seconds?\s*,?\s*)?(East|West)\b",
-    re.IGNORECASE,
-)
 
 
 def _expand_comma_word_dms(text: str) -> str:
@@ -326,7 +280,7 @@ def extract_direction(text: str, *, strict: bool = True) -> str:
         cardinal1 = packed_match.group(1).upper()
         packed_value = float(packed_match.group(2))
         cardinal2 = packed_match.group(3).upper()
-        if len(packed_match.group(2).split(".")[1]) in (1, 3):
+        if dms.is_ambiguous_packed_dms(packed_match.group(2)):
             return packed_match.group(0)  # ambiguous decimal degrees: never converted
         try:
             decimal_degrees = parse_packed_dms(packed_value)

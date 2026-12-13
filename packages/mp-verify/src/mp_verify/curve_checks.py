@@ -6,14 +6,22 @@ import math
 from collections.abc import Callable, Mapping
 
 from mp_bearing import (
+    CURVE_ELEMENT_TOLERANCE_FT,
     arc_length_tolerance_ft,
     bearing_difference_uncertainty_rad,
+    bearing_to_azimuth,
     chord_length_tolerance_ft,
     deflection_chord_tolerance_ft,
     tangent_chord_deflection,
     tangent_chord_tolerance_deg,
 )
-from mp_models import CheckResult, DeedCall
+from mp_models import (
+    RADIUS_CONFLICT_NOTE_PREFIX,
+    UNREAD_CHORD_BEARING_NOTE_PREFIX,
+    CheckResult,
+    DeedCall,
+    split_notes,
+)
 
 from .tangents import (
     chord_is_feasible,
@@ -23,6 +31,13 @@ from .tangents import (
     radial_implied_tangent,
     radial_tangent_in,
     stated_sweep_with_error,
+)
+
+_UNREAD_RADIAL_BEARING_NOTE_PREFIX = "radial bearing not read: "
+_CURVE_EVIDENCE_NOTE_PREFIXES = (
+    RADIUS_CONFLICT_NOTE_PREFIX,
+    UNREAD_CHORD_BEARING_NOTE_PREFIX,
+    _UNREAD_RADIAL_BEARING_NOTE_PREFIX,
 )
 
 
@@ -175,6 +190,13 @@ def radial_tangent_issue(call: DeedCall) -> str | None:
     return None
 
 
+def curve_evidence_notes(call: DeedCall) -> list[str]:
+    """Contradictory or unreadable curve evidence preserved in the calls' notes."""
+    return [
+        note for note in split_notes(call.notes) if note.startswith(_CURVE_EVIDENCE_NOTE_PREFIXES)
+    ]
+
+
 def _check_single_curve_consistency(
     index: int,
     call: DeedCall,
@@ -182,8 +204,18 @@ def _check_single_curve_consistency(
     tangent_chord_fn: Callable[[DeedCall], str | None],
 ) -> list[str]:
     """Validate circular curve element consistency for a single course."""
+    prefix = f"Course {call.course}: "
+    evidence = curve_evidence_notes(call)
+    warnings = [prefix + note for note in evidence]
+    if (
+        call.is_curve()
+        and call.radial_bearing is not None
+        and bearing_to_azimuth(call.radial_bearing) is None
+        and not any(note.startswith(_UNREAD_RADIAL_BEARING_NOTE_PREFIX) for note in evidence)
+    ):
+        warnings.append(f"{prefix}unparseable radial bearing {call.radial_bearing!r}")
     if not call.is_curve() or is_spiral(call) or call.radius_ft is None:
-        return []
+        return warnings
 
     def _tangent_issue() -> str | None:
         if tangent_issues is not None and index in tangent_issues:
@@ -191,12 +223,10 @@ def _check_single_curve_consistency(
         return tangent_chord_fn(call)
 
     delta_deg, delta_error_rad = stated_sweep_with_error(call)
-    warnings: list[str] = []
-
     if call.delta_deg is None:
         if delta_deg is not None:
             if delta_deg > 360.0:
-                return [f"Course {call.course}: arc length exceeds full circle"]
+                return [*warnings, prefix + "arc length exceeds full circle"]
         else:
             if not chord_is_feasible(call):
                 assert call.chord_length_ft is not None
@@ -212,19 +242,43 @@ def _check_single_curve_consistency(
     assert delta_deg is not None
     delta_rad = math.radians(delta_deg)
     expected_arc = call.radius_ft * delta_rad
+    expected_chord = 2 * call.radius_ft * math.sin(delta_rad / 2)
+    chord_tolerance = chord_length_tolerance_ft(call.radius_ft, delta_deg, delta_error_rad)
+    arc_tolerance = arc_length_tolerance_ft(call.radius_ft, delta_deg)
+    stated_arc = call.arc_length_ft
 
-    if call.arc_length_ft is not None and call.delta_deg is not None:
-        arc_diff = abs(call.arc_length_ft - expected_arc)
-        if arc_diff > arc_length_tolerance_ft(call.radius_ft, delta_deg):
+    if (
+        stated_arc is not None
+        and call.delta_deg is not None
+        and abs(stated_arc - expected_arc) > arc_tolerance
+    ):
+        warnings.append(
+            f"{prefix}arc length inconsistency "
+            f"(given: {stated_arc:.2f}, expected: {expected_arc:.2f})"
+        )
+    elif call.distance_ft is not None and delta_deg > 0:
+        # The generic distance may store the stated arc or the calculated arc.
+        # Independent rounding of the latter follows the radius and delta.
+        fits_stated_arc = (
+            stated_arc is not None
+            and abs(call.distance_ft - stated_arc) <= CURVE_ELEMENT_TOLERANCE_FT
+        )
+        fits_calculated_arc = (
+            call.delta_deg is not None and abs(call.distance_ft - expected_arc) <= arc_tolerance
+        )
+        fits_legacy_chord = (
+            call.chord_bearing is not None or call.chord_length_ft is not None
+        ) and abs(call.distance_ft - expected_chord) <= chord_tolerance
+        if not (fits_stated_arc or fits_calculated_arc or fits_legacy_chord):
+            reference = stated_arc if stated_arc is not None else expected_arc
             warnings.append(
-                f"Course {call.course}: arc length inconsistency "
-                f"(given: {call.arc_length_ft:.2f}, expected: {expected_arc:.2f})"
+                f"{prefix}curve course distance inconsistency "
+                f"(given: {call.distance_ft:.2f}, expected: {reference:.2f})"
             )
 
-    expected_chord = 2 * call.radius_ft * math.sin(delta_rad / 2)
     if call.chord_length_ft is not None:
         chord_diff = abs(call.chord_length_ft - expected_chord)
-        if chord_diff > chord_length_tolerance_ft(call.radius_ft, delta_deg, delta_error_rad):
+        if chord_diff > chord_tolerance:
             warnings.append(
                 f"Course {call.course}: chord length inconsistency "
                 f"(given: {call.chord_length_ft:.2f}, expected: {expected_chord:.2f})"
@@ -249,9 +303,8 @@ def check_curve_consistency(
     are present, the implied delta is derived from arc/radius and used
     for consistency checks (including chord validation). A stated tangent
     azimuth with a chord bearing is cross-checked by ``tangent_chord_issue``.
-    Elements agree within the rounding of the stated values propagated through
-    the curve formulas (``mp_bearing`` tolerance helpers, shared with the plot
-    builder so verification and plotting accept the same curves).
+    Curve evidence in notes also participates in verification. The tolerances for
+    rounding through the curve formulas are shared with the plot builder.
 
     Args:
         calls: List of DeedCall objects.

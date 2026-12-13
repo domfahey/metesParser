@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import math
 import os
-import re
 import sys
 import tempfile
 import uuid
@@ -17,6 +16,12 @@ from typing import TYPE_CHECKING, Any
 import structlog
 import structlog.contextvars
 from mp_export import write_report
+from mp_export.csv_publication import (
+    csv_namespace_keys,
+    csv_publication,
+    is_csv_artifact,
+    raw_audit_stem,
+)
 from mp_ocr import (
     VALID_ESCALATION_POLICIES,
     EscalationPolicy,
@@ -32,6 +37,8 @@ if TYPE_CHECKING:
     from mp_models import AuditContext as PkgAuditContext
     from mp_models.plot import PlotGeometry, PlotPrimitive
     from mp_models.plot_request import PlotRequest
+
+    from .models import ClosureResult, Tract
 
 logger = structlog.get_logger(__name__)
 
@@ -50,6 +57,8 @@ _SUPPORTED_EXPORT_FORMATS: frozenset[str] = frozenset({"geojson", "review-handof
 class _ExtractOutcome:
     is_verified: bool
     manifest_closure: Any
+    tract_results: list[tuple[Tract, ClosureResult]]
+    roles_established: bool
     call_count: int
     written_paths: list[str]
     detailed: Any
@@ -168,21 +177,16 @@ def _atomic_write_text(path: Path, text: str) -> None:
 def _write_unverified_audit(
     audit_ctx: PkgAuditContext,
     output_csv: str,
-    command_logger: structlog.stdlib.BoundLogger,
-) -> None:
+) -> tuple[Path, Path]:
     """Write unverified audit sidecars at ``<stem>.audit.json`` and ``<stem>.audit.html``."""
     output_file = Path(output_csv)
-    raw_stem = output_file.stem if output_file.suffix.lower() == ".csv" else output_file.name
-    while raw_stem.endswith("_verified"):
-        raw_stem = raw_stem.removesuffix("_verified")
-    stem = raw_stem or "unverified"
+    stem = raw_audit_stem(output_file)
     audit_json_path = output_file.with_name(f"{stem}.audit.json")
     _atomic_write_text(audit_json_path, audit_ctx.model_dump_json(indent=2))
-    command_logger.info("Audit trail written", path=str(audit_json_path))
 
     audit_html_path = _require_safe_output_path(output_file.with_name(f"{stem}.audit.html"))
     write_report(audit_ctx, audit_html_path)
-    command_logger.info("Audit HTML report written", path=str(audit_html_path))
+    return audit_json_path, audit_html_path
 
 
 def aggregate_tract_closure(tract_results: list[tuple[Any, Any]]) -> Any:
@@ -304,10 +308,17 @@ def _publish_cli_csv(
         return True, written_paths
 
     command_logger.warning("Verification did not pass completely; exporting unverified CSV")
-    CSVBuilder.legal_description_to_csv(legal_desc, output)
+    destination = Path(output)
+    audit_paths = None
+    with csv_publication(destination, verified=False) as target:
+        CSVBuilder.legal_description_to_csv(legal_desc, str(target))
+        if pkg_audit_ctx is not None:
+            audit_paths = _write_unverified_audit(pkg_audit_ctx, str(target))
+    if audit_paths:
+        audit_json, audit_html = (destination.with_name(path.name) for path in audit_paths)
+        command_logger.info("Audit trail written", path=str(audit_json))
+        command_logger.info("Audit HTML report written", path=str(audit_html))
     command_logger.info("Exported unverified CSV")
-    if pkg_audit_ctx is not None:
-        _write_unverified_audit(pkg_audit_ctx, output, command_logger)
     return False, [output]
 
 
@@ -397,6 +408,7 @@ def _extract_and_publish(
         )
 
     calls_for_verify = legal_desc.all_calls if legal_desc.tracts else legal_desc.calls
+    tract_results: list[tuple[Tract, ClosureResult]] = []
 
     if isinstance(detailed.closure, tuple):
         closure_list = [monolith_result(r) for r in detailed.closure]
@@ -407,11 +419,13 @@ def _extract_and_publish(
             for tract, tract_res in tract_results
         )
         _emit_closure_summary(summary, command_logger)
-        exportable = not role_review and any(
-            is_boundary_tract(tract.tract_type) and tract_res.is_fully_verified()
+        boundary_verification = [
+            tract_res.is_fully_verified()
             for tract, tract_res in tract_results
-        )
-        is_verified, written_paths = _publish_cli_csv(
+            if is_boundary_tract(tract.tract_type)
+        ]
+        exportable = not role_review and any(boundary_verification)
+        published_verified, written_paths = _publish_cli_csv(
             calls=calls_for_verify,
             closure_result=closure_list[0],
             output=output,
@@ -422,6 +436,7 @@ def _extract_and_publish(
             pkg_audit_ctx=detailed.audit_context,
             tract_results=tract_results,
         )
+        is_verified = published_verified and all(boundary_verification)
         manifest_closure = aggregate_tract_closure(tract_results)
     else:
         closure_result = monolith_result(detailed.closure)
@@ -443,6 +458,8 @@ def _extract_and_publish(
     return _ExtractOutcome(
         is_verified=is_verified,
         manifest_closure=manifest_closure,
+        tract_results=tract_results,
+        roles_established=not role_review,
         call_count=len(calls_for_verify),
         written_paths=written_paths,
         detailed=detailed,
@@ -941,17 +958,6 @@ def _discover_batch_pdfs(inputs: list[str]) -> list[Path]:
     return discovered
 
 
-_BATCH_DERIVED_SUFFIX_RE = re.compile(r"(?:_verified(?:_tract\d+)?)+$", re.IGNORECASE)
-
-
-def _batch_namespace_keys(stem: str) -> tuple[str, str]:
-    """Return case-insensitive ``(exact_key, family_key)`` for a candidate CSV stem."""
-    stripped = _BATCH_DERIVED_SUFFIX_RE.sub("", stem)
-    family_key = (stripped or "unverified").casefold()
-    exact_key = stem.casefold()
-    return exact_key, family_key
-
-
 def _assign_batch_csv_names(pdf_files: list[Path]) -> list[tuple[Path, str]]:
     """Assign collision-free CSV filenames under ``output_dir`` for a batch of PDFs."""
     stem_counts: dict[str, int] = {}
@@ -968,16 +974,62 @@ def _assign_batch_csv_names(pdf_files: list[Path]) -> list[tuple[Path, str]]:
             parent_label = pdf_file.parent.name or "root"
             base = f"{parent_label}_{pdf_file.stem}"
         candidate_stem = base
-        exact_key, family_key = _batch_namespace_keys(candidate_stem)
+        exact_key, family_key = csv_namespace_keys(candidate_stem)
         counter = 2
         while exact_key in used_keys or family_key in used_keys:
             candidate_stem = f"{base}_{counter}"
-            exact_key, family_key = _batch_namespace_keys(candidate_stem)
+            exact_key, family_key = csv_namespace_keys(candidate_stem)
             counter += 1
         used_keys.add(exact_key)
         used_keys.add(family_key)
         assigned.append((pdf_file, f"{candidate_stem}.csv"))
     return assigned
+
+
+def _batch_verification(outcome: _ExtractOutcome) -> dict[str, Any]:
+    """Report the required boundary tracts and preserve non-boundary review details."""
+    from mp_models import is_boundary_tract
+
+    closure = outcome.manifest_closure
+    tract_reports = []
+    boundary_results = []
+    for tract, result in outcome.tract_results:
+        if is_boundary_tract(tract.tract_type):
+            boundary_results.append((tract, result))
+            verified = outcome.roles_established and result.is_fully_verified()
+            status = "verified" if verified else "unverified"
+        else:
+            status = "non_boundary"
+        tract_reports.append(
+            {
+                "label": tract.label,
+                "type": tract.tract_type.value,
+                "status": status,
+                "misclosure_ft": result.misclosure_ft if result.misclosure_available else None,
+                "call_count": len(tract.calls),
+                "warnings": list(result.warnings),
+                "failed_checks": [
+                    check.model_dump(mode="json")
+                    for check in result.checks
+                    if check.status in {"failed", "blocked"}
+                ],
+            }
+        )
+
+    if boundary_results and len(boundary_results) < len(outcome.tract_results):
+        closure = aggregate_tract_closure(boundary_results)
+    warnings = list(closure.warnings)
+    warnings.extend(
+        f"{check.name} {check.status}: {check.detail}"
+        for check in closure.checks
+        if check.status in {"failed", "blocked"} and check.detail not in warnings
+    )
+    return {
+        "status": "verified" if outcome.is_verified else "unverified",
+        "misclosure_ft": closure.misclosure_ft if closure.misclosure_available else None,
+        "warnings": warnings,
+        "tracts": tract_reports,
+    }
 
 
 def batch_command(
@@ -1026,10 +1078,21 @@ def batch_command(
     summary_path = Path(summary_json) if summary_json else out_dir / "batch-summary.json"
     try:
         summary_path = _require_safe_output_path(summary_path)
-    except ValueError as exc:
+        # On case-insensitive volumes, resolve() can retain two spellings of one file.
+        if summary_path.exists() and any(summary_path.samefile(pdf) for pdf in pdf_files):
+            raise ValueError("Batch summary would replace an input PDF")
+        out_dir.mkdir(parents=True, exist_ok=True)
+        if (
+            summary_path.parent.exists()
+            and summary_path.parent.samefile(out_dir)
+            and any(
+                is_csv_artifact(Path(csv_name), summary_path.name) for _, csv_name in assigned_pairs
+            )
+        ):
+            raise ValueError("Batch summary would replace a deed output")
+    except (OSError, ValueError) as exc:
         logger.error("Refusing unsafe batch summary path", path=str(summary_path), error=str(exc))
         sys.exit(1)
-    out_dir.mkdir(parents=True, exist_ok=True)
 
     entries: list[dict[str, Any]] = []
     stopped_early = False
@@ -1061,17 +1124,14 @@ def batch_command(
                 skip_llm_normalize=skip_llm_normalize,
                 triage_primary_pages=triage_primary_pages,
             )
-            mc = outcome.manifest_closure
             entries.append(
                 {
                     "input_pdf": str(pdf_file),
-                    "status": "verified" if outcome.is_verified else "unverified",
-                    "misclosure_ft": mc.misclosure_ft if mc.misclosure_available else None,
+                    **_batch_verification(outcome),
                     "call_count": outcome.call_count,
                     "output_csv": outcome.written_paths[0],
                     "output_files": outcome.written_paths,
                     "source_review_status": "unreviewed",
-                    "warnings": list(mc.warnings),
                 }
             )
         except Exception as exc:
@@ -1087,6 +1147,7 @@ def batch_command(
                     "output_files": [],
                     "source_review_status": "unreviewed",
                     "warnings": [],
+                    "tracts": [],
                 }
             )
             if not continue_on_error:

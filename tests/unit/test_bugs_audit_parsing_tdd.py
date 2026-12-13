@@ -61,7 +61,7 @@ def test_wrapped_numbered_call_keeps_its_continuation(extract_calls) -> None:
     )
     calls = extract_calls(text)
     assert len(calls) == 2
-    assert calls[0].along.casefold() == "the north boundary"
+    assert calls[0].along == "the north\nboundary"
     assert calls[0].to == "an iron pin"
 
 

@@ -227,6 +227,10 @@ def test_extract_command_errors_on_processing_failure(monkeypatch, tmp_path):
 
 
 def test_extract_command_exports_unverified_csv(monkeypatch, tmp_path):
+    from pathlib import Path
+
+    from metesparser.csv_builder import CSVBuilder
+
     pdf = tmp_path / "deed.pdf"
     pdf.write_text("pdf")
     output = tmp_path / "out.csv"
@@ -257,16 +261,20 @@ def test_extract_command_exports_unverified_csv(monkeypatch, tmp_path):
         "metesparser.closure_checker.ClosureChecker.get_closure_summary",
         lambda result, **kwargs: "UNVERIFIED",
     )
-    monkeypatch.setattr(
-        "metesparser.csv_builder.CSVBuilder.legal_description_to_csv",
-        lambda legal_description, output_path: export_calls.append(
-            (legal_description, output_path)
-        ),
-    )
+    writer = CSVBuilder.legal_description_to_csv
+
+    def record_export(legal_description, output_path):
+        export_calls.append((legal_description, Path(output_path).name))
+        writer(legal_description, output_path)
+
+    monkeypatch.setattr(CSVBuilder, "legal_description_to_csv", record_export)
 
     cli.extract_command(str(pdf), output=str(output))
 
-    assert export_calls == [(legal_desc, str(output))]
+    assert export_calls == [(legal_desc, output.name)]
+    assert CSVBuilder.csv_to_calls(str(output)) == legal_desc.calls
+    assert output.with_suffix(".metadata.txt").is_file()
+    assert not (tmp_path / "out_verified.csv").exists()
 
 
 def test_verify_command_success_and_failure(monkeypatch, tmp_path):
@@ -1170,7 +1178,6 @@ class TestExtractAuditAndEscalationFlags:
     ):
         from datetime import UTC, datetime
 
-        import structlog
         from mp_models import AuditContext as PkgAuditContext
         from mp_models import RunMetadata
 
@@ -1185,7 +1192,7 @@ class TestExtractAuditAndEscalationFlags:
                 parser_version="2.0.0",
             )
         )
-        cli._write_unverified_audit(ctx, str(tmp_path / output_name), structlog.get_logger())
+        cli._write_unverified_audit(ctx, str(tmp_path / output_name))
         assert (tmp_path / f"{expected_prefix}.audit.json").exists()
         assert (tmp_path / f"{expected_prefix}.audit.html").exists()
 

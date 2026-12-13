@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import re
 import statistics
 
 from mp_models import CheckResult, DeedCall, Point
 
 from .tangents import (
+    course_length_ft,
     entry_azimuth,
     exit_azimuth,
     has_determined_direction,
@@ -112,6 +114,21 @@ def check_interior_angles(calls: list[DeedCall], coordinates: list[Point]) -> bo
     return abs(abs(actual_sum) - 360.0) < 5.0
 
 
+_HYPHENATED_WORD_WRAP = re.compile(r"(?<=[^\W\d_])-[^\S\r\n]*[\r\n]+[^\S\r\n]*(?=[^\W\d_])")
+
+
+def continuing_line_indices(calls: list[DeedCall]) -> list[int]:
+    """Find continuing-line statements that have a preceding course to compare."""
+    indices = []
+    for i, call in enumerate(calls):
+        if i == 0 or not call.along:
+            continue
+        text = " ".join(_HYPHENATED_WORD_WRAP.sub("", call.along.lower()).split())
+        if "continuing" in text or "same line" in text:
+            indices.append(i)
+    return indices
+
+
 def check_parallelism(calls: list[DeedCall]) -> list[str]:
     """Check for parallel lines that should have matching bearings.
 
@@ -123,21 +140,18 @@ def check_parallelism(calls: list[DeedCall]) -> list[str]:
     """
     warnings: list[str] = []
 
-    for i, call in enumerate(calls):
-        if not call.along:
-            continue
-
-        if "continuing" in call.along.lower() or "same line" in call.along.lower():
-            prev_az = exit_azimuth(calls[i - 1]) if i > 0 else None
-            curr_az = entry_azimuth(call)
-            if prev_az is not None and curr_az is not None:
-                diff = abs(curr_az - prev_az) % 360.0
-                diff = min(diff, 360.0 - diff)
-                if not (diff < 1.0 or abs(diff - 180.0) < 1.0):
-                    warnings.append(
-                        f"Course {call.course}: 'continuing' line but bearing differs "
-                        f"from previous ({diff:.1f}\u00b0 difference)"
-                    )
+    for i in continuing_line_indices(calls):
+        call = calls[i]
+        prev_az = exit_azimuth(calls[i - 1])
+        curr_az = entry_azimuth(call)
+        if prev_az is not None and curr_az is not None:
+            diff = abs(curr_az - prev_az) % 360.0
+            diff = min(diff, 360.0 - diff)
+            if not (diff < 1.0 or abs(diff - 180.0) < 1.0):
+                warnings.append(
+                    f"Course {call.course}: 'continuing' line but bearing differs "
+                    f"from previous ({diff:.1f}\u00b0 difference)"
+                )
 
     return warnings
 
@@ -195,18 +209,7 @@ def check_distance_reasonableness(calls: list[DeedCall]) -> list[str]:
         List of warning messages.
     """
     # A course whose distance is not determined has no length to compare.
-    measured = [
-        (c, length)
-        for c in calls
-        if (
-            length := (
-                c.arc_length_ft
-                if c.is_curve() and c.arc_length_ft is not None and c.arc_length_ft > 0.0
-                else c.distance_ft
-            )
-        )
-        is not None
-    ]
+    measured = [(c, length) for c in calls if (length := course_length_ft(c)) is not None]
     if len(measured) < 2:
         return []
 

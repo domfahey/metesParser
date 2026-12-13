@@ -142,7 +142,12 @@ def test_verify_and_plot_position_the_same_non_tangent_cases(
         }
     )
     plotted, verified = _plot_end(call), _verify_end(call)
-    if not check_curve_consistency([call])[0]:
+    curve_consistent, warnings = check_curve_consistency([call])
+    if radial == "garbage":
+        # An independent chord can position the advisory plot despite the unread radial.
+        assert not curve_consistent
+        assert any("unparseable radial bearing" in warning for warning in warnings)
+    elif not curve_consistent:
         # Verification rejects contradictory radial/chord evidence; plot never draws it.
         assert plotted is None
         return

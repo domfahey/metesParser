@@ -40,6 +40,8 @@ from .metadata import (
     read_course_length,
     split_outside_brackets,
 )
+from .source_text import _split, _sub
+from .text_boundaries import _trim_clause_tail
 from .units import UNIT_TOKEN, VULGAR_FRACTIONS
 
 
@@ -597,8 +599,12 @@ def _record_spans(
     return spans
 
 
-@lru_cache(maxsize=4096)
 def _scan_record_calls(call_text: str) -> _RecordScan:
+    return _scan_normalized_record_calls(str(call_text))
+
+
+@lru_cache(maxsize=4096)
+def _scan_normalized_record_calls(call_text: str) -> _RecordScan:
     """Identify the record calls of one course fragment before anything is read from it.
 
     Bracketed groups are found nested-aware: a record group (``_group_role``) is
@@ -726,7 +732,7 @@ def _course_segments(call_text: str) -> list[str]:
     """Cut a fragment at ';' and at a later THENCE into its candidate course segments."""
     pieces: list[str] = []
     for chunk in split_outside_brackets(call_text):
-        pieces.extend(_THENCE_SEPARATOR.split(chunk))
+        pieces.extend(_split(_THENCE_SEPARATOR, chunk))
     return [piece.strip() for piece in pieces if piece.strip()]
 
 
@@ -893,4 +899,4 @@ def _adjoiner_wording(along: str, course_direction: str, records: tuple[str, ...
             position = located.find(course_direction, position + 1)
         if position >= 0:
             along = _blank(along, position, position + len(course_direction))
-    return re.sub(r"\s{2,}", " ", along).strip(" ,;.")
+    return _trim_clause_tail(_sub(r"\s{2,}", " ", along).lstrip(" ,;."))

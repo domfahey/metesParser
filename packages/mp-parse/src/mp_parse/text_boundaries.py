@@ -6,6 +6,8 @@ import re
 from bisect import bisect_right
 from collections.abc import Iterator
 
+from .source_text import _SourceText
+
 # Sentence-boundary markers where the legal description ends and post-description
 # metadata begins.  The pattern requires ". " before the keyword so that phrases
 # embedded *within* a call (e.g., "subject to easement rights") are not matched.
@@ -148,6 +150,25 @@ def _in_spans(spans: tuple[list[int], list[int]], position: int) -> bool:
     return index >= 0 and position < ends[index]
 
 
+def _is_lexical_period(text: str, index: int) -> bool:
+    """Recognize a period belonging to original wording, including expanded abbreviations."""
+    if isinstance(text, _SourceText) and (origin := text.origins[index]) is not None:
+        start, end = origin
+        if end == start + 1 and text.source[start] == ".":
+            return is_abbreviation_period(text.source, start)
+    return is_abbreviation_period(text, index)
+
+
+def _trim_clause_tail(text: str) -> str:
+    """Trim separators at a course boundary while retaining an abbreviation's period."""
+    end = len(text)
+    while end and ((char := text[end - 1]).isspace() or char in ",;."):
+        if char == "." and _is_lexical_period(text, end - 1):
+            break
+        end -= 1
+    return text[:end]
+
+
 def _before_clause_delimiter(text: str) -> str:
     """Trim a call at sentence punctuation without splitting decimals or abbreviations.
 
@@ -157,8 +178,11 @@ def _before_clause_delimiter(text: str) -> str:
     """
     bracketed: tuple[list[int], list[int]] | None = None
     for match in re.finditer(r"[;.]", text):
-        if match.group() == "." and not breaks_at_period(text, match.start()):
-            continue
+        if match.group() == ".":
+            if not breaks_at_period(text, match.start()):
+                continue
+            if _BLANK_REST.match(text, match.end()) and _is_lexical_period(text, match.start()):
+                continue
         if match.group() == ";":
             if bracketed is None:
                 bracketed = _closed_bracket_spans(text)

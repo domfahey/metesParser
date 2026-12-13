@@ -11,7 +11,7 @@ from mp_verify.plot import prepare_plot
 
 from metesparser import cli
 from metesparser.csv_builder import CSVBuilder
-from metesparser.models import DeedCall, LegalDescription
+from metesparser.models import DeedCall, LegalDescription, Tract, TractType
 
 pytestmark = pytest.mark.usefixtures("isolate_logging_state")
 
@@ -549,6 +549,75 @@ class TestBatchCommand:
         assert summary["total_processed"] == 1
         assert summary["counts"] == {"verified": 0, "unverified": 0, "error": 1}
 
+    @pytest.mark.parametrize(
+        "second_type, expected_status",
+        [
+            (TractType.MAIN, "unverified"),
+            (TractType.ADDITION, "unverified"),
+            (TractType.EASEMENT, "verified"),
+            (TractType.EXCEPTION, "verified"),
+        ],
+    )
+    def test_batch_status_requires_all_boundary_tracts_to_verify(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        second_type: TractType,
+        expected_status: str,
+    ) -> None:
+        deed = tmp_path / "tracts.pdf"
+        deed.write_bytes(b"%PDF-1.4\n")
+        first = _closed_square_calls()
+        second = _closed_square_calls()
+        second[-1] = second[-1].model_copy(update={"distance_ft": 99.0})
+        desc = LegalDescription(
+            source_doc=deed.name,
+            calls=first + second,
+            tracts=[
+                Tract(
+                    label="Tract 1", tract_type=TractType.MAIN, role_basis="heading", calls=first
+                ),
+                Tract(label="Tract 2", tract_type=second_type, role_basis="heading", calls=second),
+            ],
+        )
+        self._mock_pipeline(monkeypatch, {deed.name: desc})
+
+        out = tmp_path / "out"
+        cli.batch_command([str(deed)], str(out))
+
+        summary = json.loads((out / "batch-summary.json").read_text(encoding="utf-8"))
+        item = summary["items"][0]
+        assert item["status"] == expected_status
+        assert summary["counts"] == {
+            "verified": int(expected_status == "verified"),
+            "unverified": int(expected_status == "unverified"),
+            "error": 0,
+        }
+        good, bad = item["tracts"]
+        assert good["label"] == "Tract 1" and good["status"] == "verified"
+        assert good["failed_checks"] == []
+        assert bad["label"] == "Tract 2" and bad["type"] == second_type.value
+        assert bad["misclosure_ft"] == pytest.approx(1.0)
+        assert any(
+            c["name"] == "traverse_closure" and c["status"] == "failed"
+            for c in bad["failed_checks"]
+        )
+        if expected_status == "unverified":
+            assert bad["status"] == "unverified"
+            assert bad["warnings"] == []
+            assert any(
+                "Tract 2" in warning and "traverse_closure" in warning
+                for warning in item["warnings"]
+            )
+            assert item["misclosure_ft"] == pytest.approx(1.0)
+        else:
+            assert bad["status"] == "non_boundary"
+            assert item["warnings"] == []
+            assert item["misclosure_ft"] == pytest.approx(0.0, abs=1e-8)
+        assert [Path(path).name for path in item["output_files"]] == ["tracts_verified_tract1.csv"]
+        assert (out / "tracts_verified_tract1.csv").exists()
+        assert not (out / "tracts_verified_tract2.csv").exists()
+
     def test_batch_deduplicates_colliding_basenames_and_exits_zero_without_errors(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
@@ -857,7 +926,7 @@ class TestBatchCommand:
         html_real.write_text("keep", encoding="utf-8")
         (tmp_path / "deed.audit.html").symlink_to(html_real)
         with pytest.raises(ValueError, match="Refusing symlink output"):
-            cli._write_unverified_audit(audit_ctx, str(csv_out), cli.logger.bind())
+            cli._write_unverified_audit(audit_ctx, str(csv_out))
         assert html_real.read_text(encoding="utf-8") == "keep"
 
     def test_batch_audit_writes_sidecars(

@@ -188,7 +188,10 @@ def test_beginning_clause_calls_skips_bearing_work(monkeypatch, impl):
     monkeypatch.setattr(package_calls, "split_call_fragments", lambda text, **_: list(pieces))
     seen = _spy(monkeypatch, impl)
     skipped: list = []
-    calls = EXTRACT_CALLS[impl]("THENCE " + CURVE_TEXT, strict=False, skipped_courses=skipped)
+    # A skipped fragment can only be quoted verbatim when it occurs in the supplied source.
+    calls = EXTRACT_CALLS[impl](
+        f"THENCE {BEGINNING}; {CURVE_TEXT}", strict=False, skipped_courses=skipped
+    )
     assert len(calls) == 1
     # The forced BEGINNING piece is not a course and is recorded as skipped, not dropped.
     assert [s.source_excerpt for s in skipped] == [BEGINNING]

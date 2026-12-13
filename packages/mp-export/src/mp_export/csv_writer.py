@@ -17,6 +17,7 @@ from pathlib import Path
 import structlog
 from mp_models import (
     DESCRIPTION_ROLES_NOTE,
+    INDEFINITE_COURSE_NOTE,
     LEGACY_CURVE_NOTE,
     NON_BOUNDARY_NOTES,
     AuditContext,
@@ -42,6 +43,8 @@ from mp_models import (
 )
 from mp_verify.closure import skips_for_tract
 from pydantic import ValidationError, field_validator
+
+from .csv_publication import csv_publication
 
 logger = structlog.get_logger(__name__)
 
@@ -150,6 +153,9 @@ class _CSVDeedCallRow(StrictModel):
 
 def _call_to_row(call: DeedCall) -> dict[str, str]:
     """Convert a DeedCall to a CSV row dict matching FIELDNAMES schema."""
+    notes = call.notes or ""
+    if call.is_indefinite and INDEFINITE_COURSE_NOTE not in split_notes(notes):
+        notes = "; ".join(filter(None, (notes, INDEFINITE_COURSE_NOTE)))
     return {
         "course": str(call.course),
         "direction_text": call.direction_text,
@@ -179,7 +185,7 @@ def _call_to_row(call: DeedCall) -> dict[str, str]:
         "is_tie_in": "true" if call.is_tie_in else "false",
         "non_tangent": "true" if call.non_tangent else "false",
         "radial_bearing": call.radial_bearing or "",
-        "notes": call.notes or "",
+        "notes": notes,
         "curve_type": call.curve_type or "",
     }
 
@@ -499,6 +505,13 @@ def _validate_row(row: dict[str, str | None]) -> DeedCall:
     normalized_payload["is_meander"] = bool(csv_row.is_meander)
     normalized_payload["is_tie_in"] = bool(csv_row.is_tie_in)
     normalized_payload["non_tangent"] = bool(csv_row.non_tangent)
+    if INDEFINITE_COURSE_NOTE in (csv_row.notes or ""):
+        parts = split_notes(csv_row.notes)
+        if INDEFINITE_COURSE_NOTE in parts:
+            normalized_payload["is_indefinite"] = True
+            normalized_payload["notes"] = (
+                "; ".join(part for part in parts if part != INDEFINITE_COURSE_NOTE) or None
+            )
     call = DeedCall.model_validate(normalized_payload, strict=True)
     if "curve_type" in row or not call.is_curve() or LEGACY_CURVE_NOTE in (call.notes or ""):
         return call
@@ -946,11 +959,6 @@ def export_verified_csv(
         )
 
     output_file = Path(output_path)
-    verified_stem = (
-        output_file.stem
-        if output_file.stem.endswith("_verified")
-        else f"{output_file.stem}_verified"
-    )
     written_paths: list[Path] = []
 
     validated_tract_summaries: dict[int, ClosureResult] = {}
@@ -1021,74 +1029,49 @@ def export_verified_csv(
             update={"source_review_status": closure_result.source_review_status}
         )
 
-    if tract_results is not None:
-        for i, (tract, tract_result) in enumerate(tract_results, start=1):
-            if not _exportable(tract, tract_result):
-                logger.warning(
-                    "Skipping tract that is not an exportable verified boundary",
-                    tract=tract.label,
-                    tract_type=tract_kind(tract.tract_type),
-                    boundary=is_boundary_tract(tract.tract_type),
-                    misclosure_ft=(
-                        tract_result.misclosure_ft if tract_result.misclosure_available else None
-                    ),
-                    warnings_count=len(tract_result.warnings),
-                )
-                continue
-            tract_path = output_file.with_stem(f"{verified_stem}_tract{i}")
-            calls_to_csv(tract.calls, str(tract_path))
-            written_paths.append(tract_path)
-            logger.info("Verified tract CSV exported", path=str(tract_path), tract=tract.label)
-
-    else:
-        verified_path = output_file.with_stem(verified_stem)
-        metadata = _legal_desc_metadata(legal_desc) if legal_desc is not None else None
-        calls_to_csv(selected_single_calls, str(verified_path), metadata)
-        written_paths.append(verified_path)
-        logger.info("Verified CSV exported", path=str(verified_path))
-
-    summary_path = output_file.with_stem(verified_stem).with_suffix(".verification.txt")
     from mp_verify import get_closure_summary
 
-    if tract_results is not None:
-        summaries: list[str] = []
-        for idx, (tract, tract_result) in enumerate(tract_results):
-            if not _exportable(tract, tract_result):
-                continue
-            summaries.append(f"--- {tract.label} ---")
-            summaries.append(get_closure_summary(validated_tract_summaries.get(idx, tract_result)))
-            summaries.append("")
-        unverified = [(t, r) for t, r in tract_results if not _exportable(t, r)]
-        if unverified:
-            summaries.append("Not verified (no CSV written):")
-            for tract, tract_result in unverified:
-                reasons = _not_exported_reason(tract, tract_result)
-                summaries.append(
-                    f"{tract.label}: misclosure {_misclosure_text(tract_result)}; {reasons}"
+    with csv_publication(output_file, verified=True) as base:
+        if tract_results is None:
+            metadata = _legal_desc_metadata(legal_desc) if legal_desc is not None else None
+            calls_to_csv(selected_single_calls, str(base), metadata)
+            written_paths.append(output_file.with_name(base.name))
+            assert validated_single_summary is not None
+            summary = get_closure_summary(validated_single_summary)
+        else:
+            summaries: list[str] = []
+            omitted: list[str] = []
+            for idx, (tract, result) in enumerate(tract_results):
+                if idx not in validated_tract_summaries:
+                    reason = _not_exported_reason(tract, result)
+                    omitted.append(
+                        f"{tract.label}: misclosure {_misclosure_text(result)}; {reason}"
+                    )
+                    logger.warning("Skipping unverified tract", tract=tract.label, reason=reason)
+                    continue
+                path = base.with_stem(f"{base.stem}_tract{idx + 1}")
+                calls_to_csv(tract.calls, str(path))
+                written_paths.append(output_file.with_name(path.name))
+                summaries.extend(
+                    [
+                        f"--- {tract.label} ---",
+                        get_closure_summary(validated_tract_summaries[idx]),
+                        "",
+                    ]
                 )
-            summaries.append("")
-        with open(summary_path, "w", encoding="utf-8") as f:
-            f.write("\n".join(summaries))
-    else:
-        summary = get_closure_summary(
-            validated_single_summary if validated_single_summary is not None else closure_result
-        )
-        with open(summary_path, "w", encoding="utf-8") as f:
-            f.write(summary)
-    logger.info("Verification summary written", path=str(summary_path))
+            if omitted:
+                summaries.extend(["Not verified (no CSV written):", *omitted, ""])
+            summary = "\n".join(summaries)
 
-    if audit_context is not None:
-        audit_base = output_file.with_stem(verified_stem)
-        audit_json_path = audit_base.with_suffix(".audit.json")
+        base.with_suffix(".verification.txt").write_text(summary, encoding="utf-8")
+        if audit_context is not None:
+            from .audit_html import write_report
 
-        audit_json_path.write_text(audit_context.model_dump_json(indent=2), encoding="utf-8")
-        logger.info("Audit trail written", path=str(audit_json_path))
+            base.with_suffix(".audit.json").write_text(
+                audit_context.model_dump_json(indent=2), encoding="utf-8"
+            )
+            write_report(audit_context, base.with_suffix(".audit.html"))
 
-        from .audit_html import write_report
-
-        audit_html_path = audit_base.with_suffix(".audit.html")
-
-        write_report(audit_context, audit_html_path)
-        logger.info("Audit HTML report written", path=str(audit_html_path))
-
+    for path in written_paths:
+        logger.info("Verified CSV exported", path=str(path))
     return written_paths
