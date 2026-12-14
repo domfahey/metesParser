@@ -14,8 +14,8 @@ Start with the root [README](../README.md) for an overview and [AGENTS.md](../AG
 | [Chat Skill README](../plugins/metesparser-chat/README.md) | Standalone Claude chat Skill: setup and download guidance |
 | [METES_AND_BOUNDS_REFERENCE.md](METES_AND_BOUNDS_REFERENCE.md) | Reference on reading and parsing metes-and-bounds descriptions |
 | [bugs.md](bugs.md) | Bug tickets, code review rounds and known limitations |
-| [todos.md](todos.md) | Pydantic audit to-do checklist |
+| [todos.md](todos.md) | To-do checklists from the Pydantic audit and later audit backlogs |
 | [plans/](plans/README.md) | Implementation plans, design notes and acceptance handoffs (indexed) |
-| [implementation/](implementation/) | Evidence ledgers and independent review notes for completed work |
+| [implementation/](implementation/) | Evidence ledgers and independent review notes for completed work, including the December 2026 [bug audit](implementation/2026-12-13-audit-regressions.md) and [test signal audit](implementation/2026-12-13-test-signal-audit.md) |
 | [archive/](archive/) | Historical plans and extraction outputs; not current verified results |
 | [reference/](reference/) | Reference PDFs with Markdown conversions |
