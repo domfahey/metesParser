@@ -7,7 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Covers PRs #76–#89, merged after the v0.7.1 tag. Package versions are unchanged since 0.7.1.
+## [0.8.0] - 2026-12-14
+
+Versions: `metesparser` 0.8.0; `mp-parse`, `mp-verify`, `mp-export` and `mp-review` 3.0.0; `mp-ocr` 2.0.0; `mp-models` 2.1.0; `mp-bearing` 1.2.0; Claude plugin 3.0.0. The review engine is now 3.0.0 because verification results changed (#88), so reviews saved by the 2.0.0 engine inspect as stale and must be re-run. Covers PRs #76–#90.
 
 ### Added
 
@@ -356,7 +358,7 @@ Local implementation, browser and packaged-runtime results are recorded in the [
 - Call #2 extraction for 24 Pennbrook CANJ-115553 now correctly extracts "S 87°08' W" (267.12°)
 - Text parser now correctly processes bearings with seconds notation
 
-## [0.2.0] - 2024-10-13
+## [0.2.0] - 2025-10-14
 
 ### Added
 - Monument type classification system with 11 monument types
@@ -383,7 +385,7 @@ Local implementation, browser and packaged-runtime results are recorded in the [
 - Double normalization bug in `CallExtractor.extract_calls()`
 - Call splitting to handle THENCE, numbered, and semicolon-separated formats
 
-## [0.1.0] - 2024-10-12
+## [0.1.0] - 2025-10-12
 
 ### Added
 - Initial project structure following Python best practices
@@ -478,14 +480,14 @@ Update any code that reads CSV files to handle the new fields.
 **Testing**:
 Session-scoped fixtures may affect test timing. Use `pytest --cache-clear` if you encounter caching issues.
 
-[Unreleased]: https://github.com/domfahey/metesParser/compare/v0.7.1...HEAD
+## Version history notes
+
+Versions 0.0.1, 0.1.0, 0.3.0, 0.3.1 and 0.4.0 were never tagged, so they have no comparison links. The 0.1.0 and 0.2.0 dates follow the repository's first commits (2025-10-12 and 2025-10-14); the v0.2.0 tag was created later, on 2026-02-15. The 0.0.1 date predates the repository and cannot be checked against it.
+
+[Unreleased]: https://github.com/domfahey/metesParser/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/domfahey/metesParser/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/domfahey/metesParser/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/domfahey/metesParser/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/domfahey/metesParser/compare/v0.5.0...v0.6.0
-[0.5.0]: https://github.com/domfahey/metesParser/compare/v0.4.0...v0.5.0
-[0.4.0]: https://github.com/domfahey/metesParser/compare/v0.3.1...v0.4.0
-[0.3.1]: https://github.com/domfahey/metesParser/compare/v0.3.0...v0.3.1
-[0.3.0]: https://github.com/domfahey/metesParser/compare/v0.2.0...v0.3.0
-[0.2.0]: https://github.com/domfahey/metesParser/compare/v0.1.0...v0.2.0
-[0.1.0]: https://github.com/domfahey/metesParser/compare/v0.0.1...v0.1.0
-[0.0.1]: https://github.com/domfahey/metesParser/releases/tag/v0.0.1
+[0.5.0]: https://github.com/domfahey/metesParser/releases/tag/v0.5.0
+[0.2.0]: https://github.com/domfahey/metesParser/releases/tag/v0.2.0

@@ -10,7 +10,7 @@ Use deterministic code wherever possible, AI only where needed, and deterministi
 
 Versions are declared in each package's `pyproject.toml`. Test counts and coverage depend on the selected suite; consult the [workflow evidence](docs/implementation/2026-10-28-cowork-workflow-ledger.md) and [chat distribution validation](docs/implementation/2026-10-29-claude-chat-skill.md), not a fixed count in this guide.
 
-**Further reading:** [ARCHITECTURE.md](docs/ARCHITECTURE.md) (packages, data flow, module mapping) · [DEVELOPER_REFERENCE.md](docs/DEVELOPER_REFERENCE.md) (CLI commands, Makefile targets, CSV schema, units, feature table) · [API.md](docs/API.md) · [TESTING.md](docs/TESTING.md) · [CLAUDE_PLUGIN.md](docs/CLAUDE_PLUGIN.md) · [plugin README](plugins/metesparser/README.md) · [CONTRIBUTING.md](docs/CONTRIBUTING.md)
+**Further reading:** [ARCHITECTURE.md](docs/ARCHITECTURE.md) (packages, data flow, module mapping) · [DEVELOPER_REFERENCE.md](docs/DEVELOPER_REFERENCE.md) (CLI commands, Makefile targets, CSV schema, units, feature table) · [API.md](docs/API.md) · [TESTING.md](docs/TESTING.md) · [CLAUDE_PLUGIN.md](docs/CLAUDE_PLUGIN.md) · [plugin README](plugins/metesparser/README.md) · [CONTRIBUTING.md](docs/CONTRIBUTING.md) · [ADRs](docs/adr/README.md) (why key rules and defaults were chosen)
 
 ## Critical Architecture Principles
 
@@ -161,6 +161,9 @@ Bug history: missing `wardly` caused false negatives; missing abbreviations caus
 ## Environment Setup
 `.env` (copy from `.env.example`): `OPENAI_API_KEY`, `GEMINI_API_KEY`, or `OPENROUTER_API_KEY` per provider; optional `METESPARSER_LOG_LEVEL` (default `INFO`). Never commit secrets; guard API keys when scripting against the pipeline. Document basis of bearing, datum and source metadata alongside exported CSV.
 
+## Decision Records
+A pull request that changes an extraction, verification or export default, a data contract, the verified-export gate or package responsibilities adds an [architecture decision record](docs/adr/README.md). Supersede an accepted record with a new one rather than editing it.
+
 ## Git Workflow
 - Never push to `main` — use branches and PRs.
 - Run `make pre-commit` before committing on a clean tree. On a dirty tree it reformats unrelated files; run `make quality` and `make test` instead and fix only the files you changed.
@@ -182,8 +185,8 @@ Bug history: missing `wardly` caused false negatives; missing abbreviations caus
 ## Common Development Patterns
 
 ### Adding a New Verification Check
-1. Add function to `packages/mp-verify/src/mp_verify/checks.py`
-2. Call from `verify_closure()` in `closure.py` and add to warnings list
+1. Add the check function to the matching module in `packages/mp-verify/src/mp_verify/`: `course_checks.py` (angles, parallelism, reversals, distances, area), `curve_checks.py` or `intersection_checks.py`
+2. Call it from `closure_audit.py` (which `verify_closure()` runs) and collect its warnings, then add a `_build_*_check` helper and its entry in `build_verification_checks()` in `checks.py` so it reports a `CheckResult`
 3. Update `ClosureResult` model in `mp-models` if needed
 4. Write test in `packages/mp-verify/tests/` and `tests/unit/test_phase3_verification.py`
 5. No monolith edit needed: `closure_checker.py` is a facade over `mp_verify` (via `package_bridge.py`)
