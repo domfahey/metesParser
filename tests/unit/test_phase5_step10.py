@@ -29,16 +29,14 @@ class TestPipelineWiring:
         output_path = str(tmp_path / "test_output.csv")
         CSVBuilder.legal_description_to_csv(ld, output_path)
 
-        # Read metadata file
         metadata_path = tmp_path / "test_output.metadata.txt"
-        assert metadata_path.exists()
-        metadata_content = metadata_path.read_text()
-        assert "coordinate_system" in metadata_content
-        assert "fips_code" in metadata_content
-        assert "4204" in metadata_content
-        assert "PENNBROOK ESTATES" in metadata_content
-        assert "white oak" in metadata_content
-        assert "RESERVING mineral rights" in metadata_content
+        assert {
+            "coordinate_system: State Plane, Texas South Central Zone",
+            "fips_code: 4204",
+            "subdivision_ref: Lot 15, Block 3, PENNBROOK ESTATES",
+            "witness_trees: a white oak, 14 in dia, bears N 35° W",
+            "clauses: [reservation] RESERVING mineral rights",
+        } <= set(metadata_path.read_text(encoding="utf-8").splitlines())
 
     def test_metadata_without_new_fields(self, tmp_path: Path) -> None:
         """When new fields are None/empty, metadata file should still be valid."""
@@ -52,7 +50,8 @@ class TestPipelineWiring:
         CSVBuilder.legal_description_to_csv(ld, output_path)
 
         metadata_path = tmp_path / "test_basic.metadata.txt"
-        assert metadata_path.exists()
-        content = metadata_path.read_text()
-        # Should not crash, and should not contain "None" as text
-        assert "None" not in content
+        lines = metadata_path.read_text(encoding="utf-8").splitlines()
+        assert {line for line in lines if ": " in line} == {
+            "distance_unit: feet",
+            "stated_area_approximate: False",
+        }

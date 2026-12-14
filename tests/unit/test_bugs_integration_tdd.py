@@ -7,7 +7,7 @@ from types import ModuleType, SimpleNamespace
 from metesparser.closure_checker import ClosureChecker
 from metesparser.csv_builder import CSVBuilder
 from metesparser.llm_clients import OpenAIClient
-from metesparser.models import DeedCall
+from metesparser.models import DeedCall, Point
 from metesparser.pdf_processor import PDFProcessor
 
 
@@ -110,11 +110,15 @@ def test_compute_traverse_keeps_zero_delta_curve_call() -> None:
             delta_deg=0.0,
             arc_length_ft=0.0,
             chord_length_ft=0.0,
-        )
+        ),
+        DeedCall(
+            course=2, direction_text="East", bearing_azimuth_deg_from_north=90, distance_ft=25
+        ),
     ]
 
-    points = ClosureChecker.compute_traverse(calls)
-    assert len(points) == 2
+    start = Point(x=10, y=20)
+    points = ClosureChecker.compute_traverse(calls, start_point=start)
+    assert points == [start, Point(x=10, y=120), Point(x=35, y=120)]
 
 
 def test_pdf_processor_loads_prompts_when_filesystem_prompt_dir_missing(tmp_path: Path) -> None:

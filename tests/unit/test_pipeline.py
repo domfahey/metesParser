@@ -408,11 +408,14 @@ class TestPipelineRunDetailed:
 
         detailed = Pipeline(provider="openai", cache=False, audit=False).run_detailed(pdf_path)
         assert isinstance(detailed.closure, tuple)
-        assert all(not res.is_fully_verified() for res in detailed.closure)
-        assert all(
-            any(c.name == "description_roles_inferred" for c in res.checks)
-            for res in detailed.closure
-        )
+        assert [t.label for t, _ in detailed.tract_results] == ["Tract 1", "Tract 2"]
+        assert tuple(result for _, result in detailed.tract_results) == detailed.closure
+        for result in detailed.closure:
+            assert result.closure_passed
+            assert not result.is_fully_verified()
+            assert [c.status for c in result.checks if c.name == "description_roles_inferred"] == [
+                "blocked"
+            ]
 
     def test_run_detailed_custom_client_does_not_fabricate_openai_provider(
         self, tmp_path: Path

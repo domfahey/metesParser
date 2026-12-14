@@ -237,7 +237,10 @@ def test_manifest_last_retry_and_no_overwrite(setup, tmp_path, monkeypatch):
     assert publish_delivery(bundle, revision, changed, tmp_path / "deliveries")["status"] == "error"
 
 
-def _placed_case(tmp_path):
+def _placed_case(
+    tmp_path, *, crs="EPSG:3857", origin=(1000.0, 2000.0), rotation=30.0, far_context=None
+):
+    """A 100 by 50 ft parcel with a 25 ft semicircle on its east side."""
     import base64
     import hashlib
     import io
@@ -268,7 +271,7 @@ def _placed_case(tmp_path):
             "id": "scene",
             "name": "Explicit metre scene",
             "kind": "projected",
-            "crs": "EPSG:3857",
+            "crs": crs,
             "units": "m",
             "basis": "supplied test frame",
         }
@@ -283,17 +286,23 @@ def _placed_case(tmp_path):
         {"id": "context-source", "label": "Context", "sha256": "0" * 64},
         {"id": "raster-source", "label": "Supplied raster", "sha256": sha},
     ]
+    x, y = origin
+    ring = [(x + dx, y + dy) for dx, dy in [(-10, -10), (50, -10), (50, 40), (-10, 40)]]
     vector = {
         "id": "context",
         "label": "Context",
         "source_id": "context-source",
         "scene_id": "scene",
         "geometry_type": "Polygon",
-        "coordinates": [
-            [[990.0, 1990.0], [1050.0, 1990.0], [1050.0, 2040.0], [990.0, 2040.0], [990.0, 1990.0]]
-        ],
+        "coordinates": [[*ring, ring[0]]],
     }
     data["vector_layers"] = [vector, vector | {"id": "hidden-context"}]
+    if far_context is not None:
+        fx, fy = far_context
+        far = [(fx, fy), (fx + 50, fy), (fx + 50, fy + 50), (fx, fy + 50), (fx, fy)]
+        data["vector_layers"].append(
+            vector | {"id": "far-context", "label": "Far context", "coordinates": [far]}
+        )
     data["raster_layers"] = [
         {
             "id": "raster",
@@ -306,7 +315,7 @@ def _placed_case(tmp_path):
             "sha256": sha,
             "data_base64": base64.b64encode(content).decode(),
             "registration": {
-                "matrix": [30.0, 10.0, 990.0, 0.0, -30.0, 2010.0],
+                "matrix": [30.0, 10.0, x - 10, 0.0, -30.0, y + 10],
                 "method": "supplied_affine",
             },
         }
@@ -328,8 +337,8 @@ def _placed_case(tmp_path):
         "calculation_id": "calc-one",
         "geometry_hash": prepared.current_geometry[0].plot.geometry.geometry_hash,
         "scene_id": "scene",
-        "rotation_deg": 30.0,
-        "translation": [1000.0, 2000.0],
+        "rotation_deg": rotation,
+        "translation": origin,
         "status": "approximate",
         "rationale": "Supplied test translation and orientation",
         "position_evidence": ["Analytic test origin"],
@@ -371,7 +380,7 @@ def _placed_case(tmp_path):
         formats=["svg", "pdf", "dxf", "geojson"],
         labels=["course", "bearing", "distance"],
         presentation_rotation_deg=37.0,
-        presentation_pivot=(1000.0, 2000.0),
+        presentation_pivot=origin,
         geo_tolerance_m=0.01,
     )
     return bundle, directory, request

@@ -305,8 +305,19 @@ def test_radial_distance_of_is_never_the_radius(curve_info):
     assert info.get("arc_length_ft") is None
 
 
-def test_case_table_is_large_enough():
-    assert len(CASES) >= 30
+@pytest.mark.parametrize("entry", sorted(ENTRY_POINTS))
+@pytest.mark.parametrize(
+    "lengths",
+    [
+        "a chord length of 87.16 feet, an arc length of 87.27 feet",
+        "an arc length of 87.27 feet, a chord length of 87.16 feet",
+    ],
+)
+def test_stated_arc_and_chord_keep_their_roles_in_either_order(entry, lengths):
+    call = ENTRY_POINTS[entry](f"{P}{RD}, {lengths}{TO}")
+    assert (call.radius_ft, call.arc_length_ft, call.chord_length_ft) == (500, 87.27, 87.16)
+    assert call.distance_ft == 87.27
+    assert call.notes is None
 
 
 # --- numbered-course headers ----------------------------------------------------

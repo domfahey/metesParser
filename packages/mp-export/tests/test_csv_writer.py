@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import csv
+import hashlib
+import json
 
 import pytest
 
@@ -56,7 +58,6 @@ def test_csv_fieldnames_canonical_schema_and_order():
         "curve_type",
     ]
     assert FIELDNAMES == expected
-    assert len(FIELDNAMES) == 22
 
 
 def test_calls_to_csv_creates_file(tmp_path):
@@ -226,7 +227,7 @@ def test_calls_to_csv_empty_optional_fields(tmp_path):
 
 def test_legal_description_to_csv(tmp_path):
     """legal_description_to_csv should export calls and metadata from a LegalDescription."""
-    from mp_export.csv_writer import legal_description_to_csv
+    from mp_export.csv_writer import csv_to_calls, legal_description_to_csv
     from mp_models import DeedCall, LegalDescription
 
     ld = LegalDescription(
@@ -240,12 +241,22 @@ def test_legal_description_to_csv(tmp_path):
             ),
         ],
         source_doc="test_deed.pdf",
+        basis_of_bearing="Grid North",
+        datum="NAD83",
+        pob_description="a pin on the Southerly line of Pennbrook Drive",
     )
     out = tmp_path / "legal.csv"
     legal_description_to_csv(ld, str(out))
-    assert out.exists()
-    metadata_path = tmp_path / "legal.metadata.txt"
-    assert metadata_path.exists()
+    assert csv_to_calls(str(out)) == ld.calls
+    metadata = (tmp_path / "legal.metadata.txt").read_text(encoding="utf-8").splitlines()
+    assert {
+        "source_doc: test_deed.pdf",
+        "basis_of_bearing: Grid North",
+        "datum: NAD83",
+        "distance_unit: feet",
+        "pob_description: a pin on the Southerly line of Pennbrook Drive",
+    } <= set(metadata)
+    assert not (tmp_path / "legal.verification.txt").exists()
 
 
 def test_export_verified_csv_rejects_unverified(tmp_path):
@@ -273,110 +284,69 @@ def test_export_verified_csv_rejects_unverified(tmp_path):
 
 
 def test_export_verified_csv_creates_verified_file(tmp_path):
-    """export_verified_csv should create a _verified.csv and .verification.txt."""
-    from mp_export.csv_writer import export_verified_csv
-    from mp_models import DeedCall
-
-    calls = [
-        DeedCall(
-            course=1,
-            direction_text="North",
-            bearing_quadrant="N 00\u00b000' E",
-            bearing_azimuth_deg_from_north=0.0,
-            distance_ft=100.0,
-        ),
-        DeedCall(
-            course=2,
-            direction_text="East",
-            bearing_quadrant="N 90\u00b000' E",
-            bearing_azimuth_deg_from_north=90.0,
-            distance_ft=100.0,
-        ),
-        DeedCall(
-            course=3,
-            direction_text="South",
-            bearing_quadrant="S 00\u00b000' E",
-            bearing_azimuth_deg_from_north=180.0,
-            distance_ft=100.0,
-        ),
-        DeedCall(
-            course=4,
-            direction_text="West",
-            bearing_quadrant="N 90\u00b000' W",
-            bearing_azimuth_deg_from_north=270.0,
-            distance_ft=100.0,
-        ),
-    ]
+    """The published geometry can be verified independently of source review."""
+    from mp_export.csv_writer import csv_to_calls, export_verified_csv
     from mp_verify import verify_closure
 
+    calls = _square_calls(75)
     result = verify_closure(calls)
     out = tmp_path / "deed.csv"
-    export_verified_csv(calls, result, str(out))
     verified_path = tmp_path / "deed_verified.csv"
-    assert verified_path.exists()
-    summary_path = tmp_path / "deed_verified.verification.txt"
-    assert summary_path.exists()
+    assert export_verified_csv(calls, result, str(out)) == [verified_path]
+    assert not out.exists()
+    restored = csv_to_calls(str(verified_path))
+    assert restored == calls
+    replay = verify_closure(restored)
+    assert replay.is_fully_verified()
+    assert (replay.area_sq_ft, replay.perimeter_ft) == pytest.approx((5625, 300))
+
+    summary = (tmp_path / "deed_verified.verification.txt").read_text(encoding="utf-8")
+    assert "Area: 5,625.00 sq ft" in summary
+    assert "Perimeter: 300.00 ft" in summary
+    assert "Status: FULLY VERIFIED" in summary
+    assert "Source review: not_reviewed" in summary
 
 
 def test_export_verified_csv_with_audit_context(tmp_path):
-    """export_verified_csv should write audit JSON and HTML when audit_context provided."""
+    """Audit content and every file digest must describe this publication."""
     from datetime import UTC, datetime
 
     from mp_export.csv_writer import export_verified_csv
-    from mp_models import AuditContext, DeedCall, RunMetadata
-
-    calls = [
-        DeedCall(
-            course=1,
-            direction_text="North",
-            bearing_quadrant="N 00\u00b000' E",
-            bearing_azimuth_deg_from_north=0.0,
-            distance_ft=100.0,
-        ),
-        DeedCall(
-            course=2,
-            direction_text="East",
-            bearing_quadrant="N 90\u00b000' E",
-            bearing_azimuth_deg_from_north=90.0,
-            distance_ft=100.0,
-        ),
-        DeedCall(
-            course=3,
-            direction_text="South",
-            bearing_quadrant="S 00\u00b000' E",
-            bearing_azimuth_deg_from_north=180.0,
-            distance_ft=100.0,
-        ),
-        DeedCall(
-            course=4,
-            direction_text="West",
-            bearing_quadrant="N 90\u00b000' W",
-            bearing_azimuth_deg_from_north=270.0,
-            distance_ft=100.0,
-        ),
-    ]
+    from mp_models import AuditContext, RunMetadata
     from mp_verify import verify_closure
 
-    result = verify_closure(calls)
+    calls = _square_calls()
     rm = RunMetadata(
         parser_version="1.0.0",
         llm_provider="openai",
         llm_model="gpt-5",
         prompt_hash="abc123",
-        timestamp_utc=datetime.now(UTC),
-        source_pdf="deed.pdf",
+        timestamp_utc=datetime(2026, 2, 16, tzinfo=UTC),
+        source_pdf="Smith & Jones <Lot 4>.pdf",
         cache_enabled=True,
     )
     ctx = AuditContext(run_metadata=rm)
-    out = tmp_path / "deed.csv"
-    export_verified_csv(calls, result, str(out), audit_context=ctx)
+    result = verify_closure(calls, audit_context=ctx)
+    assert ctx.verification_audit is not None
+    expected = ctx.model_dump(mode="json")
+    export_verified_csv(calls, result, str(tmp_path / "deed.csv"), audit_context=ctx)
 
-    verified_path = tmp_path / "deed_verified.csv"
-    assert verified_path.exists()
     audit_json = tmp_path / "deed_verified.audit.json"
-    assert audit_json.exists()
+    assert json.loads(audit_json.read_bytes()) == expected
     audit_html = tmp_path / "deed_verified.audit.html"
-    assert audit_html.exists()
+    html = audit_html.read_text(encoding="utf-8")
+    assert "Smith &amp; Jones &lt;Lot 4&gt;.pdf" in html
+    assert rm.source_pdf not in html
+    assert "openai / gpt-5" in html
+
+    summary = tmp_path / "deed_verified.verification.txt"
+    body, inventory = summary.read_bytes().split(b"\n\nPublished files (SHA-256)\n")
+    # The summary digest covers the body preceding the inventory itself.
+    artifacts = [tmp_path / "deed_verified.csv", audit_json, audit_html]
+    assert json.loads(inventory) == {
+        **{p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in artifacts},
+        summary.name: hashlib.sha256(body).hexdigest(),
+    }
 
 
 def test_legacy_curved_row_notes_circular_assumption(tmp_path):

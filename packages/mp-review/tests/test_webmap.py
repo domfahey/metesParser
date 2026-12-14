@@ -473,7 +473,14 @@ def test_delimited_source_identifiers_cannot_collide_in_feature_ids():
     data["placements"][0]["id"] = "a"
     data["placements"].append(dict(data["placements"][0], id="a:x"))
     result = output(prepare_dashboard(DashboardBundle.model_validate(data)))
-    assert len({f.id for f in result.artifact.features}) == len(result.artifact.features)
+    features = result.artifact.features
+    # Both (a, x:y) and (a:x, y) would serialize to a:x:y with naive joining.
+    assert {(f.properties.placement_id, f.properties.call_id) for f in features} == {
+        (placement, call)
+        for placement in ("a", "a:x")
+        for call in ("x:y", "y", "call-three", "call-four", None)
+    }
+    assert len({f.id for f in features}) == len(features) == 10
 
 
 def test_mp_review_reuses_mp_verify_feature_vertices():

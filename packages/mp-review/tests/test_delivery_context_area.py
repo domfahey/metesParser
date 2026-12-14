@@ -6,9 +6,8 @@ each is checked against the deed-selected operation's area of use individually.
 """
 
 import json
-import re
-import types
 from pathlib import Path
+from runpy import run_path
 
 import pytest
 from mp_models.delivery import DeliveryItem, DeliveryLayer, DeliveryRequest
@@ -16,44 +15,21 @@ from mp_review.delivery import load_delivery, prepare_delivery, publish_delivery
 
 pytest.importorskip("pyproj")
 
-_STORE = Path(__file__).with_name("test_delivery_store.py")
+_placed_case = run_path(str(Path(__file__).with_name("test_delivery_store.py")))["_placed_case"]
 
 
-def _far_context_module():
-    """Placed case in EPSG:24376 at (74E, 34N) plus a context layer at (80E, 20N).
-
-    The deed-selected (northern Pakistan) operation does not cover (80E, 20N), and
-    no operation covers the union of both extents.
-    """
+def _far_context_case(tmp_path, *, rotation=30.0):
+    """The operation for the parcel at (74E, 34N) excludes the layer at (80E, 20N)."""
     from pyproj import Transformer
 
     to_grid = Transformer.from_crs(4326, 24376, always_xy=True)
-    x0, y0 = to_grid.transform(74, 34)
-    x0, y0 = x0 - 1000, y0 - 2000
-    fx, fy = to_grid.transform(80, 20)
-    source = _STORE.read_text()
-
-    def shift(match):
-        value = float(match.group(0))
-        return repr(value + (x0 if value < 1500 else y0))
-
-    source = re.sub(r"\b(?:99\d|10[0-5]\d|1000|199\d|20[0-4]\d|2000|2010)\.0\b", shift, source)
-    source = source.replace('"crs": "EPSG:3857",', '"crs": "EPSG:24376",', 1)
-    far = (
-        '{"id": "far-context", "label": "Far context", "source_id": "context-source", '
-        '"scene_id": "scene", "geometry_type": "Polygon", "coordinates": [['
-        f"[{fx}, {fy}], [{fx + 50}, {fy}], [{fx + 50}, {fy + 50}], [{fx}, {fy + 50}], [{fx}, {fy}]"
-        "]]}"
+    return _placed_case(
+        tmp_path,
+        crs="EPSG:24376",
+        origin=to_grid.transform(74, 34),
+        rotation=rotation,
+        far_context=to_grid.transform(80, 20),
     )
-    marker = 'data["vector_layers"] = [vector, vector | {"id": "hidden-context"}]'
-    assert marker in source
-    source = source.replace(
-        marker, f'data["vector_layers"] = [vector, vector | {{"id": "hidden-context"}}, {far}]'
-    )
-    module = types.ModuleType("_delivery_store_far_context")
-    module.__file__ = str(_STORE)
-    exec(compile(source, module.__file__, "exec"), module.__dict__)  # noqa: S102
-    return module
 
 
 def _with_far_layer(request, *, required):
@@ -71,7 +47,7 @@ def _with_far_layer(request, *, required):
 
 
 def test_out_of_area_context_layer_is_omitted_not_fatal(tmp_path):
-    bundle, revision, request = _far_context_module()._placed_case(tmp_path)
+    bundle, revision, request = _far_context_case(tmp_path)
     request = _with_far_layer(request, required=False)
     result = publish_delivery(bundle, revision, request, tmp_path / "deliveries")
     assert result["status"] == "needs_review", result
@@ -93,7 +69,7 @@ def test_out_of_area_context_layer_is_omitted_not_fatal(tmp_path):
 
 
 def test_required_out_of_area_context_layer_fails_closed(tmp_path):
-    bundle, revision, request = _far_context_module()._placed_case(tmp_path)
+    bundle, revision, request = _far_context_case(tmp_path)
     request = _with_far_layer(request, required=True)
     result = publish_delivery(bundle, revision, request, tmp_path / "deliveries")
     assert result["status"] == "error", result
@@ -101,32 +77,59 @@ def test_required_out_of_area_context_layer_fails_closed(tmp_path):
     assert not (tmp_path / "deliveries" / request.id / "delivery-manifest.json").exists()
 
 
+def _map_for_placement(bundle, placement):
+    from mp_models.dashboard import DashboardBundle
+    from mp_models.webmap import WebMapOptions
+    from mp_review.dashboard import prepare_dashboard
+    from mp_review.webmap import prepare_web_map
+
+    # A delivery revision and a dashboard bind placements to their own geometry hashes.
+    geometry = prepare_dashboard(bundle).plots.geometries[0]
+    data = bundle.model_dump(mode="json")
+    data["placements"] = [
+        placement.model_dump(mode="json") | {"geometry_hash": geometry.geometry_hash}
+    ]
+    dashboard = prepare_dashboard(DashboardBundle.model_validate(data))
+    return prepare_web_map(dashboard, scene_id="scene", options=WebMapOptions()).artifact
+
+
 def test_operation_extent_excludes_context_layers(tmp_path, monkeypatch):
-    import mp_review.webmap_projection as module
+    import mp_review.webmap as webmap
+    import mp_review.webmap_projection as projections
 
     seen = []
-    real = module.build_web_map_projection
+    real = projections.build_web_map_projection
 
     def spy(scene, extent=None):
         seen.append(extent)
         return real(scene, extent=extent)
 
-    monkeypatch.setattr(module, "build_web_map_projection", spy)
-    bundle, revision, request = _far_context_module()._placed_case(tmp_path)
+    monkeypatch.setattr(projections, "build_web_map_projection", spy)
+    monkeypatch.setattr(webmap, "build_web_map_projection", spy)
+    bundle, revision, request = _far_context_case(tmp_path, rotation=0)
     request = _with_far_layer(request, required=False)
-    publish_delivery(bundle, revision, request, tmp_path / "deliveries")
+    placement = request.placements[0]
+    x, y = placement.translation
+    # The arc reaches 25 ft past its chord. Including the nearby context or the
+    # distant layer, or using just course endpoints, changes these bounds.
+    expected = (x, y, x + 125 * 0.3048, y + 50 * 0.3048)
+    delivery = publish_delivery(bundle, revision, request, tmp_path / "deliveries")
+    assert delivery["status"] == "needs_review"
     assert seen
     for extent in seen:
-        minx, miny, maxx, maxy = extent
-        # Deed courses only: well under a kilometre, not the far context layer.
-        assert maxx - minx < 1000 and maxy - miny < 1000
+        assert extent == pytest.approx(expected, abs=1e-7)
+
+    seen.clear()
+    assert _map_for_placement(bundle, placement).availability == "partial"
+    assert seen
+    for extent in seen:
+        assert extent == pytest.approx(expected, abs=1e-7)
 
 
 def test_out_of_area_derived_sources_are_checked_like_context(tmp_path):
     from mp_review.delivery import _geojson_area
 
-    module = _far_context_module()
-    bundle, revision, request = module._placed_case(tmp_path)
+    bundle, revision, request = _far_context_case(tmp_path)
     snapshot = prepare_delivery(bundle, revision, request)
     scene = next(s for s in bundle.scenes if s.id == request.scene_id)
     far = next(v for v in bundle.vector_layers if v.id == "far-context")
@@ -164,13 +167,31 @@ def test_out_of_area_derived_sources_are_checked_like_context(tmp_path):
     assert set(outside) == {"far-plss", "far-corridor"}
 
 
-def test_shared_extent_helper_is_used_by_web_map_and_delivery():
-    import inspect
-
-    import mp_review.delivery as delivery
-    import mp_review.webmap as webmap
-
-    assert not hasattr(delivery, "_delivery_extent")
-    assert "_primitive_point" not in inspect.getsource(delivery)
-    assert "displayed_calculation_points" in inspect.getsource(webmap._display_extent)
-    assert "operation_extent" in inspect.getsource(webmap._display_extent)
+def test_map_and_delivery_agree_on_placed_courses_and_omitted_context(tmp_path):
+    bundle, revision, request = _far_context_case(tmp_path)
+    request = _with_far_layer(request, required=False)
+    artifact = _map_for_placement(bundle, request.placements[0])
+    assert [(item.item_id, item.code) for item in artifact.unavailable] == [
+        ("far-context", "outside_area_of_use")
+    ]
+    result = publish_delivery(bundle, revision, request, tmp_path / "deliveries")
+    assert result["status"] == "needs_review", result
+    drawing = tmp_path / "deliveries" / request.id / "drawing.geojson"
+    features = json.loads(drawing.read_bytes())["features"]
+    delivered = {
+        f["properties"]["call_id"]: f["geometry"]["coordinates"]
+        for f in features
+        if f["properties"]["kind"] == "recorded_course"
+    }
+    mapped = {
+        f.properties.call_id: f.geometry.coordinates
+        for f in artifact.features
+        if f.properties.call_id
+    }
+    assert set(delivered) == set(mapped) == {"call-one", "call-two", "call-three", "call-four"}
+    assert mapped["call-one"][0] == pytest.approx((74, 34), abs=1e-6)
+    for key, points in delivered.items():
+        # The two renderers may legitimately densify arcs differently.
+        assert points[0] == pytest.approx(mapped[key][0], abs=1e-8)
+        assert points[-1] == pytest.approx(mapped[key][-1], abs=1e-8)
+    assert len(delivered["call-two"]) > 2 and len(mapped["call-two"]) > 2

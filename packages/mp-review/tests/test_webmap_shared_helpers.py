@@ -4,7 +4,6 @@ import importlib.util
 import math
 from pathlib import Path
 
-import mp_review.raster_registration as registration
 import mp_review.webmap as webmap
 import pytest
 
@@ -17,14 +16,19 @@ def _load(name):
 
 
 layer_for = _load("test_webmap_raster").layer_for
-_context = _load("test_delivery_context_area")
-_far_context_module, _with_far_layer = _context._far_context_module, _context._with_far_layer
 
 
-def test_raster_extent_matches_registered_outer_corners():
-    raster = layer_for([[0, 1], [2, 3], [4, 5]], matrix=(2, 0.5, 100, 0.25, -3, 900))
-    corners = registration.outer_corners(raster.registration, raster.width, raster.height)
-    assert webmap._raster_extent(raster) == webmap.bounds_of(corners)
+@pytest.mark.parametrize(
+    ("matrix", "bounds"),
+    [
+        ((2, 0.5, 100, 0.25, -3, 900), (98.75, 892.375, 104.25, 901.875)),
+        ((0, -1, 100, 1, 0, 200), (97.5, 199.5, 100.5, 201.5)),
+    ],
+)
+def test_raster_extent_includes_half_pixel_edges_after_shear_or_rotation(matrix, bounds):
+    # Pixel centers span (0, 0) to (1, 2). The footprint reaches half a pixel farther.
+    raster = layer_for([[0, 1], [2, 3], [4, 5]], matrix=matrix)
+    assert webmap._raster_extent(raster) == pytest.approx(bounds)
 
 
 def test_raster_extent_uses_transform_pixel_nonfinite_handling():
@@ -40,38 +44,24 @@ def test_raster_extent_uses_transform_pixel_nonfinite_handling():
         webmap._raster_extent(bad)
 
 
-def test_raster_extent_delegates_to_registration_corners(monkeypatch):
-    raster = layer_for([[0, 1], [2, 3]])
-    seen = []
-    original = registration.outer_corners
-
-    def spy(*args):
-        seen.append(args)
-        return original(*args)
-
-    monkeypatch.setattr(registration, "outer_corners", spy)
-    webmap._raster_extent(raster)
-    assert len(seen) == 1
-
-
-def test_web_map_and_delivery_select_points_through_one_helper(tmp_path, monkeypatch):
-    from mp_review.delivery import publish_delivery
-
-    assert hasattr(webmap, "displayed_calculation_points")
-    calls = []
-    original = webmap.displayed_calculation_points
-
-    def spy(*args, **kwargs):
-        calls.append(1)
-        return original(*args, **kwargs)
-
-    monkeypatch.setattr(webmap, "displayed_calculation_points", spy)
-    bundle, revision, request = _far_context_module()._placed_case(tmp_path)
-    request = _with_far_layer(request, required=False)
-    assert publish_delivery(bundle, revision, request, tmp_path / "d")["status"] != "error"
-    assert calls, "delivery GeoJSON area must use the shared helper"
-    before = len(calls)
+def test_unplaced_deed_uses_only_context_bounds_for_operation(monkeypatch):
     partial = _load("test_webmap_partial_area")
+    data = partial._bundle()
+    x, y = partial._origin(74, 34)
+    partial._vector_data(data, [("west", x - 100, y, 25), ("east", x + 200, y, 50)])
+    data["placements"][0].update(status="unplaced", translation=[x + partial.FAR, y])
+    seen = []
+    real = webmap.build_web_map_projection
 
-    partial._run(partial._bundle())
-    assert len(calls) > before, "web-map display extent must use the shared helper"
+    def record(scene, extent=None):
+        seen.append(extent)
+        return real(scene, extent=extent)
+
+    monkeypatch.setattr(webmap, "build_web_map_projection", record)
+    _, artifact = partial._run(data)
+    assert artifact.availability == "partial"
+    assert {f.properties.layer_id for f in artifact.features} == {"west", "east"}
+    assert [(i.item_id, i.code) for i in artifact.unavailable] == [("calc-one", "unplaced")]
+    assert seen
+    for extent in seen:
+        assert extent == pytest.approx((x - 125, y - 50, x + 250, y + 50), abs=1e-7)

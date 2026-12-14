@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 
 class TestExtractCalls:
     def test_basic_four_sided_parcel(self) -> None:
@@ -15,69 +17,16 @@ class TestExtractCalls:
             "125.00 feet to the POINT OF BEGINNING."
         )
         calls, _ = extract_calls(text)
-        assert len(calls) == 4
-        assert calls[0].course == 1
-
-    def test_course_numbers_sequential(self) -> None:
-        from mp_parse.calls import extract_calls
-
-        text = (
-            "BEGINNING at an iron pin; thence South 56 degrees 40 minutes West, "
-            "150.00 feet to an iron pin; thence North 33 degrees 20 minutes West, "
-            "125.00 feet to an iron pin; thence North 56 degrees 40 minutes East, "
-            "150.00 feet to an iron pin; thence South 33 degrees 20 minutes East, "
-            "125.00 feet to the POINT OF BEGINNING."
+        assert [(c.course, c.bearing_quadrant, c.distance_ft, c.monument_type) for c in calls] == [
+            (1, "S 56°40' W", 150, "iron_pin"),
+            (2, "N 33°20' W", 125, "iron_pin"),
+            (3, "N 56°40' E", 150, "iron_pin"),
+            (4, "S 33°20' E", 125, None),
+        ]
+        assert [c.bearing_azimuth_deg_from_north for c in calls] == pytest.approx(
+            [236 + 40 / 60, 326 + 40 / 60, 56 + 40 / 60, 146 + 40 / 60], abs=1e-8
         )
-        calls, _ = extract_calls(text)
-        for i, call in enumerate(calls):
-            assert call.course == i + 1
-
-    def test_bearing_quadrant_extracted(self) -> None:
-        from mp_parse.calls import extract_calls
-
-        text = (
-            "BEGINNING at an iron pin; thence South 56 degrees 40 minutes West, "
-            "150.00 feet to an iron pin; thence North 33 degrees 20 minutes West, "
-            "125.00 feet to the POINT OF BEGINNING."
-        )
-        calls, _ = extract_calls(text)
-        assert calls[0].bearing_quadrant == "S 56°40' W"
-
-    def test_distance_extracted(self) -> None:
-        from mp_parse.calls import extract_calls
-
-        text = (
-            "BEGINNING at an iron pin; thence South 56 degrees 40 minutes West, "
-            "150.00 feet to an iron pin; thence North 33 degrees 20 minutes West, "
-            "125.00 feet to the POINT OF BEGINNING."
-        )
-        calls, _ = extract_calls(text)
-        assert calls[0].distance_ft == 150.00
-        assert calls[1].distance_ft == 125.00
-
-    def test_azimuth_computed(self) -> None:
-        from mp_parse.calls import extract_calls
-
-        text = (
-            "BEGINNING at an iron pin; thence South 56 degrees 40 minutes West, "
-            "150.00 feet to an iron pin; thence North 33 degrees 20 minutes West, "
-            "125.00 feet to the POINT OF BEGINNING."
-        )
-        calls, _ = extract_calls(text)
-        # S 56 deg 40' W -> 180 + 56.667 = 236.667
-        assert calls[0].bearing_azimuth_deg_from_north is not None
-        assert 236.0 < calls[0].bearing_azimuth_deg_from_north < 237.0
-
-    def test_monument_classified(self) -> None:
-        from mp_parse.calls import extract_calls
-
-        text = (
-            "BEGINNING at an iron pin; thence South 56 degrees 40 minutes West, "
-            "150.00 feet to an iron pin; thence North 33 degrees 20 minutes West, "
-            "125.00 feet to the POINT OF BEGINNING."
-        )
-        calls, _ = extract_calls(text)
-        assert calls[0].monument_type == "iron_pin"
+        assert calls[-1].to == "the POINT OF BEGINNING"
 
     def test_skips_beginning_text(self) -> None:
         """BEGINNING preamble should not produce a call."""
@@ -89,9 +38,10 @@ class TestExtractCalls:
             "100.00 feet to the POINT OF BEGINNING."
         )
         calls, _ = extract_calls(text)
-        # Should not start with a "BEGINNING" call
-        for call in calls:
-            assert not call.direction_text.upper().startswith("BEGINNING")
+        assert [(c.course, c.direction_text, c.to) for c in calls] == [
+            (1, "N 45° E", "a point"),
+            (2, "S 45° E", "the POINT OF BEGINNING"),
+        ]
 
     def test_empty_text_returns_empty(self) -> None:
         from mp_parse.calls import extract_calls
@@ -243,8 +193,8 @@ class TestMarkTieInCalls:
             DeedCall(course=1, direction_text="N 45°00' E", distance_ft=100.0),
             DeedCall(course=2, direction_text="S 45°00' E", distance_ft=100.0),
         ]
-        result = mark_tie_in_calls(calls, poc_description=None)
-        assert all(not c.is_tie_in for c in result)
+        expected = [c.model_copy(deep=True) for c in calls]
+        assert mark_tie_in_calls(calls, poc_description=None) == expected
 
     def test_marks_calls_before_pob(self) -> None:
         from mp_models import DeedCall
@@ -259,9 +209,8 @@ class TestMarkTieInCalls:
             ),
             DeedCall(course=2, direction_text="S 45°00' E", distance_ft=100.0),
         ]
-        result = mark_tie_in_calls(calls, poc_description="a reference point")
-        assert result[0].is_tie_in is True
-        assert result[1].is_tie_in is False
+        expected = [calls[0].model_copy(update={"is_tie_in": True}), calls[1].model_copy()]
+        assert mark_tie_in_calls(calls, poc_description="a reference point") == expected
 
 
 class TestEnrichCallsWithAzimuths:

@@ -30,14 +30,14 @@ def _run(impl, text, strict):
     return calls, skipped
 
 
-@pytest.mark.parametrize("impl", IMPLS)
-@STRICT
-def test_inline_parenthesised_courses_after_header_are_all_extracted(impl, strict):
-    calls, skipped = _run(impl, INLINE, strict)
-    assert [c.course for c in calls] == [1, 2, 3, 4]
-    assert [c.distance_ft for c in calls] == [100.0] * 4
-    assert [c.bearing_azimuth_deg_from_north for c in calls] == [0.0, 90.0, 180.0, 270.0]
-    assert skipped == []
+def _assert_square(calls):
+    assert [(c.course, c.bearing_azimuth_deg_from_north, c.distance_ft) for c in calls] == [
+        (1, 0, 100),
+        (2, 90, 100),
+        (3, 180, 100),
+        (4, 270, 100),
+    ]
+    assert calls[-1].to == "the point of beginning"
 
 
 @pytest.mark.parametrize("impl", IMPLS)
@@ -45,7 +45,7 @@ def test_inline_parenthesised_courses_after_header_are_all_extracted(impl, stric
 def test_newline_separated_variant_is_unchanged(impl, strict):
     text = INLINE.replace("; (", ";\n(").replace(": (1)", ":\n(1)")
     calls, skipped = _run(impl, text, strict)
-    assert [c.course for c in calls] == [1, 2, 3, 4]
+    _assert_square(calls)
     assert skipped == []
 
 
@@ -57,8 +57,7 @@ def test_other_enumerator_styles_inline(impl, strict, style):
     for n in range(1, 5):
         text = text.replace(f"({n})", style.format(n=n))
     calls, skipped = _run(impl, text, strict)
-    assert [c.course for c in calls] == [1, 2, 3, 4]
-    assert [c.distance_ft for c in calls] == [100.0] * 4
+    _assert_square(calls)
     assert skipped == []
 
 
@@ -70,7 +69,10 @@ def test_ordinal_words_inline(impl, strict):
         "First, due North 100.00 feet; Second, due East 100.00 feet to the point of beginning."
     )
     calls, skipped = _run(impl, text, strict)
-    assert [c.course for c in calls] == [1, 2]
+    assert [(c.course, c.bearing_azimuth_deg_from_north, c.distance_ft) for c in calls] == [
+        (1, 0, 100),
+        (2, 90, 100),
+    ]
     assert skipped == []
 
 
@@ -89,7 +91,7 @@ def test_header_count_mismatch_raises_in_strict(impl):
 def test_header_count_mismatch_is_flagged_non_strict(impl, word, expected_stated):
     text = INLINE.replace("four courses", f"{word} courses")
     calls, skipped = _run(impl, text, False)
-    assert [c.course for c in calls] == [1, 2, 3, 4]
+    _assert_square(calls)
     assert [s.error_type for s in skipped] == ["CourseCountMismatch"]
     assert skipped[0].course == 5
     assert f"states {expected_stated} courses but 4 were found" in skipped[0].error
@@ -110,7 +112,8 @@ def test_header_count_mismatch_without_sink_raises_non_strict(impl):
 def test_matching_count_and_uncounted_header_are_not_flagged(impl, strict):
     for header in (HEADER, HEADER.replace("four ", ""), HEADER.replace("four", "four (4)")):
         calls, skipped = _run(impl, INLINE.replace(HEADER, header), strict)
-        assert len(calls) == 4 and skipped == []
+        _assert_square(calls)
+        assert skipped == []
 
 
 @pytest.mark.parametrize("impl", IMPLS)

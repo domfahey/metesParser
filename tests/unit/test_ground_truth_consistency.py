@@ -11,6 +11,7 @@ import json
 import math
 import re
 from collections import defaultdict
+from collections.abc import Iterator
 from pathlib import Path
 from typing import TypeGuard
 
@@ -57,6 +58,10 @@ _CLOSURE_FIELDS = {
 
 def _load(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+# Zero-course records still exercise their count, source text, and closure assertions.
+COURSE_CASES = [path for path in GROUND_TRUTHS if _load(path).get("expected_calls")]
 
 
 def _squash(text: str) -> str:
@@ -118,66 +123,56 @@ def _quadrant_azimuth(quadrant: str) -> float | None:
     return parsed[0] if parsed is not None else None
 
 
-def _printed_forms(distance: float) -> set[str]:
-    """Ways a distance can be printed: 125, 125.0, 125.00, 125,00 or 1,250.00."""
-    forms = set()
-    for decimals in range(4):
-        text = f"{distance:.{decimals}f}"
-        if abs(float(text) - distance) > 1e-9:
-            continue
-        whole, _, fraction = text.partition(".")
-        forms |= {text, text.replace(".", ",")}
-        if len(whole) > 3:
-            forms.add(f"{int(whole):,}" + (f".{fraction}" if fraction else ""))
-    return forms
+_FEET = re.compile(
+    r"(?<![\d.,+−/-])(?:(?P<grouped>\d{1,3}(?:,\d{3})+(?:\.\d+)?)|(?P<plain>\d+(?:[.,]\d+)?))"
+    r"\s*(?:feet\b|foot\b|ft\b\.?|['’′])"
+    r'(?:\s*,?\s*(?P<inches>\d+(?:\.\d+)?)\s*(?:inch(?:es)?\b|["″]))?',
+    re.IGNORECASE,
+)
+
+
+def _printed_feet(text: str) -> Iterator[float]:
+    """Read complete foot measurements in order, excluding minute marks inside bearings."""
+    for match in _FEET.finditer(_QUADRANT.sub(" ", text)):
+        grouped = match.group("grouped")
+        amount = grouped.replace(",", "") if grouped else match.group("plain").replace(",", ".")
+        feet = float(amount)
+        if inches := match.group("inches"):
+            # The Kings Highway fixtures transcribe feet plus inches to four decimal places.
+            feet = round(feet + float(inches) / 12, 4)
+        yield feet
 
 
 def _ids(paths: list[Path]) -> list[str]:
     return [path.name.removesuffix(".ground_truth.json") for path in paths]
 
 
-@pytest.mark.parametrize("path", GROUND_TRUTHS, ids=_ids(GROUND_TRUTHS))
-def test_azimuth_matches_quadrant_bearing(path):
-    for call in _load(path).get("expected_calls") or []:
+@pytest.mark.parametrize("path", COURSE_CASES, ids=_ids(COURSE_CASES))
+def test_azimuth_range_and_quadrant_agreement(path):
+    for call in _load(path)["expected_calls"]:
         quadrant = call.get("bearing_quadrant")
         azimuth = call.get("bearing_azimuth_deg_from_north")
+        assert azimuth is None or (_is_number(azimuth) and 0 <= azimuth < 360), (
+            f"course {call['course']}: invalid azimuth {azimuth!r}"
+        )
         if not quadrant:
             continue
         assert azimuth is not None, f"course {call['course']}: {quadrant!r} without an azimuth"
         expected = _quadrant_azimuth(quadrant)
         assert expected is not None, f"course {call['course']}: unparsed {quadrant!r}"
         difference = abs(azimuth - expected) % 360
-        assert min(difference, 360 - difference) <= 30.5 / 3600, f"course {call['course']}"
-
-
-@pytest.mark.parametrize("path", GROUND_TRUTHS, ids=_ids(GROUND_TRUTHS))
-def test_azimuth_is_in_range(path):
-    for call in _load(path).get("expected_calls") or []:
-        azimuth = call.get("bearing_azimuth_deg_from_north")
-        assert azimuth is None or 0 <= azimuth < 360, f"course {call['course']}"
-
-
-@pytest.mark.parametrize("path", GROUND_TRUTHS, ids=_ids(GROUND_TRUTHS))
-def test_straight_course_distance_appears_in_the_description(path):
-    """Every straight course's distance_ft appears verbatim in the legal description."""
-    gt = _load(path)
-    legal = _squash(gt.get("expected_legal_description") or "")
-    for call in gt.get("expected_calls") or []:
-        if call.get("curve_dir") or not legal:
-            continue
-        distance = call["distance_ft"]
-        whole_feet = re.search(rf"\b{int(distance)}\s*(?:feet|ft|')", legal)
-        assert any(form in legal for form in _printed_forms(distance)) or whole_feet, (
-            f"course {call['course']}: {distance}"
+        assert min(difference, 360 - difference) <= 30.5 / 3600, (
+            f"course {call['course']}: quadrant does not match azimuth"
         )
 
 
-@pytest.mark.parametrize("path", GROUND_TRUTHS, ids=_ids(GROUND_TRUTHS))
+@pytest.mark.parametrize("path", COURSE_CASES, ids=_ids(COURSE_CASES))
 def test_bearing_appears_in_the_description(path):
-    """Every numeric bearing parses from direction_text, matches azimuth, and appears verbatim."""
+    """Match bearings in course order, consuming each source occurrence once."""
     gt = _load(path)
     legal = _squash(gt.get("expected_legal_description") or "")
-    for call in gt.get("expected_calls") or []:
+    position = 0
+    for call in gt["expected_calls"]:
         direction = call.get("direction_text") or ""
         azimuth = call.get("bearing_azimuth_deg_from_north")
         parsed = _parse_direction(direction)
@@ -196,35 +191,42 @@ def test_bearing_appears_in_the_description(path):
             raise AssertionError(
                 f"course {call['course']}: parsed bearing {direction!r} without an azimuth"
             )
-        if parsed is None or not legal:
-            continue
-        _, pattern = parsed
-        assert re.search(pattern, legal, re.IGNORECASE), (
-            f"course {call['course']}: {direction!r} not found in legal description"
-        )
+        assert direction.strip(), f"course {call['course']}: empty direction"
+        if parsed is not None:
+            patterns = [parsed[1]]
+        else:
+            # A curve can quote a direction and a turn separated by the along clause.
+            patterns = [rf"\b{re.escape(part)}\b" for part in _squash(direction).split(", ")]
+        for pattern in patterns:
+            match = re.compile(pattern, re.IGNORECASE).search(legal, position)
+            assert match, (
+                f"course {call['course']}: {direction!r} not found in legal description "
+                f"after offset {position}"
+            )
+            position = match.end()
 
 
-@pytest.mark.parametrize("path", GROUND_TRUTHS, ids=_ids(GROUND_TRUTHS))
-def test_along_and_to_are_quoted_from_the_description(path):
+@pytest.mark.parametrize("path", COURSE_CASES, ids=_ids(COURSE_CASES))
+def test_source_phrases_and_monuments_match_the_description(path):
     gt = _load(path)
     legal = _squash(gt.get("expected_legal_description") or "")
-    for call in gt.get("expected_calls") or []:
-        for field in ("along", "to"):
-            value = call.get(field)
-            if value and legal:
-                assert _squash(value) in legal, f"course {call['course']} {field}: {value!r}"
-
-
-@pytest.mark.parametrize("path", GROUND_TRUTHS, ids=_ids(GROUND_TRUTHS))
-def test_pob_and_poc_are_quoted_from_the_description(path):
-    gt = _load(path)
-    legal = _squash(gt.get("expected_legal_description") or "")
-    if not legal:
-        return
+    assert legal, "missing legal description"
     for field in ("expected_pob", "expected_poc"):
         value = gt.get(field)
         if value:
             assert _squash(value) in legal, f"{field} not found verbatim in legal description"
+    for call in gt.get("expected_calls") or []:
+        for field in ("along", "to"):
+            value = call.get(field)
+            if value:
+                assert _squash(value) in legal, f"course {call['course']} {field}: {value!r}"
+        monument_type = call.get("monument_type")
+        if monument_type is not None:
+            to_text = call.get("to") or ""
+            assert classify_monument(to_text) == monument_type, (
+                f"course {call['course']}: monument_type={monument_type!r} "
+                f"not supported by to={to_text!r}"
+            )
 
 
 @pytest.mark.parametrize("path", GROUND_TRUTHS, ids=_ids(GROUND_TRUTHS))
@@ -247,30 +249,42 @@ def test_text_has_no_duplicate_words_or_line_break_hyphens(path):
         assert split_dir is None, f"{field}: soft-hyphenated direction {split_dir.group(0)!r}"
 
 
-@pytest.mark.parametrize("path", GROUND_TRUTHS, ids=_ids(GROUND_TRUTHS))
-def test_curve_parameters_appear_in_description_and_are_consistent(path):
+@pytest.mark.parametrize("path", COURSE_CASES, ids=_ids(COURSE_CASES))
+def test_course_lengths_match_printed_measurements(path):
+    """Consume lengths in course order, allowing either arc or radius to appear first."""
     gt = _load(path)
     legal = _squash(gt.get("expected_legal_description") or "")
-    for call in gt.get("expected_calls") or []:
+    remaining = _printed_feet(legal)
+    for call in gt["expected_calls"]:
         radius = call.get("radius_ft")
         arc = call.get("arc_length_ft")
         delta = call.get("delta_deg")
-        chord = call.get("chord_length_ft")
         distance = call.get("distance_ft")
-        if arc is not None and distance is not None:
+        if arc is None:
+            assert _is_number(distance) and distance in remaining, (
+                f"course {call['course']}: {distance} feet missing or out of order"
+            )
+        elif distance is not None:
             assert abs(arc - distance) <= 1e-4, (
                 f"course {call['course']}: distance_ft != arc_length_ft"
             )
-        if legal:
-            for field, value in (
-                ("radius_ft", radius),
-                ("arc_length_ft", arc),
-                ("chord_length_ft", chord),
-            ):
-                if value is not None:
-                    assert any(form in legal for form in _printed_forms(value)), (
-                        f"course {call['course']} {field}: {value} not found in legal description"
-                    )
+        dimensions = {
+            field: call[field]
+            for field in ("radius_ft", "arc_length_ft", "chord_length_ft")
+            if call.get(field) is not None
+        }
+        if dimensions:
+            for printed in remaining:
+                field = next(
+                    (k for k, v in dimensions.items() if _is_number(v) and v == printed), None
+                )
+                if field is not None:
+                    del dimensions[field]
+                    if not dimensions:
+                        break
+            assert not dimensions, (
+                f"course {call['course']} {next(iter(dimensions))} missing or out of order: {dimensions}"
+            )
         if radius is not None and arc is not None and delta is not None:
             expected_arc = radius * math.radians(delta)
             assert abs(expected_arc - arc) <= 0.05, (
@@ -278,7 +292,7 @@ def test_curve_parameters_appear_in_description_and_are_consistent(path):
             )
 
 
-@pytest.mark.parametrize("path", GROUND_TRUTHS, ids=_ids(GROUND_TRUTHS))
+@pytest.mark.parametrize("path", COURSE_CASES, ids=_ids(COURSE_CASES))
 def test_ground_truth_records_printed_values_without_overrides(path):
     """Ground truths store verbatim transcribed deed values, never corrected substitutes."""
     for call in _load(path).get("expected_calls") or []:
@@ -290,27 +304,20 @@ def test_ground_truth_records_printed_values_without_overrides(path):
 def test_call_count_assertion_matches_the_courses(path):
     gt = _load(path)
     assertion = (gt.get("critical_assertions") or {}).get("num_calls")
-    if isinstance(assertion, dict):
-        assert assertion["expected"] == len(gt.get("expected_calls") or [])
+    calls = gt.get("expected_calls")
+    assert isinstance(calls, list), "expected_calls must be a list, including for zero courses"
+    assert isinstance(assertion, dict) and assertion.get("operator") == "==", (
+        "num_calls must specify an exact count"
+    )
+    expected = assertion.get("expected")
+    assert type(expected) is int and expected == len(calls), (
+        f"num_calls expected {expected!r}, found {len(calls)} courses"
+    )
 
 
 @pytest.mark.parametrize("path", GROUND_TRUTHS, ids=_ids(GROUND_TRUTHS))
 def test_no_html_entities(path):
     assert not re.search(r"&(?:amp|lt|gt|quot|#\d+);", path.read_text(encoding="utf-8"))
-
-
-@pytest.mark.parametrize("path", GROUND_TRUTHS, ids=_ids(GROUND_TRUTHS))
-def test_populated_monument_type_matches_to_field(path):
-    """Any populated monument_type must be supported by the call's `to` wording."""
-    for call in _load(path).get("expected_calls") or []:
-        monument_type = call.get("monument_type")
-        if monument_type is None:
-            continue
-        to_text = call.get("to") or ""
-        assert classify_monument(to_text) == monument_type, (
-            f"course {call['course']}: monument_type={monument_type!r} "
-            f"not supported by to={to_text!r}"
-        )
 
 
 @pytest.mark.parametrize("path", GROUND_TRUTHS, ids=_ids(GROUND_TRUTHS))
@@ -351,7 +358,8 @@ def test_stored_closure_matches_the_courses(path):
     """The stored misclosure and area are recomputed from the courses."""
     gt = _load(path)
     stored = gt["expected_closure"]
-    calls = _single_figure(gt) or []
+    calls = _single_figure(gt)
+    assert calls, "expected one nonempty boundary for stored closure"
     assert all(
         call.get("bearing_azimuth_deg_from_north") is not None or call.get("curve_dir")
         for call in calls
@@ -369,23 +377,23 @@ def test_stored_closure_matches_the_courses(path):
         closure_tolerance_ft=tolerance,
     )
     assert result.misclosure_available, "misclosure_ft stored but misclosure is unavailable"
-    assert result.misclosure_ft == pytest.approx(misclosure_ft, abs=0.002)
-    assert stored["closure_passed"] == result.closure_passed
+    assert result.misclosure_ft == pytest.approx(misclosure_ft, abs=0.002), "misclosure_ft mismatch"
+    assert stored["closure_passed"] == result.closure_passed, "closure_passed mismatch"
     perimeter_ft = stored.get("perimeter_ft")
     if perimeter_ft is not None:
         assert _is_number(perimeter_ft), f"perimeter_ft must be numeric, got {perimeter_ft!r}"
         assert result.perimeter_available, "perimeter_ft stored but perimeter is unavailable"
-        assert result.perimeter_ft == pytest.approx(perimeter_ft, abs=0.05)
+        assert result.perimeter_ft == pytest.approx(perimeter_ft, abs=0.05), "perimeter_ft mismatch"
     area_sq_ft = stored.get("area_sq_ft")
     if area_sq_ft is not None:
         assert _is_number(area_sq_ft), f"area_sq_ft must be numeric, got {area_sq_ft!r}"
         assert result.area_available, "area_sq_ft stored but area is unavailable"
-        assert result.area_sq_ft == pytest.approx(area_sq_ft, abs=0.05)
+        assert result.area_sq_ft == pytest.approx(area_sq_ft, abs=0.05), "area_sq_ft mismatch"
     area_acres = stored.get("area_acres")
     if area_acres is not None:
         assert _is_number(area_acres), f"area_acres must be numeric, got {area_acres!r}"
         assert result.area_available, "area_acres stored but area is unavailable"
-        assert result.area_acres == pytest.approx(area_acres, abs=0.002)
+        assert result.area_acres == pytest.approx(area_acres, abs=0.002), "area_acres mismatch"
 
 
 def _write_gt(tmp_path: Path, name: str, payload: dict) -> Path:
@@ -427,8 +435,130 @@ def _square_calls(closing_distance_ft: float = 100.0) -> list[dict]:
     ]
 
 
+class TestPrintedDistanceChecks:
+    def test_reversing_two_lengths_preserves_the_set_but_breaks_course_order(self, tmp_path):
+        path = _write_gt(
+            tmp_path,
+            "reversed",
+            {
+                "expected_legal_description": "North 100 feet, then East 125 feet.",
+                "expected_calls": [
+                    {"course": 1, "distance_ft": 125},
+                    {"course": 2, "distance_ft": 100},
+                ],
+            },
+        )
+        with pytest.raises(AssertionError, match="course 2.*100 feet"):
+            test_course_lengths_match_printed_measurements(path)
+
+    def test_a_line_and_curve_cannot_share_one_printed_length(self, tmp_path):
+        payload = {
+            "expected_legal_description": "North 100 feet, then a curve right, radius 500 feet.",
+            "expected_calls": [
+                {"course": 1, "distance_ft": 100},
+                {"course": 2, "curve_dir": "right", "radius_ft": 500, "arc_length_ft": 100},
+            ],
+        }
+        path = _write_gt(tmp_path, "missing_arc", payload)
+        with pytest.raises(AssertionError, match="course 2 arc_length_ft"):
+            test_course_lengths_match_printed_measurements(path)
+        payload["expected_legal_description"] += " Arc 100 feet."
+        path = _write_gt(tmp_path, "with_arc", payload)
+        test_course_lengths_match_printed_measurements(path)
+
+    @pytest.mark.parametrize(
+        ("distance", "source"),
+        [
+            (125.75, "125 feet"),
+            (25, "125 feet"),
+            (125, "125.75 feet"),
+            (25, "-25 feet"),
+            (2, "25 1/2 feet"),
+            (True, "1 ft"),
+            (25, "1,025.00 ft"),
+            (25, "N 25 degrees E 100 feet"),
+            (25, "N 40°25' 30\" E 100 feet"),
+            (92, "92 feet, 4 inches"),
+            (92.3333, "92 feet, 5 inches"),
+        ],
+    )
+    def test_a_different_measurement_cannot_support_a_course(self, tmp_path, distance, source):
+        path = _write_gt(
+            tmp_path,
+            "different",
+            {
+                "expected_legal_description": f"THENCE {source}",
+                "expected_calls": [{"course": 1, "distance_ft": distance}],
+            },
+        )
+        with pytest.raises(AssertionError, match="course 1: .* feet"):
+            test_course_lengths_match_printed_measurements(path)
+
+    def test_each_repeated_length_needs_separate_evidence(self, tmp_path):
+        calls = [{"course": i, "distance_ft": 125.25} for i in (1, 2)]
+        payload = {
+            "expected_legal_description": "North 125,25 FEET; East 125.2500 ft.",
+            "expected_calls": calls,
+        }
+        test_course_lengths_match_printed_measurements(_write_gt(tmp_path, "both", payload))
+        payload["expected_legal_description"] = "North 125,25 FEET; East 125.50 ft."
+        with pytest.raises(AssertionError, match="course 2: .* feet"):
+            test_course_lengths_match_printed_measurements(_write_gt(tmp_path, "one", payload))
+
+    def test_curve_dimension_must_match_the_whole_printed_value(self, tmp_path):
+        payload = {
+            "expected_legal_description": "Curve right, radius 1,500.00 feet, arc 100'.",
+            "expected_calls": [
+                {"course": 1, "curve_dir": "right", "radius_ft": 1500, "arc_length_ft": 100}
+            ],
+        }
+        test_course_lengths_match_printed_measurements(_write_gt(tmp_path, "ok", payload))
+        payload["expected_calls"][0]["radius_ft"] = 500
+        with pytest.raises(AssertionError, match="course 1 radius_ft"):
+            test_course_lengths_match_printed_measurements(
+                _write_gt(tmp_path, "truncated", payload)
+            )
+
+
 class TestBearingConsistencyChecks:
     """Synthetic regression tests for direction_text, azimuth, and description checks."""
+
+    def test_bearings_must_follow_the_order_of_the_courses(self, tmp_path):
+        payload = {
+            "expected_legal_description": "Due East 10 feet, then due North 20 feet.",
+            "expected_calls": [
+                {"course": 1, "direction_text": "due North", "bearing_azimuth_deg_from_north": 0},
+                {"course": 2, "direction_text": "due East", "bearing_azimuth_deg_from_north": 90},
+            ],
+        }
+        with pytest.raises(AssertionError, match="course 2: .*not found in legal description"):
+            test_bearing_appears_in_the_description(_write_gt(tmp_path, "reversed", payload))
+
+    @pytest.mark.parametrize(
+        ("direction", "azimuth", "source"),
+        [
+            ("N 20° E", 20, "North 20 degrees East"),
+            ("southwesterly", None, "Southwesterly"),
+        ],
+    )
+    def test_each_bearing_needs_its_own_source_occurrence(
+        self, tmp_path, direction, azimuth, source
+    ):
+        payload = {
+            "expected_legal_description": f"{source} 10 feet, then {source} 20 feet.",
+            "expected_calls": [
+                {
+                    "course": i,
+                    "direction_text": direction,
+                    "bearing_azimuth_deg_from_north": azimuth,
+                }
+                for i in (1, 2)
+            ],
+        }
+        test_bearing_appears_in_the_description(_write_gt(tmp_path, "twice", payload))
+        payload["expected_legal_description"] = f"{source} 10 feet, then Westerly 20 feet."
+        with pytest.raises(AssertionError, match="course 2: .*not found in legal description"):
+            test_bearing_appears_in_the_description(_write_gt(tmp_path, "once", payload))
 
     def test_spelled_out_bearing_missing_from_description_fails(self, tmp_path: Path) -> None:
         gt_path = _write_gt(
@@ -450,7 +580,7 @@ class TestBearingConsistencyChecks:
                 ],
             },
         )
-        with pytest.raises(AssertionError):
+        with pytest.raises(AssertionError, match="not found in legal description"):
             test_bearing_appears_in_the_description(gt_path)
 
     def test_spelled_out_bearing_matching_description_passes(self, tmp_path: Path) -> None:
@@ -495,7 +625,7 @@ class TestBearingConsistencyChecks:
                 ],
             },
         )
-        with pytest.raises(AssertionError):
+        with pytest.raises(AssertionError, match="unparsed direction_text"):
             test_bearing_appears_in_the_description(gt_path)
 
     @pytest.mark.parametrize(
@@ -522,7 +652,7 @@ class TestBearingConsistencyChecks:
                 ],
             },
         )
-        with pytest.raises(AssertionError):
+        with pytest.raises(AssertionError, match="but bearing_azimuth_deg_from_north is"):
             test_bearing_appears_in_the_description(gt_path)
 
     def test_due_cardinal_direction_text_is_checked(self, tmp_path: Path) -> None:
@@ -560,7 +690,7 @@ class TestBearingConsistencyChecks:
                 ],
             },
         )
-        with pytest.raises(AssertionError):
+        with pytest.raises(AssertionError, match="but bearing_azimuth_deg_from_north is"):
             test_bearing_appears_in_the_description(wrong_az_path)
 
         missing_desc_path = _write_gt(
@@ -579,7 +709,7 @@ class TestBearingConsistencyChecks:
                 ],
             },
         )
-        with pytest.raises(AssertionError):
+        with pytest.raises(AssertionError, match="not found in legal description"):
             test_bearing_appears_in_the_description(missing_desc_path)
 
     def test_azimuth_360_wrap_passes(self, tmp_path: Path) -> None:
@@ -674,7 +804,7 @@ class TestBearingConsistencyChecks:
                 ],
             },
         )
-        with pytest.raises(AssertionError):
+        with pytest.raises(AssertionError, match="not found in legal description"):
             test_bearing_appears_in_the_description(gt_path)
 
     @pytest.mark.parametrize(
@@ -728,23 +858,29 @@ class TestBearingConsistencyChecks:
 class TestStoredClosureChecks:
     """Synthetic regression tests for closure_passed, tolerance, perimeter_ft, and area_acres."""
 
-    def test_stale_closure_passed_fails(self, tmp_path: Path) -> None:
-        gt_path = _write_gt(
-            tmp_path,
-            "stale_passed",
-            {
-                "expected_calls": _square_calls(),
-                "expected_closure": {
-                    "misclosure_ft": 0.0,
-                    "area_sq_ft": 10000.0,
-                    "area_acres": 0.2296,
-                    "perimeter_ft": 400.0,
-                    "closure_passed": False,
-                },
-            },
-        )
-        with pytest.raises(AssertionError):
-            test_stored_closure_matches_the_courses(gt_path)
+    @pytest.mark.parametrize(
+        ("field", "stale"),
+        [
+            ("misclosure_ft", 1.0),
+            ("closure_passed", False),
+            ("perimeter_ft", 410.0),
+            ("area_sq_ft", 9_999.0),
+            ("area_acres", 0.50),
+        ],
+    )
+    def test_stale_measurement_fails_for_the_edited_field(self, tmp_path, field, stale):
+        closure = {
+            "misclosure_ft": 0.0,
+            "area_sq_ft": 10_000.0,
+            "area_acres": 0.2296,
+            "perimeter_ft": 400.0,
+            "closure_passed": True,
+        }
+        payload = {"expected_calls": _square_calls(), "expected_closure": closure}
+        test_stored_closure_matches_the_courses(_write_gt(tmp_path, "valid", payload))
+        closure[field] = stale
+        with pytest.raises(AssertionError, match=f"{field} mismatch"):
+            test_stored_closure_matches_the_courses(_write_gt(tmp_path, "stale", payload))
 
     def test_custom_misclosure_tolerance_is_respected(self, tmp_path: Path) -> None:
         base_closure = {
@@ -770,44 +906,8 @@ class TestStoredClosureChecks:
                 "expected_closure": {**base_closure, "closure_passed": False},
             },
         )
-        with pytest.raises(AssertionError):
+        with pytest.raises(AssertionError, match="closure_passed mismatch"):
             test_stored_closure_matches_the_courses(gt_bad)
-
-    def test_stale_perimeter_fails(self, tmp_path: Path) -> None:
-        gt_path = _write_gt(
-            tmp_path,
-            "stale_perimeter",
-            {
-                "expected_calls": _square_calls(),
-                "expected_closure": {
-                    "misclosure_ft": 0.0,
-                    "area_sq_ft": 10000.0,
-                    "area_acres": 0.2296,
-                    "perimeter_ft": 410.0,
-                    "closure_passed": True,
-                },
-            },
-        )
-        with pytest.raises(AssertionError):
-            test_stored_closure_matches_the_courses(gt_path)
-
-    def test_stale_area_acres_fails(self, tmp_path: Path) -> None:
-        gt_path = _write_gt(
-            tmp_path,
-            "stale_acres",
-            {
-                "expected_calls": _square_calls(),
-                "expected_closure": {
-                    "misclosure_ft": 0.0,
-                    "area_sq_ft": 10000.0,
-                    "area_acres": 0.50,
-                    "perimeter_ft": 400.0,
-                    "closure_passed": True,
-                },
-            },
-        )
-        with pytest.raises(AssertionError):
-            test_stored_closure_matches_the_courses(gt_path)
 
     def test_unpositioned_curve_with_zero_misclosure_fails(self, tmp_path: Path) -> None:
         gt_path = _write_gt(
@@ -831,7 +931,7 @@ class TestStoredClosureChecks:
                 },
             },
         )
-        with pytest.raises(AssertionError):
+        with pytest.raises(AssertionError, match="misclosure is unavailable"):
             test_stored_closure_matches_the_courses(gt_path)
 
     @pytest.mark.parametrize(
@@ -891,12 +991,21 @@ class TestOverrideFieldChecks:
                 ]
             },
         )
-        with pytest.raises(AssertionError):
+        with pytest.raises(AssertionError, match="unexpected override fields"):
             test_ground_truth_records_printed_values_without_overrides(gt_path)
 
 
 class TestAdditionalGroundTruthGuards:
     """Synthetic regression tests for POB/POC, duplicate words, hyphens, quadrants, and curves."""
+
+    @pytest.mark.parametrize(
+        "declaration",
+        [None, {"expected": False, "operator": "=="}, {"expected": 0, "operator": ">="}],
+    )
+    def test_empty_calls_require_an_explicit_exact_count(self, tmp_path, declaration):
+        payload = {"expected_calls": [], "critical_assertions": {"num_calls": declaration}}
+        with pytest.raises(AssertionError, match="num_calls"):
+            test_call_count_assertion_matches_the_courses(_write_gt(tmp_path, "invalid", payload))
 
     def test_pob_missing_from_legal_description_fails(self, tmp_path: Path) -> None:
         gt_path = _write_gt(
@@ -908,7 +1017,7 @@ class TestAdditionalGroundTruthGuards:
             },
         )
         with pytest.raises(AssertionError, match="expected_pob"):
-            test_pob_and_poc_are_quoted_from_the_description(gt_path)
+            test_source_phrases_and_monuments_match_the_description(gt_path)
 
     def test_duplicate_word_in_normalized_text_fails(self, tmp_path: Path) -> None:
         gt_path = _write_gt(
@@ -978,8 +1087,8 @@ class TestAdditionalGroundTruthGuards:
                 ]
             },
         )
-        with pytest.raises(AssertionError):
-            test_azimuth_matches_quadrant_bearing(gt_path)
+        with pytest.raises(AssertionError, match="quadrant does not match azimuth"):
+            test_azimuth_range_and_quadrant_agreement(gt_path)
 
     def test_curve_radius_missing_from_description_fails(self, tmp_path: Path) -> None:
         gt_path = _write_gt(
@@ -999,24 +1108,25 @@ class TestAdditionalGroundTruthGuards:
             },
         )
         with pytest.raises(AssertionError, match="radius_ft"):
-            test_curve_parameters_appear_in_description_and_are_consistent(gt_path)
+            test_course_lengths_match_printed_measurements(gt_path)
 
     def test_street_name_monument_type_fails(self, tmp_path: Path) -> None:
         gt_path = _write_gt(
             tmp_path,
             "street_tree",
             {
+                "expected_legal_description": "THENCE TO A POINT IN THE NORTHERLY LINE OF SYCAMORE STREET (50 FEET WIDE)",
                 "expected_calls": [
                     {
                         "course": 1,
                         "to": "A POINT IN THE NORTHERLY LINE OF SYCAMORE STREET (50 FEET WIDE)",
                         "monument_type": "tree",
                     }
-                ]
+                ],
             },
         )
         with pytest.raises(AssertionError, match="monument_type='tree'"):
-            test_populated_monument_type_matches_to_field(gt_path)
+            test_source_phrases_and_monuments_match_the_description(gt_path)
 
     @pytest.mark.parametrize("bad_closure", [None, {}])
     def test_unstructured_expected_closure_fails(

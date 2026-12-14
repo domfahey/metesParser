@@ -9,7 +9,9 @@ Also tests `&` and `and` as call separators between bearings.
 
 from __future__ import annotations
 
+import pytest
 from mp_parse.calls import extract_calls
+from mp_parse.metadata import split_into_calls
 from mp_parse.normalizer import (
     expand_assessor_abbreviations,
     normalize_legal_description,
@@ -148,54 +150,30 @@ class TestDeed50058FullText:
         "feet to the point of beginning"
     )
 
-    def test_normalization_produces_thence_segments(self) -> None:
-        """After normalization, there should be at least 7 'thence' occurrences."""
-        result = normalize_legal_description(self.FULL_TEXT)
-        thence_count = result.lower().count("thence")
-        assert thence_count >= 7, (
-            f"Expected >= 7 'thence' segments, got {thence_count}. Normalized text: {result}"
-        )
+    def test_normalized_courses_split_at_both_conjunctions(self) -> None:
+        normalized = normalize_legal_description(self.FULL_TEXT)
+        segments = split_into_calls(normalized)
+        assert segments[1] == "due South 289.81 feet"
+        assert segments[2].startswith("due West 199.44 feet")
+        lengths = ["82.00", "289.81", "199.44", "128.78", "49.18", "113.41", "109.98"]
+        for segment, length in zip(segments, lengths, strict=True):
+            assert f"{length} feet" in segment
 
-    def test_extract_calls_yields_7(self) -> None:
-        """extract_calls() should produce 7 calls from the full deed text."""
-        calls, _tracts = extract_calls(self.FULL_TEXT)
-        assert len(calls) == 7, (
-            f"Expected 7 calls, got {len(calls)}: "
-            f"{[(c.course, c.direction_text, c.distance_ft) for c in calls]}"
+    def test_cardinals_and_quadrants_keep_one_tie_and_six_boundary_courses(self) -> None:
+        calls, tracts = extract_calls(self.FULL_TEXT)
+        assert tracts == []
+        assert [c.is_tie_in for c in calls] == [True] + [False] * 6
+        assert [c.distance_ft for c in calls] == [82, 289.81, 199.44, 128.78, 49.18, 113.41, 109.98]
+        assert [c.bearing_azimuth_deg_from_north for c in calls] == pytest.approx(
+            [
+                180 + 69 + 53 / 60 + 23 / 3600,
+                180,
+                270,
+                360 - 32 / 60 - 30 / 3600,
+                15 + 21 / 60 + 23 / 3600,
+                48 + 3 / 60 + 44 / 3600,
+                69 + 53 / 60 + 23 / 3600,
+            ],
+            abs=1e-8,
         )
-
-    def test_bare_south_call_has_azimuth_180(self) -> None:
-        """The bare 'S 289.81 ft' call should have azimuth 180.0 (due South)."""
-        calls, _tracts = extract_calls(self.FULL_TEXT)
-        south_calls = [
-            c
-            for c in calls
-            if c.bearing_azimuth_deg_from_north is not None
-            and abs(c.bearing_azimuth_deg_from_north - 180.0) < 0.01
-        ]
-        assert len(south_calls) == 1, (
-            f"Expected 1 due South call. Calls: "
-            f"{[(c.course, c.direction_text, c.bearing_azimuth_deg_from_north) for c in calls]}"
-        )
-        assert south_calls[0].distance_ft == 289.81
-
-    def test_bare_west_call_has_azimuth_270(self) -> None:
-        """The bare 'W 199.44 ft' call should have azimuth 270.0 (due West)."""
-        calls, _tracts = extract_calls(self.FULL_TEXT)
-        west_calls = [
-            c
-            for c in calls
-            if c.bearing_azimuth_deg_from_north is not None
-            and abs(c.bearing_azimuth_deg_from_north - 270.0) < 0.01
-        ]
-        assert len(west_calls) == 1, (
-            f"Expected 1 due West call. Calls: "
-            f"{[(c.course, c.direction_text, c.bearing_azimuth_deg_from_north) for c in calls]}"
-        )
-        assert west_calls[0].distance_ft == 199.44
-
-    def test_last_call_closes_to_pob(self) -> None:
-        """The final call should reference 'point of beginning'."""
-        calls, _tracts = extract_calls(self.FULL_TEXT)
-        assert len(calls) == 7
         assert calls[-1].to == "the point of beginning"

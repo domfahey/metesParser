@@ -132,14 +132,8 @@ def test_strip_detection_reads_whole_lead_and_purpose(strip) -> None:
     assert found["width_ft"] in (5.0, 10.0, 15.0, 20.0)
 
 
-def test_partial_lot_strip_is_still_not_a_strip() -> None:
-    assert (
-        detect_strip_exceptions("Lot 12, except the South 43.65 feet of said Lot in even width")
-        == []
-    )
-
-
 NON_STRIP_EXCEPTIONS = [
+    "EXCEPT the South 43.65 feet of said Lot in even width",
     "EXCEPT the South 43.65 feet of said Lot in even width conveyed to Jones",
     "LESS AND EXCEPT the North 10 feet lying along Main Street",
 ]

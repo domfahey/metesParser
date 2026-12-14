@@ -216,6 +216,7 @@ def test_all_vector_components_independently_match_endpoint_finite_differences(r
 
     distances = [c.call.distance_ft for c in req.calls]
     angles = [math.radians(c.call.bearing_azimuth_deg_from_north) for c in req.calls]
+    assert [s.call_id for s in result.sensitivities] == [c.call_id for c in req.calls]
     for i, row in enumerate(result.sensitivities):
         for parameter, vector in (
             (distances, row.distance_derivative),

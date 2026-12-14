@@ -213,8 +213,16 @@ def test_comparison_tolerance_does_not_relax_group_collinearity():
 
 @pytest.mark.parametrize("flag", ["is_tie_in", "is_exception", "is_meander", "is_indefinite"])
 def test_structural_split_does_not_treat_nonboundary_single_as_boundary(flag):
-    data = request([record("a", 100, **{flag: True})], [record("b", 40), record("c", 60)])
+    data = request([record("a", 100)], [record("b", 40), record("c", 60)])
+    control = run(data)
+    assert control.pairs[0].displacement.outcome == "agree"
+    (candidate,) = [d for d in control.structural if d.kind == "split_candidate"]
+    assert candidate.left_call_ids == ("a",)
+    assert candidate.right_call_ids == ("b", "c")
+
+    data["left"]["plot"]["calls"][0]["call"][flag] = True
     result = run(data)
+    assert result.pairs[0].displacement.outcome == "not_comparable"
     assert not any(d.kind in {"split_candidate", "merge_candidate"} for d in result.structural)
 
 

@@ -7,6 +7,7 @@ import zipfile
 from pathlib import Path
 
 import pytest
+from packaging.requirements import Requirement
 
 
 def load_builder():
@@ -65,24 +66,44 @@ def test_runtime_rejects_malformed_or_conflicting_wheels():
         )
 
 
-def test_runtime_preserves_resolution_markers_when_pinning_wheels():
+def test_runtime_preserves_resolution_markers_when_pinning_wheels(tmp_path, monkeypatch):
+    """A local wheel override must preserve every Python-specific external pin."""
     builder = load_builder()
-    lock = tomllib.loads((builder.ROOT / "uv.lock").read_text())
-    multi_version = {
-        pkg["name"]
-        for pkg in lock["package"]
-        if sum(1 for item in lock["package"] if item["name"] == pkg["name"]) > 1
-    }
-    wheels = [Path(f"{name.replace('-', '_')}-9.9.9-py3-none-any.whl") for name in builder.PACKAGES]
-    project = tomllib.loads(builder.runtime_project(wheels, web_map=True))
-    dependencies = project["project"]["dependencies"]
-    assert (
-        any(
-            any(dep.startswith(f"{pkg}==") and ";" in dep for dep in dependencies)
-            for pkg in multi_version
-        )
-        or not multi_version
+    monkeypatch.setattr(builder, "ROOT", tmp_path)
+    monkeypatch.setattr(builder, "PACKAGES", ("mp-review",))
+    (tmp_path / "uv.lock").write_text(
+        """
+        [[package]]
+        name = "mp-review"
+        version = "1.0.0"
+        [package.optional-dependencies]
+        web-map = [{name = "grid-lib"}]
+
+        [[package]]
+        name = "grid-lib"
+        version = "1.0.0"
+        resolution-markers = ["python_full_version < '3.12'"]
+
+        [[package]]
+        name = "grid-lib"
+        version = "2.0.0"
+        resolution-markers = [
+            "python_full_version >= '3.12' and python_full_version < '3.14'",
+            "python_full_version >= '3.14'",
+        ]
+        """,
+        encoding="utf-8",
     )
+    wheels = [Path("mp_review-9.9.9-py3-none-any.whl")]
+    project = tomllib.loads(builder.runtime_project(wheels, web_map=True))
+    pins = [Requirement(dep) for dep in project["project"]["dependencies"]]
+    for version, expected in [("3.11.0", "1.0.0"), ("3.12.0", "2.0.0"), ("3.14.0", "2.0.0")]:
+        active = sorted(
+            f"{pin.name}{pin.specifier}"
+            for pin in pins
+            if pin.marker is None or pin.marker.evaluate({"python_full_version": version})
+        )
+        assert active == [f"grid-lib=={expected}", "mp-review==9.9.9"], version
 
 
 def test_build_cache_is_absolute_when_subprocess_changes_directory(monkeypatch, tmp_path):

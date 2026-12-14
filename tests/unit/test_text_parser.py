@@ -234,33 +234,18 @@ class TestDetectPOBClosure:
 class TestSplitIntoCalls:
     """Test splitting text into individual calls."""
 
-    def test_split_basic_thence_calls(self):
-        """Split multiple THENCE calls."""
-        text = "THENCE N 45° E 100 feet THENCE S 45° W 100 feet"
-        calls = TextParser.split_into_calls(text)
-        assert len(calls) == 2
-        assert "N 45° E 100 feet" in calls[0]
-        assert "S 45° W 100 feet" in calls[1]
-
-    def test_strip_trailing_punctuation(self):
-        """Strip trailing punctuation from calls."""
-        text = "THENCE N 45° E 100 feet; THENCE S 45° W 100 feet."
-        calls = TextParser.split_into_calls(text)
-        assert len(calls) == 2
-        assert not calls[0].endswith(";")
-        assert not calls[1].endswith(".")
-
-    def test_ignore_empty_calls(self):
-        """Ignore empty calls from splitting."""
-        text = "THENCE N 45° E 100 feet THENCE  THENCE S 45° W 100 feet"
-        calls = TextParser.split_into_calls(text)
-        assert len(calls) == 2
-
-    def test_case_insensitive_thence(self):
-        """Handle case-insensitive THENCE."""
-        text = "thence N 45° E 100 feet THENCE S 45° W 100 feet"
-        calls = TextParser.split_into_calls(text)
-        assert len(calls) == 2
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "THENCE N 45° E 100 feet THENCE S 45° W 100 feet",
+            "THENCE N 45° E 100 feet; THENCE S 45° W 100 feet.",
+            "THENCE N 45° E 100 feet THENCE  THENCE S 45° W 100 feet",
+            "thence N 45° E 100 feet THENCE S 45° W 100 feet",
+        ],
+        ids=["basic", "punctuation", "empty-course", "mixed-case"],
+    )
+    def test_keeps_both_courses_in_order_without_delimiters(self, text):
+        assert TextParser.split_into_calls(text) == ["N 45° E 100 feet", "S 45° W 100 feet"]
 
 
 class TestSplitIntoCallsMetadataTruncation:

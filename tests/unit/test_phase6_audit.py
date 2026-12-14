@@ -116,35 +116,17 @@ class TestAuditContext:
         restored = AuditContext.model_validate_json(json_str)
         assert restored == ctx
 
-    def test_mutable_accumulator(self):
-        """AuditContext must allow appending to call_audits (not frozen)."""
-        ctx = AuditContext(
-            run_metadata=RunMetadata(
-                parser_version="0.2.0",
-                llm_provider="test",
-                llm_model="test",
-                prompt_hash="test",
-                timestamp_utc=datetime(2026, 2, 16, tzinfo=UTC),
-                source_pdf="test.pdf",
-                cache_enabled=False,
-            ),
-        )
-        ctx.call_audits.append(CallAudit(course=1, source_excerpt="test"))
-        assert len(ctx.call_audits) == 1
+    def test_call_audits_are_isolated_across_runs(self):
+        first, second = _make_audit_context(), _make_audit_context()
+        audit = CallAudit(course=1, source_excerpt="North 100 feet to a pin")
+        first.call_audits.append(audit)
+        assert second.call_audits == []
+        restored = AuditContext.model_validate_json(first.model_dump_json())
+        assert restored.call_audits == [audit]
 
     def test_mutable_attribute_assignment(self):
         """AuditContext must allow setting extraction_record and verification_audit."""
-        ctx = AuditContext(
-            run_metadata=RunMetadata(
-                parser_version="0.2.0",
-                llm_provider="test",
-                llm_model="test",
-                prompt_hash="test",
-                timestamp_utc=datetime(2026, 2, 16, tzinfo=UTC),
-                source_pdf="test.pdf",
-                cache_enabled=False,
-            ),
-        )
+        ctx = _make_audit_context()
         ctx.extraction_record = ExtractionRecord(
             raw_llm_response="raw deed",
             normalized_text="normalized deed",
@@ -181,18 +163,18 @@ def _make_audit_context() -> AuditContext:
 class TestSourceExcerptCapture:
     def test_extract_calls_populates_call_audits(self):
         ctx = _make_audit_context()
-        text = (
-            "BEGINNING at a point; "
-            "THENCE North 45 degrees East 100.00 feet to a point; "
-            "THENCE South 45 degrees East 100.00 feet to a point; "
-            "THENCE South 45 degrees West 100.00 feet to a point; "
-            "THENCE North 45 degrees West 100.00 feet to the POINT OF BEGINNING."
-        )
+        excerpts = [
+            "North 45 degrees East 100.00 feet to a point",
+            "South 45 degrees East 100.00 feet to a point",
+            "South 45 degrees West 100.00 feet to a point",
+            "North 45 degrees West 100.00 feet to the POINT OF BEGINNING",
+        ]
+        text = "BEGINNING at a point; THENCE " + "; THENCE ".join(excerpts) + "."
         calls = CallExtractor.extract_calls(text, audit_context=ctx)
-        assert len(calls) == 4
-        assert len(ctx.call_audits) == 4
-        assert ctx.call_audits[0].course == 1
-        assert ctx.call_audits[0].source_excerpt == "North 45 degrees East 100.00 feet to a point"
+        assert [c.bearing_azimuth_deg_from_north for c in calls] == [45, 135, 225, 315]
+        assert [(entry.course, entry.source_excerpt) for entry in ctx.call_audits] == list(
+            enumerate(excerpts, start=1)
+        )
 
     def test_extract_calls_no_audit_context(self):
         text = (
@@ -201,7 +183,10 @@ class TestSourceExcerptCapture:
             "THENCE South 45 degrees East 100.00 feet to a point."
         )
         calls = CallExtractor.extract_calls(text)
-        assert len(calls) == 2
+        assert [(c.course, c.bearing_azimuth_deg_from_north, c.distance_ft) for c in calls] == [
+            (1, 45, 100),
+            (2, 135, 100),
+        ]
 
 
 class TestTransformationRecording:
@@ -473,11 +458,14 @@ class TestAuditReporter:
         from metesparser.audit_reporter import AuditReporter
 
         ctx = _make_audit_context()
+        ctx.call_audits.append(CallAudit(course=1, source_excerpt="N 45° E to Smith & Jones"))
         output_path = tmp_path / "test.audit.html"
         AuditReporter.write_report(ctx, output_path)
-        assert output_path.exists()
-        content = output_path.read_text()
+        content = output_path.read_text(encoding="utf-8")
         assert "<!DOCTYPE html>" in content
+        assert "test.pdf" in content
+        assert "N 45° E to Smith &amp; Jones" in content
+        assert "N 45° E to Smith & Jones" not in content
 
     def test_confidence_color_coding(self):
         from metesparser.audit_reporter import AuditReporter
@@ -612,10 +600,11 @@ class TestAuditReporter:
         calls, closure = _verified_square_calls()
         output_path = str(tmp_path / "test.csv")
         CSVBuilder.export_verified_csv(calls, closure, output_path, audit_context=ctx)
-        assert (tmp_path / "test_verified.audit.json").exists()
-        assert (tmp_path / "test_verified.audit.html").exists()
-        html_content = (tmp_path / "test_verified.audit.html").read_text()
-        assert "<!DOCTYPE html>" in html_content
+        saved = json.loads((tmp_path / "test_verified.audit.json").read_bytes())
+        assert saved["run_metadata"] == ctx.run_metadata.model_dump(mode="json")
+        html_content = (tmp_path / "test_verified.audit.html").read_text(encoding="utf-8")
+        assert "test.pdf" in html_content
+        assert "0.2.0" in html_content
 
 
 # ---------------------------------------------------------------------------
@@ -688,8 +677,14 @@ class TestPDFProcessorAudit:
         result = processor.process_deed_pdf("/fake/path.pdf")
 
         assert isinstance(result, LegalDescription)
-        # Should NOT be a tuple
-        assert not isinstance(result, tuple)
+        assert result.source_doc == "path.pdf"
+        assert [(c.bearing_azimuth_deg_from_north, c.distance_ft) for c in result.calls] == [
+            (147, 60),
+            (236, 125),
+            (327, 60),
+            (56, 125),
+        ]
+        assert (result.section, result.township) == ("12", "15 N")
         _assert_mock_client_exhausted(mock_client)
 
     def test_audit_captures_extraction_record(self):

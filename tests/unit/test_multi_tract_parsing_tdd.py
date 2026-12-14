@@ -262,12 +262,19 @@ def test_berlin_exhibit_a_matches_ground_truth(parse, key):
     assert [_course_fields(call)[:2] for call in calls] == expected
 
 
-def test_berlin_exhibit_a_lots_are_tracts():
+@pytest.mark.parametrize("key", ["expected_legal_description", "expected_normalized_text"])
+def test_berlin_exhibit_a_lots_are_tracts(key):
     gt = _load(BERLIN_12941_GT)
-    _calls, tracts = package_extract_with_tracts(gt["expected_legal_description"], strict=True)
-    assert [len(t.calls) for t in tracts] == [
-        sum(c["tract"] == lot for c in gt["expected_calls"]) for lot in ("Lot 17", "Lot 22")
-    ]
+    calls, tracts = package_extract_with_tracts(gt[key], strict=True)
+    assert [t.role_basis for t in tracts] == ["inferred", "inferred"]
+    assert calls == [call for tract in tracts for call in tract.calls]
+    for tract, lot in zip(tracts, ("Lot 17", "Lot 22"), strict=True):
+        expected = [c for c in gt["expected_calls"] if c["tract"] == lot]
+        assert expected
+        assert [(c.course, *_course_fields(c)[:2]) for c in tract.calls] == [
+            (i, round(c["distance_ft"], 2), _rounded_azimuth(c))
+            for i, c in enumerate(expected, start=1)
+        ]
 
 
 @pytest.mark.parametrize("parse", PARSERS)

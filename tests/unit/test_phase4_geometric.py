@@ -161,66 +161,33 @@ class TestDetectMeander:
 class TestMeanderClosureWarning:
     """Tests for meander warnings in ClosureChecker."""
 
-    def test_meander_warning_present(self) -> None:
+    def test_meander_preserves_geometry_but_blocks_full_verification(self) -> None:
         calls = [
             DeedCall(
-                course=1,
-                direction_text="N 45° E",
+                course=i,
+                direction_text=direction,
                 distance_ft=100.0,
-                bearing_azimuth_deg_from_north=45.0,
-                is_meander=True,
-            ),
-            DeedCall(
-                course=2,
-                direction_text="S 45° E",
-                distance_ft=100.0,
-                bearing_azimuth_deg_from_north=135.0,
-            ),
-            DeedCall(
-                course=3,
-                direction_text="S 45° W",
-                distance_ft=100.0,
-                bearing_azimuth_deg_from_north=225.0,
-            ),
-            DeedCall(
-                course=4,
-                direction_text="N 45° W",
-                distance_ft=100.0,
-                bearing_azimuth_deg_from_north=315.0,
-            ),
+                bearing_azimuth_deg_from_north=azimuth,
+            )
+            for i, (direction, azimuth) in enumerate(
+                [("N 45° E", 45), ("S 45° E", 135), ("S 45° W", 225), ("N 45° W", 315)], start=1
+            )
         ]
-        result = ClosureChecker.verify_closure(calls)
-        assert any("meander" in w.lower() for w in result.warnings)
+        ordinary = ClosureChecker.verify_closure(calls)
+        water = ClosureChecker.verify_closure(
+            [calls[0].model_copy(update={"is_meander": True}), *calls[1:]]
+        )
 
-    def test_no_meander_no_warning(self) -> None:
-        calls = [
-            DeedCall(
-                course=1,
-                direction_text="N 45° E",
-                distance_ft=100.0,
-                bearing_azimuth_deg_from_north=45.0,
-            ),
-            DeedCall(
-                course=2,
-                direction_text="S 45° E",
-                distance_ft=100.0,
-                bearing_azimuth_deg_from_north=135.0,
-            ),
-            DeedCall(
-                course=3,
-                direction_text="S 45° W",
-                distance_ft=100.0,
-                bearing_azimuth_deg_from_north=225.0,
-            ),
-            DeedCall(
-                course=4,
-                direction_text="N 45° W",
-                distance_ft=100.0,
-                bearing_azimuth_deg_from_north=315.0,
-            ),
-        ]
-        result = ClosureChecker.verify_closure(calls)
-        assert not any("meander" in w.lower() for w in result.warnings)
+        for result in (ordinary, water):
+            assert result.closure_passed
+            assert result.misclosure_ft == pytest.approx(0, abs=1e-9)
+            assert result.area_sq_ft == pytest.approx(10_000)
+        assert ordinary.warnings == []
+        assert ordinary.is_fully_verified()
+        assert len(water.warnings) == 1
+        assert "meander" in water.warnings[0].lower()
+        assert "courses 1)" in water.warnings[0]
+        assert not water.is_fully_verified()
 
 
 # --- Step 4: Compound / Reverse Curve Detection ---
@@ -370,13 +337,19 @@ class TestCalculateMissingCurveElements:
 class TestMarkTieInCalls:
     """Tests for CallExtractor.mark_tie_in_calls()."""
 
-    def test_no_poc_no_marking(self) -> None:
+    @pytest.mark.parametrize(
+        ("poc", "terminus"),
+        [(None, "the point of beginning"), ("", "the POB"), ("NW corner", "an iron pin")],
+    )
+    def test_preserves_boundary_without_both_commencement_and_terminus(
+        self, poc: str | None, terminus: str
+    ) -> None:
         calls = [
-            DeedCall(course=1, direction_text="N 45° E", distance_ft=100.0),
-            DeedCall(course=2, direction_text="S 45° E", distance_ft=100.0),
+            DeedCall(course=1, direction_text="N 45° E", distance_ft=100.0, to=terminus),
+            DeedCall(course=2, direction_text="S 45° E", distance_ft=75.0, to="a stone"),
         ]
-        result = CallExtractor.mark_tie_in_calls(calls, poc_description=None)
-        assert all(not c.is_tie_in for c in result)
+        expected = [c.model_copy(deep=True) for c in calls]
+        assert CallExtractor.mark_tie_in_calls(calls, poc_description=poc) == expected
 
     def test_poc_with_pob_terminus(self) -> None:
         calls = [
@@ -415,21 +388,6 @@ class TestMarkTieInCalls:
         assert result[0].is_tie_in is True
         assert result[1].is_tie_in is True
         assert result[2].is_tie_in is False
-
-    def test_empty_poc_no_marking(self) -> None:
-        calls = [
-            DeedCall(course=1, direction_text="N 45° E", distance_ft=100.0),
-        ]
-        result = CallExtractor.mark_tie_in_calls(calls, poc_description="")
-        assert all(not c.is_tie_in for c in result)
-
-    def test_no_pob_terminus_marks_none(self) -> None:
-        calls = [
-            DeedCall(course=1, direction_text="N 45° E", distance_ft=100.0, to="an iron pin"),
-            DeedCall(course=2, direction_text="S 45° E", distance_ft=100.0, to="a stone"),
-        ]
-        result = CallExtractor.mark_tie_in_calls(calls, poc_description="NW corner")
-        assert all(not c.is_tie_in for c in result)
 
 
 class TestTieInClosureFiltering:
