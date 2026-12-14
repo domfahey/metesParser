@@ -346,10 +346,11 @@ def _assemble_call_notes(
         note_parts.append(tangent_note)
     if cardinal_only and not pos.chord_positioned:
         note_parts.append("incomplete bearing - cardinal only")
-    elif not note_parts and not parsed_bearing and not is_due_cardinal:
+    elif not parsed_bearing and not is_due_cardinal:
+        # The ambiguity note explains a rejected bearing even beside a meander or tangent note.
         if _is_ambiguous_decimal_bearing((raw_direction or "").strip()):
             note_parts.append(AMBIGUOUS_DECIMAL_DEGREES_NOTE)
-        else:
+        elif not note_parts:
             note_parts.append("incomplete bearing")
     unread_chord = curve_info.get("chord_bearing_unread") if is_curve else None
     if isinstance(unread_chord, str):

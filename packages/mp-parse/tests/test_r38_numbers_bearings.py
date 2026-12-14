@@ -73,6 +73,22 @@ def test_decimal_degrees_are_not_silently_read_as_packed(bearing: str) -> None:
     assert "incomplete bearing - ambiguous decimal degrees" in (call.notes or "")
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "THENCE approximately N 45.50° E 100 feet to a point",
+        "THENCE N 45.5° E 100 feet along the meander of the creek to a point",
+        "THENCE approximately N 45.75° E 100 feet to a point",
+    ],
+)
+def test_ambiguous_decimal_note_survives_a_meander_note(text: str) -> None:
+    call = extract_single_call(text, 1)
+    assert call is not None
+    assert call.bearing_azimuth_deg_from_north is None
+    assert "meander / approximate" in (call.notes or "")
+    assert "incomplete bearing - ambiguous decimal degrees" in (call.notes or "")
+
+
 def test_two_decimal_degrees_stay_unresolved_in_a_full_description() -> None:
     calls, _tracts = extract_calls(
         "BEGINNING at a point; THENCE N 45.50° E 100 feet to a pin; "
