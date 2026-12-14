@@ -347,6 +347,13 @@ def _check_course_lengths(legal: str, calls: list[dict]) -> None:
     courses = _course_evidence(legal, calls)
     for call in calls:
         _, printed = next(courses, ("", {}))
+        if (
+            "arc_length_ft" not in printed
+            and "distance_ft" in printed
+            and printed.keys() & {"radius_ft", "chord_length_ft"}
+        ):
+            # A curve's unlabelled length ("radius 500 feet, a distance of 87.27 feet") is its arc.
+            printed = printed | {"arc_length_ft": printed["distance_ft"]}
         radius = call.get("radius_ft")
         arc = call.get("arc_length_ft")
         delta = call.get("delta_deg")
@@ -693,6 +700,24 @@ class TestPrintedDistanceChecks:
         call.update(radius_ft=182.19, arc_length_ft=4173.79, distance_ft=4173.79)
         with pytest.raises(AssertionError, match="course 1 radius_ft"):
             _check_course_lengths(source, [call])
+
+    def test_unlabelled_curve_length_is_the_arc(self):
+        source = (
+            "THENCE along a curve to the right having a radius of 500.00 feet, "
+            "a distance of 87.27 feet to a pin."
+        )
+        call = {
+            "course": 1,
+            "curve_dir": "right",
+            "radius_ft": 500.0,
+            "arc_length_ft": 87.27,
+            "distance_ft": 87.27,
+        }
+        _check_course_lengths(source, [call])
+        with pytest.raises(AssertionError, match="course 1 arc_length_ft"):
+            _check_course_lengths(source, [call | {"arc_length_ft": None}])
+        with pytest.raises(AssertionError, match="course 1 arc_length_ft"):
+            _check_course_lengths(source, [call | {"arc_length_ft": 500.0, "distance_ft": 500.0}])
 
     def test_curve_chord_cannot_replace_arc_length(self):
         source = "Curve right, arc 100 feet, chord length 98 feet."
