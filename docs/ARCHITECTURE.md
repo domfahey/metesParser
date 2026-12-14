@@ -284,7 +284,7 @@ flowchart TD
     revision_view --> delivery[Explicit DeliveryRequest and source bindings]
     reference --> delivery
     delivery --> snapshot[Immutable delivery snapshot and omission record]
-    snapshot --> export[mp-export: SVG / PDF / DXF / GeoJSON]
+    snapshot --> export[mp-export: SVG / PDF / DXF<br/>mp-review: GeoJSON]
     picker[Offline raster control picker] --> controls[Downloaded control coordinates only]
     controls --> register[Separate raster registration and review]
     register --> prepared
@@ -374,7 +374,7 @@ Corridors are constructed from an explicit centerline `PlotRequest`, ordered wid
 
 PLSS derivation is similarly a supplied-reference computation. The request identifies a dataset version, cited authority, projected scene, section key, specific reference, and supported rectangular-aliquot rule. `mp_verify.plss` computes only from those supplied corners and retains dataset/reference/source hashes; `mp_review.plss` validates and replays its producer files. A PLSS recital alone cannot create nominal section dimensions or corners. The result is reference/context geometry, not a legal boundary, source attestation, or canonical verification. Projected-scene support uses optional geographic dependencies; the no-geo runtime explicitly reports the missing `mp-review[geo]` prerequisite. See the [PLSS reference capability](../plugins/metesparser/skills/plot-plss-reference/SKILL.md).
 
-`DeliveryRequest` selects a published revision, geometry version, layers, formats, units, coordinate mode, placements, and presentation options. `mp_review.delivery` freshly replays the revision and any bound corridor/PLSS sources, checks their manifest/input/geometry identities, and freezes the accepted membership, transforms, metrics, and omissions in a `DeliverySnapshot`. `mp_export.delivery` renders requested SVG, PDF, DXF, and geographic GeoJSON; `publish_delivery` writes immutable artifacts with its manifest last, while `load_delivery` replays and validates the package. PDF/DXF runtime dependencies are bundled in both plugin profiles; geographic projection dependencies remain optional.
+`DeliveryRequest` selects a published revision, geometry version, layers, formats, units, coordinate mode, placements, and presentation options. `mp_review.delivery` freshly replays the revision and any bound corridor/PLSS sources, checks their manifest/input/geometry identities, and freezes the accepted membership, transforms, metrics, and omissions in a `DeliverySnapshot`. `mp_export.delivery` renders requested SVG, PDF, and DXF, and `mp_review.delivery_geojson` builds geographic GeoJSON; `mp_review.delivery.publish_delivery` writes immutable artifacts with its manifest last, while `load_delivery` replays and validates the package. PDF/DXF runtime dependencies are bundled in both plugin profiles; geographic projection dependencies remain optional.
 
 Representation limits are explicit in the snapshot and manifest. DXF/GeoJSON omit drawn labels and presentation rotation while retaining source properties/sidecars; raster layers cannot be embedded in CAD/GIS outputs and are refused when the layer or requested appearance is required. GeoJSON requires an explicitly projected scene and placed coordinates. A revision-bound corridor source must identify the selected revision's actual manifest hash, corridor input hash, boundary geometry hash, and boundary layer ID. Corridor placement binds the original centerline placement, then composes the stored boundary origin once. PLSS export retains the reference's original scene rather than applying a deed placement. Source bytes are omitted unless full-source inclusion is requested; hashes and explicit omission remain recorded. These exports remain advisory and set neither canonical verification nor verified-export eligibility. See [review-package export](../plugins/metesparser/skills/export-review-package/SKILL.md).
 
@@ -442,8 +442,13 @@ GeoJSON is built in `mp_review.delivery` and the other delivery formats in `mp_e
 ### Detailed Flow
 
 ```
-1. PDF Extraction [mp-ocr]
+1. PDF Extraction [mp-ocr; escalation run by Pipeline]
    |-> Configured LLM provider (OpenAI, Gemini, or OpenRouter)
+   |-> Optional legal-page triage before primary OCR (triage_primary_pages, default off)
+   |-> Stage 3 LLM normalization skipped by default (skip_llm_normalize=True); when enabled,
+   |   verify_normalization_integrity() falls back to Stage 2 text on any measurement change
+   |-> Optional blind high-DPI image re-read when verification fails (escalation_policy);
+   |   a disagreeing pass adds a failed ocr_escalation_agreement check
    |-> Retain provider output; sampling settings do not prove repeatability or accuracy
    |-> File-based response caching (CachedLLMClient)
    |-> LLM confidence scoring (7 heuristic signals)
@@ -452,7 +457,7 @@ GeoJSON is built in `mp_review.delivery` and the other delivery formats in `mp_e
 2. Text Normalization [mp-parse]
    |-> Fix OCR errors (5outh -> South, Ea5t -> East)
    |-> Merge wrapped lines (div-\nision -> division)
-   |-> Standardize cardinal directions (South -> S)
+   |-> Expand bare cardinals before a distance (thence S 289.81 feet -> thence due South 289.81 feet)
    '-> Returns: Normalized text
 
 3. Metadata Extraction [mp-parse]
@@ -485,9 +490,10 @@ GeoJSON is built in `mp_review.delivery` and the other delivery formats in `mp_e
    |-> Score per-call quality and overall confidence
    '-> Returns: ClosureResult
 
-7. CSV Export [mp-export]
-   |-> If fully verified: export _verified.csv
-   |-> Else: export regular .csv with warnings
+7. CSV Export [metesparser CLI over mp-export; Pipeline writes nothing]
+   |-> If fully verified: export_verified_csv re-verifies and publishes _verified.csv
+   |-> Else: publish an unverified .csv with warnings
+   |-> csv_publication protects edited outputs and publishes complete file sets
    '-> If audit_context provided: write .audit.json + .audit.html sidecars
 
 8. Audit Sidecar (optional) [mp-export]
@@ -549,6 +555,8 @@ Deltas: dx = dist * sin(az), dy = dist * cos(az)
 - `BaseLLMClient` ABC, `OpenAIClient`, `GeminiClient`, `OpenRouterClient` - Provider implementations
 - `CachedLLMClient` - Disk-cached wrapper for LLM responses
 - `compute_llm_confidence()` - 7 weighted heuristic signals, 0.0-1.0
+- `verify_normalization_integrity()` - Rejects Stage 3 output that reorders, drops, duplicates or changes measurements
+- `mp_ocr.preprocessing`, `generate_text_with_images()` - Bounded PDF-to-PNG rendering and multi-image requests for page triage and blind escalation (`vision` extra)
 
 ### mp-parse
 
@@ -577,6 +585,8 @@ Deltas: dx = dist * sin(az), dy = dist * cos(az)
 8. **Distance Reasonableness** - Flags <0.5 ft, >10x median, >90% perimeter
 9. **Boundary Topology** - Intersections in supported straight and circular-arc boundaries
 
+Added only when they apply: `description_roles_inferred` and `non_boundary_tract` (blocked; see [Description roles and verified export](#description-roles-and-verified-export)) and `ocr_escalation_agreement` (failed when a `Pipeline` escalation pass disagrees with the primary reading).
+
 **Key Functions**:
 - `verify_closure()` - Main verification entry point
 - `calculate_confidence_score()` - 0.0-1.0 weighted score
@@ -592,6 +602,7 @@ Deltas: dx = dist * sin(az), dy = dist * cos(az)
 
 **Key Functions**:
 - `export_verified_csv()` - Recheck exact calls and export only when canonical outcomes are eligible
+- `csv_publication.py` - Publishes complete CSV file sets, retires owned files on rerun, and stops rather than overwrite an edited output
 - `calls_to_csv()`, `csv_to_calls()`, `csv_text_to_calls()` - CSV I/O and retained-byte replay
 - `generate_html()`, `write_report()` - Audit HTML report
 - `plot_html.py`, `plot_svg.py`, `dashboard_html.py`, `revision_html.py`, `delivery.py`, `raster_picker.py`, `online_map_html.py` - Display and delivery renderers
@@ -651,7 +662,8 @@ class DeedCall:
     is_exception: bool                             # EXCEPT/LESS AND EXCEPT marker
     is_meander: bool                               # Water boundary (meander line)
     is_tie_in: bool                                # Tie-in call between POC and POB
-    is_indefinite: bool                            # Vague direction without precise bearing
+    is_indefinite: bool                            # Vague direction without precise bearing (CSV: reserved note, no column)
+    quality: str | None                            # "high" / "medium" / "low" call quality rating
     curve_type: str | None                         # simple/compound/reverse; spiral is explicitly unsupported geometry
     notes: str | None                              # Warnings/flags
 ```
@@ -668,6 +680,9 @@ class ClosureResult:
     area_sq_ft: float                          # Computed area
     area_acres: float                          # Area in acres
     perimeter_ft: float                        # Total perimeter
+    misclosure_available: bool                 # False when a course cannot be positioned
+    area_available: bool                       # False when area cannot be determined
+    perimeter_available: bool                  # False when a course length is not determined
     precision_ratio: float | None              # Misclosure / perimeter ratio
     confidence_score: float | None             # Optional 0.0-1.0 heuristic, not source accuracy
 
@@ -678,6 +693,7 @@ class ClosureResult:
     warnings: list[str]                        # List of warnings
     points: list[Point]                        # All traverse points
     checks: list[CheckResult]                  # passed/failed/not_applicable/blocked + reason
+    source_review_status: str                  # "not_reviewed" / "complete" / "incomplete"; never inferred from geometry
 
     def is_fully_verified(self) -> bool:
         """Check engine geometry eligibility independently of source review."""
@@ -792,9 +808,11 @@ return ClosureResult(..., warnings=warnings)
 
 ## Design Decisions
 
+Decisions with project-specific consequences, such as the description-role gate, verbatim ground truths and the OCR defaults, are recorded as [architecture decision records](adr/README.md). The entries below cover general technology choices.
+
 ### Why Composable Packages?
 
-**Decision**: Keep focused packages independently installable; `mp-review` extends the original seven-package split to eight with deterministic CLI and artifact orchestration.
+**Decision**: Keep focused packages independently installable: seven `mp-*` packages plus the root `metesparser` package, with `mp-review` adding deterministic CLI and artifact orchestration over the original six.
 
 **Rationale**:
 - **Unix philosophy** - Each package does one thing well

@@ -18,6 +18,7 @@ Covers PRs #76–#89, merged after the v0.7.1 tag. Package versions are unchange
 - **`metesparser export` and `metesparser batch`:** export a CSV as local-feet GeoJSON (`geographic_crs_established: false`) or a `metes-review plot`-compatible `review-handoff`, and run extraction over several PDFs into one output directory. Primary-OCR flags `skip_llm_normalize` and `triage_primary_pages`. (#86)
 - **Circular-arc advisory preview (`mp-export` dashboard):** arc preview math, SVG arc rendering and `mp_bearing`-aligned quadrant parsing in `dashboard.js`; strictly advisory. (#86)
 - **Model evaluation script:** `scripts/eval_model_vs_gt.py` scores one model end-to-end against all 87 sample ground truths, with an offline `--self-check`, checkpoint resume and cost tracking. (#79)
+- **Architecture decision records:** [`docs/adr/`](docs/adr/README.md) records seven existing decisions (description-role gate, verbatim ground truths, Stage 3 default, OCR boundary, monolith models, indefinite CSV note, license) and when to write a new one.
 - **GitHub Actions CI:** `.github/workflows/ci.yml` runs five parallel jobs (quality and type, root tests, package tests, plugin tests and review corpus, `pip-audit`) with SHA-pinned actions. (#85, #86)
 
 ### Changed
