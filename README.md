@@ -66,7 +66,7 @@ The launcher requires **Python 3.11+** and **[uv](https://docs.astral.sh/uv/)** 
    - **Claude Cowork:** upload the ZIP through Customize → Plugins. End-to-end host testing is pending.
 4. Supply a document or prepared calls and ask for the specific result you need.
 
-**Release status:** the latest release is v0.7.1 (plugin 2.0.1); see [CHANGELOG.md](CHANGELOG.md). Behaviour listed under `[Unreleased]` is only in a source checkout until the next release.
+**Release status:** the latest release is v0.8.0 (plugin 3.0.0, review engine 3.0.0; reviews saved by earlier engines must be re-run); see [CHANGELOG.md](CHANGELOG.md). Behaviour listed under `[Unreleased]` is only in a source checkout until the next release.
 
 Use the built distribution: `plugins/metesparser/` in a source checkout does not contain its bundled runtime. The standard ZIP includes geographic preparation and delivery dependencies. Online raster reprojection uses the optional web-map profile. See [installation and build profiles](docs/CLAUDE_PLUGIN.md#packaging-and-local-installation) and [project settings](plugins/metesparser/references/plugin-settings.md).
 

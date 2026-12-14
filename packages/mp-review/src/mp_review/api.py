@@ -35,7 +35,7 @@ from .json_input import parse_json
 from .path_safety import atomic_write_bytes, read_safe_bytes, require_safe_output_dir
 from .text import MULTIPLE_PARCELS, prepare_text
 
-ENGINE_VERSION = "2.0.0"
+ENGINE_VERSION = "3.0.0"
 REPLAY_VERSION = "review-replay-1"
 LIMITATIONS = [
     "Deterministic parsing requires source comparison; passing checks does not establish legal validity.",

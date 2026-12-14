@@ -4,6 +4,29 @@ Record user-visible plugin changes here. Keep pending changes under Unreleased a
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-14
+
+Included with MetesParser v0.8.0, with the review engine 3.0.0. Verification results changed, so reviews saved by the 2.0.0 engine inspect as stale and must be re-run. This is not a marketplace publication.
+
+### Added
+
+- The dashboard scenario workbench previews complete circular arcs as well as straight courses. The preview stays advisory; exceptions, meanders, indefinite courses and unsupported curves still require shared-engine rendering.
+
+### Changed
+
+- Verified-export reruns stop if an output was edited, its ownership cannot be established, or a legacy verification summary lacks the SHA-256 inventory. Use a new output name in those cases.
+
+### Fixed
+
+- Rebuilt runtime wheels with the December 2026 audit fixes: wrapped measurements such as `100-1/2 feet` keep their value, contradictory bearings and curve measurements require review, indefinite flags survive CSV round trips, and exports publish complete file sets. See the [project changelog](../../CHANGELOG.md#080---2026-12-14).
+- Street names such as `Sycamore Street` are no longer classified as tree or stone monuments.
+- The launcher reports an error when the locked runtime fingerprint cannot be validated instead of continuing without it.
+
+### Security
+
+- Runtime wheels use `pillow` 13.0.0 with explicit image-format allowlists, bounded file reads, symlink-safe paths and atomic writes, and a restrictive content-security policy on standalone HTML outputs.
+- The chat Skill bootstrap installs `uv` 0.13.10, past a published vulnerability in 0.9.6.
+
 ## [2.0.1] - 2026-11-25
 
 Included with MetesParser v0.7.1, keeping review engine 2.0.0 compatibility with rebuilt deterministic runtime wheels and updated engine fingerprint. This is not a marketplace publication.
