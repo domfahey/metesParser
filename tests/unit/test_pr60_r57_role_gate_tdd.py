@@ -127,10 +127,20 @@ def test_flat_calls_of_a_blocked_deed_are_marked(name: str) -> None:
     assert all(_marked(c) for t in tracts for c in t.calls)
 
 
-@pytest.mark.parametrize("name", ["plain", "mineral_single_parcel", "close0_two_headed_parcels"])
-def test_established_roles_leave_calls_unmarked(name: str) -> None:
-    calls, _ = extract_calls(PROBES[name], strict=True)
+@pytest.mark.parametrize(
+    ("name", "sides"),
+    [("plain", [100]), ("mineral_single_parcel", [100]), ("close0_two_headed_parcels", [100, 20])],
+)
+def test_established_roles_leave_calls_unmarked(name: str, sides: list[int]) -> None:
+    calls, tracts = extract_calls(PROBES[name], strict=True)
+    assert [c.distance_ft for c in calls] == [side for side in sides for _ in range(4)]
     assert not any(_marked(c) for c in calls)
+    assert roles_need_review(tracts, calls) == []
+    boundaries = [t.calls for t in tracts] if tracts else [calls]
+    for boundary, side in zip(boundaries, sides, strict=True):
+        result = verify_closure(boundary)
+        assert result.is_fully_verified()
+        assert result.area_sq_ft == pytest.approx(side**2)
 
 
 # --- verification and export: every path consults the gate ----------------------------
@@ -162,8 +172,11 @@ def test_marked_calls_are_blocked_after_a_csv_round_trip(tmp_path: Path) -> None
 def test_tract_verification_reports_one_role_check() -> None:
     calls, tracts = extract_calls(TWO_UNHEADED, strict=True)
     marked_tracts = [t.model_copy(update={"calls": mark_roles_review(t.calls)}) for t in tracts]
-    for result in verify_closure(calls, tracts=marked_tracts):
-        assert [c.name for c in result.checks].count(DESCRIPTION_ROLES_CHECK) == 1
+    results = verify_closure(calls, tracts=marked_tracts)
+    assert len(results) == len(marked_tracts) == 2
+    for result in results:
+        assert [c.status for c in result.checks if c.name == DESCRIPTION_ROLES_CHECK] == ["blocked"]
+        assert not result.is_fully_verified()
 
 
 def test_dashboard_calculation_is_blocked_by_the_mark() -> None:

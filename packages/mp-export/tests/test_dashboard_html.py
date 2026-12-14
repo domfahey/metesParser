@@ -206,15 +206,19 @@ def test_relative_analysis_does_not_claim_canonical_checks_ran():
 def test_renderer_fingerprint_captures_asset_changes_separately(tmp_path, monkeypatch, asset):
     import mp_export.dashboard_html as renderer
 
-    assert re.fullmatch(r"[a-f0-9]{64}", renderer_fingerprint())
-    assert renderer_fingerprint() == renderer_fingerprint()
+    original = renderer_fingerprint()
+    assert re.fullmatch(r"[a-f0-9]{64}", original)
     for path in renderer._ASSETS.iterdir():
         if path.is_file():
             (tmp_path / path.name).write_bytes(path.read_bytes())
     monkeypatch.setattr(renderer, "_ASSETS", tmp_path)
-    before = renderer_fingerprint()
-    (tmp_path / asset).write_text("/* Changed presentation asset */")
-    assert renderer_fingerprint() != before
+    assert renderer_fingerprint() == original
+    target = tmp_path / asset
+    content = target.read_bytes()
+    target.write_bytes(content + b"\n/* Changed presentation asset */")
+    assert renderer_fingerprint() != original
+    target.write_bytes(content)
+    assert renderer_fingerprint() == original
 
 
 @pytest.mark.parametrize("kind", ["absolute", "relative"])

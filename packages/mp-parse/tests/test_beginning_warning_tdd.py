@@ -1,6 +1,7 @@
 """Closing POB wording is not a second tract-start clause."""
 
 import pytest
+from mp_models import TractType
 from mp_parse.tracts import split_into_tracts
 from structlog.testing import capture_logs
 
@@ -45,7 +46,11 @@ def test_two_complete_descriptions_still_produce_two_tracts():
         "BEGINNING at pin; THENCE due North 100 feet to the place of beginning. "
         "BEGINNING in road; THENCE due East 100 feet to the point of beginning."
     )
-    assert len(split_into_tracts(text)) == 2
+    first, second = text.removesuffix(".").split(". ")
+    assert split_into_tracts(text) == [
+        (first, "Tract 1", TractType.MAIN),
+        (second, "Tract 2", TractType.MAIN),
+    ]
 
 
 def square(opening, size):

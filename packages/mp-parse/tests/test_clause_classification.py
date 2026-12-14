@@ -7,7 +7,6 @@ clause, causing main tract metes calls to be classified as exceptions.
 
 from __future__ import annotations
 
-import pytest
 from mp_parse.calls import extract_calls
 from mp_parse.metadata import split_exception_clauses
 
@@ -140,69 +139,22 @@ class TestSplitExceptionClausesLotQualifier:
 class TestLotExceptClauseClassification:
     """End-to-end clause classification for deed 50306-00349."""
 
-    def test_sample_split_produces_main_and_exception(self) -> None:
-        """The sample text should split into main tract + exception, not all-exception."""
-        result = split_exception_clauses(LOT_EXCEPT_TEXT)
-        main_tracts = [r for r in result if r[1] is False]
-        exception_tracts = [r for r in result if r[1] is True]
-        assert len(main_tracts) == 1, "Expected exactly one main tract"
-        assert len(exception_tracts) == 1, "Expected exactly one exception tract"
+    def test_only_the_structural_exception_splits_the_description(self) -> None:
+        main, exception = LOT_EXCEPT_TEXT.split(" EXCEPT ")
+        assert split_exception_clauses(LOT_EXCEPT_TEXT) == [(main, False), (exception, True)]
 
-    def test_sample_main_tract_has_thence(self) -> None:
-        """Main tract text should contain THENCE (the metes calls)."""
-        result = split_exception_clauses(LOT_EXCEPT_TEXT)
-        main_tracts = [r for r in result if r[1] is False]
-        assert any("thence" in t[0].lower() for t in main_tracts), (
-            "Main tract should contain metes calls with THENCE"
-        )
-
-    def test_sample_extract_calls_main_tract_count(self) -> None:
-        """The sample should produce 4 main tract calls (is_exception=False)."""
-        calls, _tracts = extract_calls(LOT_EXCEPT_TEXT)
-        main_calls = [c for c in calls if not c.is_exception]
-        assert len(main_calls) == 4, (
-            f"Expected 4 main tract calls, got {len(main_calls)}: "
-            f"{[(c.course, c.direction_text, c.distance_ft) for c in main_calls]}"
-        )
-
-    def test_sample_extract_calls_exception_count(self) -> None:
-        """The sample should produce 11 exception calls (is_exception=True)."""
-        calls, _tracts = extract_calls(LOT_EXCEPT_TEXT)
-        exception_calls = [c for c in calls if c.is_exception]
-        assert len(exception_calls) == 11, (
-            f"Expected 11 exception calls, got {len(exception_calls)}: "
-            f"{[(c.course, c.direction_text, c.distance_ft) for c in exception_calls]}"
-        )
-
-    def test_sample_main_tract_first_call_distance(self) -> None:
-        """First main tract call should have distance 153.00 ft."""
-        calls, _tracts = extract_calls(LOT_EXCEPT_TEXT)
-        main_calls = [c for c in calls if not c.is_exception]
-        assert len(main_calls) == 4
-        first = main_calls[0]
-        assert first.distance_ft == pytest.approx(153.00, abs=0.01)
-
-    def test_sample_main_tract_last_call_closes(self) -> None:
-        """Last main tract call should close to POB."""
-        calls, _tracts = extract_calls(LOT_EXCEPT_TEXT)
-        main_calls = [c for c in calls if not c.is_exception]
-        assert len(main_calls) == 4
-        last = main_calls[-1]
-        assert last.to is not None
-        assert "point of beginning" in last.to.lower()
-
-    def test_sample_exception_first_call_distance(self) -> None:
-        """First exception call should have distance 85.33 ft."""
-        calls, _tracts = extract_calls(LOT_EXCEPT_TEXT)
-        exception_calls = [c for c in calls if c.is_exception]
-        assert len(exception_calls) == 11
-        first = exception_calls[0]
-        assert first.distance_ft == pytest.approx(85.33, abs=0.01)
-
-    def test_sample_total_call_count(self) -> None:
-        """The sample should produce exactly 15 total calls (4 main + 11 exception)."""
-        calls, _tracts = extract_calls(LOT_EXCEPT_TEXT)
-        assert len(calls) == 15, f"Expected 15 total calls, got {len(calls)}"
+    def test_lot_qualifier_and_locator_distances_are_excluded_from_both_boundaries(self) -> None:
+        calls, _ = extract_calls(LOT_EXCEPT_TEXT)
+        main = [153, 82.96, 131.04, 80]
+        exception = [85.33, 128, 18.67, 2.83, 18.67, 2, 39.33, 2, 1.33, 7.54, 124.67]
+        assert [(c.distance_ft, c.is_exception) for c in calls] == [
+            *((d, False) for d in main),
+            *((d, True) for d in exception),
+        ]
+        assert [(c.course, c.to) for c in calls if c.to] == [
+            (4, "the point of beginning"),
+            (15, "the point of beginning"),
+        ]
 
 
 class TestSingleClauseDeedUnchanged:

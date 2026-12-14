@@ -1476,16 +1476,21 @@ class TestCycle3UncoveredTextGapsWordTokenAlignment:
         seg2 = (
             "TRACT 2: BEGINNING at a stake; THENCE N 90° E 100 feet. Containing 10,000 square feet."
         )
-        gaps = _uncovered_text_gaps(
-            working,
-            [
-                (seg1, "Tract 1", mp_models.TractType.MAIN),
-                (seg2, "Tract 2", mp_models.TractType.ADDITION),
-            ],
-        )
-        assert not any(
-            (a := extract_area_statement(g)) is not None and a["value_sq_ft"] <= 0 for g in gaps
-        )
+        segments = [
+            (seg1, "Tract 1", mp_models.TractType.MAIN),
+            (seg2, "Tract 2", mp_models.TractType.ADDITION),
+        ]
+
+        def uncovered_areas(text: str) -> list[float]:
+            return [
+                area["value_sq_ft"]
+                for gap in _uncovered_text_gaps(text, segments)
+                if (area := extract_area_statement(gap)) is not None
+            ]
+
+        assert uncovered_areas(working) == []
+        with_gap = working.replace("\n", "\nContaining -5 acres.\n")
+        assert uncovered_areas(with_gap) == [-217_800.0]
 
 
 class TestCycle3RegexBacktrackingHardening:

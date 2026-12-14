@@ -21,31 +21,22 @@ NUMBERED_CALLS = (
 
 
 @pytest.mark.parametrize(
-    "extract_calls",
-    [package_extract_calls, MonolithCallExtractor.extract_calls],
-    ids=["package", "monolith"],
+    "marker", ["1.", "1)", "(1)"], ids=["period", "bare-paren", "parenthesized"]
 )
-def test_numbered_multiline_calls_are_preserved(extract_calls) -> None:
-    calls = extract_calls(NUMBERED_CALLS)
-    assert len(calls) == 4
-    assert [call.to for call in calls] == [
-        "an iron pin",
-        "a stone",
-        "an iron pipe",
-        "the point of beginning",
-    ]
-
-
-@pytest.mark.parametrize("marker", ["1)", "(1)"], ids=["bare-paren", "parenthesized"])
 @pytest.mark.parametrize(
     "extract_calls",
     [package_extract_calls, MonolithCallExtractor.extract_calls],
     ids=["package", "monolith"],
 )
-def test_numbered_call_marker_variants_are_preserved(marker, extract_calls) -> None:
+def test_numbered_multiline_calls_are_preserved(marker, extract_calls) -> None:
     text = NUMBERED_CALLS.replace("1.", marker, 1).replace("2.", marker.replace("1", "2"), 1)
     calls = extract_calls(text)
-    assert len(calls) == 4
+    assert [(c.course, c.bearing_azimuth_deg_from_north, c.distance_ft, c.to) for c in calls] == [
+        (1, 45, 100, "an iron pin"),
+        (2, 135, 100, "a stone"),
+        (3, 225, 100, "an iron pipe"),
+        (4, 315, 100, "the point of beginning"),
+    ]
 
 
 @pytest.mark.parametrize(

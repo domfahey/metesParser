@@ -81,7 +81,7 @@ class TestTraverseComputation:
         assert math.isclose(points[1].y, 250.0, abs_tol=0.01)
 
     def test_skips_incomplete_bearings(self):
-        """Skip calls with None bearings (meanders)."""
+        """A preview can skip an unknown bearing, while verification stays blocked."""
         calls = [
             DeedCall(
                 course=1,
@@ -106,7 +106,12 @@ class TestTraverseComputation:
 
         points = ClosureChecker.compute_traverse(calls)
 
-        assert len(points) == 3
+        assert points == [Point(x=0, y=0), Point(x=0, y=100), Point(x=100, y=100)]
+        result = ClosureChecker.verify_closure(calls)
+        assert not result.misclosure_available
+        assert not result.area_available
+        assert not result.is_fully_verified()
+        assert any(c.name == "traverse_closure" and c.status == "blocked" for c in result.checks)
 
 
 class TestClosureVerification:

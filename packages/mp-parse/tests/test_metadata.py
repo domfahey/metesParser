@@ -303,14 +303,14 @@ class TestSplitIntoCalls:
 
         text = "BEGINNING at pin; THENCE North 100 feet; THENCE East 50 feet"
         result = split_into_calls(text)
-        assert len(result) == 2  # BEGINNING is excluded
+        assert result == ["North 100 feet", "East 50 feet"]
 
     def test_numbered_calls(self) -> None:
         from mp_parse.metadata import split_into_calls
 
         text = "1. North 100 feet\n2. East 50 feet\n3. South 100 feet"
         result = split_into_calls(text)
-        assert len(result) == 3
+        assert result == ["North 100 feet", "East 50 feet", "South 100 feet"]
 
 
 class TestExtractDistance:

@@ -85,7 +85,7 @@ def test_published_with_grid_replays_without_grid(tmp_path, monkeypatch):
 
 def _far_publish(tmp_path):
     context = _module("test_delivery_context_area")
-    bundle, revision, request = context._far_context_module()._placed_case(tmp_path)
+    bundle, revision, request = context._far_context_case(tmp_path)
     request = context._with_far_layer(request, required=False)
     result = publish_delivery(bundle, revision, request, tmp_path / "deliveries")
     assert result["status"] == "needs_review", result
@@ -174,7 +174,7 @@ def test_replay_detects_changed_manifest_omissions(tmp_path):
 
 def test_publish_still_fails_closed_on_required_out_of_area_layer(tmp_path):
     context = _module("test_delivery_context_area")
-    bundle, revision, request = context._far_context_module()._placed_case(tmp_path)
+    bundle, revision, request = context._far_context_case(tmp_path)
     request = context._with_far_layer(request, required=True)
     result = publish_delivery(bundle, revision, request, tmp_path / "deliveries")
     assert result["status"] == "error", result

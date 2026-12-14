@@ -21,13 +21,15 @@ class TestMultipleBeginningBlocks:
             "THENCE N 45\u00b000' W 200 feet; "
             "THENCE N 45\u00b000' E 200 feet to the POINT OF BEGINNING."
         )
-        result = split_into_tracts(text)
-        assert len(result) == 2
+        main, addition = text.removesuffix(".").split(". ALSO ")
+        assert split_into_tracts(text) == [
+            (main, "Tract 1", TractType.MAIN),
+            (addition, "Addition 1", TractType.ADDITION),
+        ]
 
     def test_single_beginning_block_no_split(self):
         text = "BEGINNING at a point THENCE N 45\u00b000' E 100 feet to the POINT OF BEGINNING."
-        result = split_into_tracts(text)
-        assert len(result) == 1
+        assert split_into_tracts(text) == [(text, "Tract 1", TractType.MAIN)]
 
     def test_except_beginning_block(self):
         text = (
@@ -789,8 +791,7 @@ def test_unmatched_recital_drop_is_logged():
     assert any(e["log_level"] == "warning" and "recital" in e["event"].lower() for e in logs)
 
 
-def test_15_euclid_7433_sample_matches_ground_truth_tract_count():
-    # Ground truth: 2 tracts (Tract #1 with 2 calls, Tract #2 with 4 calls).
+def test_euclid_tracts_keep_their_own_courses_without_inventing_bearings():
     from pathlib import Path
 
     md = (
@@ -800,9 +801,23 @@ def test_15_euclid_7433_sample_matches_ground_truth_tract_count():
     )
     if not md.exists():
         pytest.skip("sample deed markdown not available")
-    text = md.read_text()
+    text = md.read_text(encoding="utf-8")
     for source in (text, normalize_legal_description(text)):
-        assert len(split_into_tracts(source)) == 2
+        segments = split_into_tracts(source)
+        assert [(label, role) for _, label, role in segments] == [
+            ("Tract 1", TractType.MAIN),
+            ("Tract 2", TractType.MAIN),
+        ]
+        assert segments[0][0].startswith("TRACT #1:")
+        assert segments[1][0].startswith("TRACT #2:")
+        calls, tracts = extract_calls(source, strict=True)
+        assert [[(c.direction_text, c.distance_ft) for c in t.calls] for t in tracts] == [
+            [("southwestwardly", 80), ("northwestwardly", 142)],
+            [("westwardly", 10), ("northwardly", 142), ("eastwardly", 10), ("southwardly", 142)],
+        ]
+        assert [(c.bearing_azimuth_deg_from_north, c.notes) for c in calls] == [
+            (None, "incomplete bearing - cardinal only")
+        ] * 6
 
 
 class TestStructuralHeadingWithoutTerminator:

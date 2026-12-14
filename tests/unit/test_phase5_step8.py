@@ -9,9 +9,7 @@ class TestWitnessTrees:
     def test_extract_single_witness_tree(self) -> None:
         text = "a white oak, 14 inches diameter, bears N 35\u00b0 W, 12 links distant"
         trees = TextParser.extract_witness_trees(text)
-        assert len(trees) == 1
-        assert "white oak" in trees[0]
-        assert "14 inches" in trees[0]
+        assert trees == [text]
 
     def test_extract_multiple_witness_trees(self) -> None:
         text = (
@@ -19,7 +17,7 @@ class TestWitnessTrees:
             "a hickory, 10 inches diameter, bears S 60\u00b0 E, 8 links distant"
         )
         trees = TextParser.extract_witness_trees(text)
-        assert len(trees) == 2
+        assert trees == text.split("; ")
 
     def test_extract_witness_tree_with_bears(self) -> None:
         text = "a post oak 12 in dia bears N 22\u00b030' E 15 links dist"

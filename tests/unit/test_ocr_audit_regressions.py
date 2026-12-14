@@ -107,4 +107,14 @@ def test_page_triage_recovers_missing_leg_when_endpoint_is_offset_from_start() -
         result = processor.process_deed_pdf("offline-fixture.pdf")
 
     retry.assert_called_once_with("offline-fixture.pdf")
-    assert len(result.calls) == 4
+    assert [(c.bearing_azimuth_deg_from_north, c.distance_ft) for c in result.calls] == [
+        (0, 100),
+        (90, 100),
+        (180, 100),
+        (270, 100),
+    ]
+    assert result.calls[2].to == "a pin 100 feet from the point of beginning"
+    assert result.calls[3].to == "the point of beginning"
+    closure = verify_closure(result.calls)
+    assert closure.is_fully_verified()
+    assert closure.area_sq_ft == pytest.approx(10_000)

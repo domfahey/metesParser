@@ -61,7 +61,13 @@ def test_endpoint_point_of_beginning_does_not_make_initial_course_a_preamble(par
         "N 45° E 100 feet; THENCE S 45° E 100 feet; THENCE "
         "S 45° W 100 feet; THENCE N 45° W 100 feet to the point of beginning"
     )
-    assert len(calls) == 4
+    assert [(c.course, c.bearing_azimuth_deg_from_north, c.distance_ft) for c in calls] == [
+        (1, 45, 100),
+        (2, 135, 100),
+        (3, 225, 100),
+        (4, 315, 100),
+    ]
+    assert calls[-1].to == "the point of beginning"
 
 
 @pytest.mark.parametrize("parse_calls", APIS)

@@ -1192,7 +1192,13 @@ def test_stage_summaries_preserve_actual_reasons_artifact_owners_and_dependencie
 
 def test_valid_stage_summaries_have_no_invented_reasons(chain):
     result = inspect(chain)
+    assert {s["stage"] for s in result["stages"] if s["status"] == "present_valid"} == {
+        "convert",
+        "extract",
+        "review",
+    }
     for stage in result["stages"]:
+        assert stage["status"] in {"present_valid", "not_requested"}
         assert stage["reasons"] == []
 
 

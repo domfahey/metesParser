@@ -111,40 +111,17 @@ MULTI_PARCEL_TEXT = (
 class TestDetectParcelMarkers:
     """Tests for detect_parcel_markers()."""
 
-    def test_detects_parcel_a_and_b_lettered(self) -> None:
-        """Detect 'Parcel A' and 'Parcel B' markers in sample text."""
+    def test_sample_markers_point_to_their_source_headings_in_order(self) -> None:
         markers = detect_parcel_markers(MULTI_PARCEL_TEXT)
-        labels = [m["label"] for m in markers]
-        assert "Parcel A" in labels
-        assert "Parcel B" in labels
-
-    def test_detects_combined_description_marker(self) -> None:
-        """Detect 'Combine Legal Description' marker in sample text."""
-        markers = detect_parcel_markers(MULTI_PARCEL_TEXT)
-        labels = [m["label"] for m in markers]
-        # The ground truth says "Combine Legal Description:" (without 'd')
-        assert "Combine Legal Description" in labels
-
-    def test_marker_positions_are_ascending(self) -> None:
-        """Markers should appear in ascending position order."""
-        markers = detect_parcel_markers(MULTI_PARCEL_TEXT)
-        positions = [m["position"] for m in markers]
-        assert positions == sorted(positions)
-
-    def test_marker_types_are_lettered(self) -> None:
-        """Parcel A/B markers should have marker_type 'lettered'."""
-        markers = detect_parcel_markers(MULTI_PARCEL_TEXT)
-        lettered = [m for m in markers if m["label"] in ("Parcel A", "Parcel B")]
-        assert len(lettered) == 2
-        for m in lettered:
-            assert m["marker_type"] == "lettered"
-
-    def test_combined_marker_type(self) -> None:
-        """Combined Legal Description markers should have marker_type 'combined'."""
-        markers = detect_parcel_markers(MULTI_PARCEL_TEXT)
-        combined = [m for m in markers if "combine" in m["label"].lower()]
-        assert len(combined) == 1
-        assert combined[0]["marker_type"] == "combined"
+        assert [(m["label"], m["marker_type"], m["position"]) for m in markers] == [
+            ("Parcel A", "lettered", MULTI_PARCEL_TEXT.index("Parcel A (Northern")),
+            ("Parcel B", "lettered", MULTI_PARCEL_TEXT.index("Parcel B (Southern")),
+            (
+                "Combine Legal Description",
+                "combined",
+                MULTI_PARCEL_TEXT.index("Combine Legal Description:"),
+            ),
+        ]
 
     def test_numbered_parcels(self) -> None:
         """Detect 'Parcel 1:', 'Parcel 2:' numbered markers."""
@@ -200,7 +177,11 @@ class TestDetectParcelMarkers:
         """Markers should be detected regardless of case."""
         text = "parcel a: First parcel.\nPARCEL B: Second parcel.\nParcel C: Third parcel."
         markers = detect_parcel_markers(text)
-        assert len(markers) == 3
+        assert [(m["label"], m["position"]) for m in markers] == [
+            ("Parcel A", 0),
+            ("Parcel B", text.index("PARCEL B")),
+            ("Parcel C", text.index("Parcel C")),
+        ]
 
     def test_combined_legal_description_with_d(self) -> None:
         """Detect 'Combined Legal Description:' (with the 'd')."""
@@ -219,72 +200,20 @@ class TestDetectParcelMarkers:
         markers = detect_parcel_markers(text)
         assert [m["label"] for m in markers] == ["Parcel A"]
 
-    def test_three_markers_in_sample(self) -> None:
-        """The sample text should produce exactly 3 markers."""
-        markers = detect_parcel_markers(MULTI_PARCEL_TEXT)
-        assert len(markers) == 3
-
-
-# ===========================================================================
-# split_into_parcels tests
-# ===========================================================================
-
 
 class TestSplitIntoParcels:
     """Tests for split_into_parcels()."""
 
-    def test_sample_splits_into_three_parcels(self) -> None:
-        """The sample deed should split into 3 parcels."""
+    def test_sample_preserves_complete_disjoint_parcel_descriptions(self) -> None:
+        _, after_a = MULTI_PARCEL_TEXT.split("Parcel A (Northern Tract of land):")
+        north, after_b = after_a.split("Parcel B (Southern Tract of land):")
+        south, combined = after_b.split("Combine Legal Description:")
         parcels = split_into_parcels(MULTI_PARCEL_TEXT)
-        assert len(parcels) == 3
-
-    def test_sample_parcel_labels(self) -> None:
-        """The sample parcels should have correct labels."""
-        parcels = split_into_parcels(MULTI_PARCEL_TEXT)
-        labels = [p["label"] for p in parcels]
-        assert labels == ["Parcel A", "Parcel B", "Combine Legal Description"]
-
-    def test_sample_parcel_types(self) -> None:
-        """The sample parcels A and B are primary, combined is combined."""
-        parcels = split_into_parcels(MULTI_PARCEL_TEXT)
-        assert parcels[0]["parcel_type"] == "primary"
-        assert parcels[1]["parcel_type"] == "primary"
-        assert parcels[2]["parcel_type"] == "combined"
-
-    def test_sample_parcel_a_contains_point_of_beginning(self) -> None:
-        """Parcel A text should contain 'point of beginning'."""
-        parcels = split_into_parcels(MULTI_PARCEL_TEXT)
-        parcel_a = parcels[0]
-        assert "point of beginning" in parcel_a["text"].lower()
-
-    def test_sample_parcel_b_contains_point_of_beginning(self) -> None:
-        """Parcel B text should contain 'point of beginning'."""
-        parcels = split_into_parcels(MULTI_PARCEL_TEXT)
-        parcel_b = parcels[1]
-        assert "point of beginning" in parcel_b["text"].lower()
-
-    def test_sample_combined_contains_point_of_beginning(self) -> None:
-        """Combined parcel text should contain 'point of beginning'."""
-        parcels = split_into_parcels(MULTI_PARCEL_TEXT)
-        combined = parcels[2]
-        assert "point of beginning" in combined["text"].lower()
-
-    def test_sample_parcel_a_mentions_640(self) -> None:
-        """Parcel A uses 640.19 feet in its commencing clause."""
-        parcels = split_into_parcels(MULTI_PARCEL_TEXT)
-        assert "640.19" in parcels[0]["text"]
-
-    def test_sample_parcel_b_mentions_574(self) -> None:
-        """Parcel B uses 574.17 feet in its commencing clause."""
-        parcels = split_into_parcels(MULTI_PARCEL_TEXT)
-        assert "574.17" in parcels[1]["text"]
-
-    def test_sample_parcels_do_not_overlap(self) -> None:
-        """No parcel text should contain content from another parcel's unique data."""
-        parcels = split_into_parcels(MULTI_PARCEL_TEXT)
-        # Parcel A has "640.19" but Parcel B should not
-        assert "640.19" not in parcels[1]["text"]
-        assert "640.19" not in parcels[2]["text"]
+        assert [(p["label"], p["parcel_type"], p["text"]) for p in parcels] == [
+            ("Parcel A", "primary", north.strip()),
+            ("Parcel B", "primary", south.strip()),
+            ("Combine Legal Description", "combined", combined.strip()),
+        ]
 
     def test_single_parcel_returns_one_entry(self) -> None:
         """Text without parcel markers returns a single parcel."""
@@ -336,7 +265,10 @@ class TestSplitIntoParcels:
         """Splitting works regardless of case."""
         text = "parcel a: First parcel text.\nparcel b: Second parcel text."
         parcels = split_into_parcels(text)
-        assert len(parcels) == 2
+        assert [(p["label"], p["text"]) for p in parcels] == [
+            ("Parcel A", "First parcel text."),
+            ("Parcel B", "Second parcel text."),
+        ]
 
     def test_empty_text_returns_single_empty_parcel(self) -> None:
         """Empty text returns a single parcel with the empty string."""
@@ -348,31 +280,16 @@ class TestSplitIntoParcels:
         """Parcel text should be stripped of leading/trailing whitespace."""
         text = "Parcel A:   Lots of space here.   \nParcel B:   More space here.   "
         parcels = split_into_parcels(text)
-        for p in parcels:
-            assert p["text"] == p["text"].strip()
-
-    def test_sample_combined_has_611_64(self) -> None:
-        """Combined description has the aggregate curve (611.64 feet) not found in A or B."""
-        parcels = split_into_parcels(MULTI_PARCEL_TEXT)
-        combined = parcels[2]
-        assert "611.64" in combined["text"]
-        # 611.64 should NOT be in Parcel A or B
-        assert "611.64" not in parcels[0]["text"]
-        assert "611.64" not in parcels[1]["text"]
+        assert [p["text"] for p in parcels] == ["Lots of space here.", "More space here."]
 
     def test_dash_separated_splitting(self) -> None:
         """PARCEL A - and PARCEL B - delimiters work."""
         text = "PARCEL A - First lot described here.\nPARCEL B - Second lot described here."
         parcels = split_into_parcels(text)
-        assert len(parcels) == 2
-
-    def test_parcel_dict_keys(self) -> None:
-        """Each parcel dict has the expected keys."""
-        parcels = split_into_parcels(MULTI_PARCEL_TEXT)
-        for p in parcels:
-            assert "label" in p
-            assert "text" in p
-            assert "parcel_type" in p
+        assert [(p["label"], p["text"]) for p in parcels] == [
+            ("Parcel A", "First lot described here."),
+            ("Parcel B", "Second lot described here."),
+        ]
 
 
 def test_combined_description_after_marked_parcels_has_its_own_ties() -> None:

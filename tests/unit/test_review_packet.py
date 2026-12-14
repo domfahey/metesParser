@@ -669,44 +669,22 @@ class TestGenerateAllPackets:
         (d / "deed_a.ground_truth.json").write_text(json.dumps(SIMPLE_GT))
         (d / "deed_b.ground_truth.json").write_text(json.dumps(CARDINAL_ONLY_GT))
 
-    def test_creates_output_directory(self, tmp_path: Path) -> None:
-        """Creates output dir if it doesn't exist."""
+    def test_each_packet_uses_only_its_own_deed_and_courses(self, tmp_path: Path) -> None:
         src = tmp_path / "deeds"
         src.mkdir()
         self._write_gt_files(src)
         out = tmp_path / "packets"
-
-        generate_all_packets(src, out)
-
-        assert out.is_dir()
-
-    def test_generates_one_html_per_gt(self, tmp_path: Path) -> None:
-        """One HTML file per ground truth JSON."""
-        src = tmp_path / "deeds"
-        src.mkdir()
-        self._write_gt_files(src)
-        out = tmp_path / "packets"
-
         paths = generate_all_packets(src, out)
-
-        assert len(paths) == 2
-        for p in paths:
-            assert p.suffix == ".html"
-            assert p.exists()
-
-    def test_html_files_are_valid(self, tmp_path: Path) -> None:
-        """Generated HTML files contain expected structure."""
-        src = tmp_path / "deeds"
-        src.mkdir()
-        self._write_gt_files(src)
-        out = tmp_path / "packets"
-
-        paths = generate_all_packets(src, out)
-
-        for p in paths:
-            content = p.read_text()
-            assert "<!DOCTYPE html>" in content
-            assert "Call-by-Call Review" in content
+        assert sorted(paths) == [out / "deed_a_review.html", out / "deed_b_review.html"]
+        measured, cardinal = [p.read_text(encoding="utf-8") for p in sorted(paths)]
+        for page in (measured, cardinal):
+            assert "<!DOCTYPE html>" in page
+            assert "Call-by-Call Review" in page
+        assert "18 Pennbrook Drive" in measured and "18 Pennbrook Drive" not in cardinal
+        assert "southwesterly line of Concord Drive" in measured
+        assert "38 Birchall Drive" in cardinal and "38 Birchall Drive" not in measured
+        assert "incomplete bearing - cardinal only" in cardinal
+        assert "southwesterly line of Concord Drive" not in cardinal
 
     def test_returns_empty_for_no_gt_files(self, tmp_path: Path) -> None:
         """Returns empty list when no GT files exist."""
@@ -728,4 +706,4 @@ class TestGenerateAllPackets:
 
         paths = generate_all_packets(src, out)
 
-        assert len(paths) == 1
+        assert paths == [out / "deed_a_review.html"]

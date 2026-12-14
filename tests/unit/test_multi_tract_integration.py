@@ -109,5 +109,18 @@ class TestSplitAndExtract:
             "THENCE North 45 degrees 00 minutes 00 seconds East, a distance of 200.00 feet "
             "to the POINT OF BEGINNING."
         )
-        segments = split_into_tracts(text)
-        assert len(segments) == 2
+        main, addition = text.removesuffix(".").split(". ALSO ")
+        assert split_into_tracts(text) == [
+            (main, "Tract 1", TractType.MAIN),
+            (addition, "Addition 1", TractType.ADDITION),
+        ]
+        calls, tracts = extract_calls(text)
+        results = verify_closure(calls, tracts=tracts)
+        assert [r.area_sq_ft for r in results] == pytest.approx([10_000, 40_000])
+        for result in results:
+            assert result.closure_passed
+            assert not result.is_fully_verified()
+            assert any(
+                c.name == "description_roles_inferred" and c.status == "blocked"
+                for c in result.checks
+            )

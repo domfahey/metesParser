@@ -5,9 +5,13 @@ from __future__ import annotations
 import importlib.util
 import json
 import re
+import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
+
+from tests.fixtures.parse_script import assert_parse_invocation, setup_parse_script_env
 
 
 def _load_audit_module():
@@ -577,7 +581,20 @@ class TestAuditNearRepeatedDescriptions:
         lot_a = self.LOT.format(street="Ellis", d1="265.21", d5="81.52")
         lot_b = self.LOT.format(street="Ellis", d1="200.00", d5="60.00")
         calls = mod.extract_calls_from_md(f"{lot_a}\n\n{lot_b}")
-        assert len(calls) == 12
+        assert [call["distance_ft"] for call in calls] == [
+            265.21,
+            125,
+            42.79,
+            172,
+            81.52,
+            248.31,
+            200,
+            125,
+            42.79,
+            172,
+            60,
+            248.31,
+        ]
 
 
 class TestAuditDecimalCommas:
@@ -636,7 +653,11 @@ class TestAuditRecordedDeedForms:
             "thence North 73 degrees 05 minutes 24 seconds West 128.00 feet to the point of beginning."
         )
         md_text = f"Parcel 1: Lot 13, EXCEPT that part described as {parcel}\n\nParcel 2: {parcel}"
-        assert len(mod.extract_calls_from_md(md_text)) == 4
+        calls = mod.extract_calls_from_md(md_text)
+        assert [(c["call_num"], c["azimuth"], c["distance_ft"]) for c in calls] == [
+            (1, 196.91, 85.33),
+            (2, 286.91, 128.0),
+        ] * 2
 
     def test_note_between_number_and_feet(self) -> None:
         mod = _load_audit_module()
@@ -722,193 +743,78 @@ def _load_script(script_name: str):
 class TestParsePdfsToMdScript:
     """Tests for scripts/parse_pdfs_to_md.sh safety, CLI checks, and --force handling."""
 
-    REPO_ROOT = Path(__file__).resolve().parents[2]
-    SCRIPT_PATH = REPO_ROOT / "scripts" / "parse_pdfs_to_md.sh"
-
     def test_force_with_no_file_args_quotes_api_key_copies_md_and_cleans_config(
         self, tmp_path: Path
     ) -> None:
-        import os
-        import shutil
-        import subprocess
-
-        repo_root = tmp_path / "repo"
-        scripts_dir = repo_root / "scripts"
-        sample_dir = repo_root / "sample_deeds"
-        scripts_dir.mkdir(parents=True)
-        sample_dir.mkdir(parents=True)
-
-        script_copy = scripts_dir / "parse_pdfs_to_md.sh"
-        script_copy.write_text(self.SCRIPT_PATH.read_text(encoding="utf-8"), encoding="utf-8")
-        os.chmod(script_copy, 0o755)
-
-        pdf_a = sample_dir / "deed.pdf"
-        pdf_a.write_bytes(b"%PDF")
-        existing_md = sample_dir / "deed.md"
-        existing_md.write_text("old markdown", encoding="utf-8")
-
-        fake_home = tmp_path / "home"
-        parse_cache = fake_home / ".parse"
-        parse_cache.mkdir(parents=True)
+        script, samples, cache, env = setup_parse_script_env(
+            tmp_path,
+            'cp "$3" "$HOME/captured_config.json"\n'
+            'printf "fresh parsed md\\n" > "$HOME/.parse/deed with spaces.pdf.md"\n',
+        )
+        env.pop("LLAMA_CLOUD_API_KEY")
+        home = Path(env["HOME"])
         api_key = "key'with\"quotes\\and$special"
-        (fake_home / ".semtools_config.json").write_text(
-            json.dumps({"parse": {"api_key": api_key}}),
-            encoding="utf-8",
+        (home / ".semtools_config.json").write_text(
+            json.dumps({"parse": {"api_key": api_key}}), encoding="utf-8"
         )
-        (parse_cache / "deed.pdf.md").write_text("stale cache", encoding="utf-8")
-
-        bin_dir = tmp_path / "bin"
-        bin_dir.mkdir()
-        for tool in (
-            "bash",
-            "dirname",
-            "basename",
-            "mktemp",
-            "rm",
-            "cat",
-            "find",
-            "sort",
-            "cp",
-            "python3",
-        ):
-            resolved = shutil.which(tool)
-            if resolved:
-                (bin_dir / tool).symlink_to(resolved)
-
-        captured_cfg = tmp_path / "captured_config.json"
-        captured_cfg_path = tmp_path / "captured_config_path.txt"
-        fake_parse = bin_dir / "parse"
-        fake_parse.write_text(
-            "#!/usr/bin/env bash\n"
-            'cfg=""\n'
-            "while [ $# -gt 0 ]; do\n"
-            '  if [ "$1" = "-c" ]; then cfg="$2"; shift 2; continue; fi\n'
-            "  shift\n"
-            "done\n"
-            f'printf "%s" "$cfg" > "{captured_cfg_path}"\n'
-            f'cp "$cfg" "{captured_cfg}"\n'
-            f'printf "fresh parsed md\\n" > "{parse_cache / "deed.pdf.md"}"\n'
-            "exit 0\n",
-            encoding="utf-8",
-        )
-        os.chmod(fake_parse, 0o755)
+        pdf = samples / "deed with spaces.pdf"
+        pdf.write_bytes(b"%PDF")
+        markdown = pdf.with_suffix(".md")
+        markdown.write_text("old markdown", encoding="utf-8")
+        (cache / f"{pdf.name}.md").write_text("stale cache", encoding="utf-8")
 
         proc = subprocess.run(
-            ["bash", str(script_copy), "--force"],
-            env={"PATH": str(bin_dir), "HOME": str(fake_home)},
-            capture_output=True,
-            text=True,
-            check=False,
+            ["bash", str(script), "--force"], env=env, capture_output=True, text=True, check=False
         )
 
         assert proc.returncode == 0, proc.stderr
-        assert captured_cfg.exists()
-        parsed_cfg = json.loads(captured_cfg.read_text(encoding="utf-8"))
-        assert parsed_cfg["parse"]["api_key"] == api_key
-        temp_cfg = Path(captured_cfg_path.read_text(encoding="utf-8"))
-        assert not temp_cfg.exists(), "EXIT trap must delete temporary config file"
-        assert existing_md.read_text(encoding="utf-8") == "fresh parsed md\n"
+        assert_parse_invocation(env, pdf)
+        config = json.loads((home / "captured_config.json").read_text(encoding="utf-8"))
+        assert config["parse"]["api_key"] == api_key
+        assert config["parse"]["parse_kwargs"] == {"tier": "agentic_plus", "version": "latest"}
+        assert api_key not in proc.stdout + proc.stderr
+        assert markdown.read_text(encoding="utf-8") == "fresh parsed md\n"
         assert "Done: 1 parsed, 0 failed." in proc.stdout
 
     def test_fails_cleanly_when_parse_cli_missing(self, tmp_path: Path) -> None:
-        import os
-        import shutil
-        import subprocess
-
-        # Provide bash/python3/standard bins without any `parse` binary.
-        bin_dir = tmp_path / "bin"
-        bin_dir.mkdir()
-        for tool in ("bash", "dirname", "basename", "mktemp", "rm", "cat", "find", "sort", "cp"):
-            resolved = shutil.which(tool)
-            if resolved:
-                (bin_dir / tool).symlink_to(resolved)
-
-        env = {"PATH": str(bin_dir), "HOME": str(tmp_path), "LLAMA_CLOUD_API_KEY": "test-key"}
+        script, samples, cache, env = setup_parse_script_env(tmp_path)
+        (samples / "deed.pdf").write_bytes(b"%PDF")
         proc = subprocess.run(
-            ["bash", str(self.SCRIPT_PATH)],
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
+            ["bash", str(script)], env=env, capture_output=True, text=True, check=False
         )
-        assert proc.returncode != 0
-        assert "parse" in (proc.stderr + proc.stdout).lower()
-        assert not os.path.exists(tmp_path / ".parse")
+        assert proc.returncode == 1
+        assert "'parse' CLI (semtools) not found in PATH" in proc.stderr
+        assert not cache.exists()
+        assert not (samples / "deed.md").exists()
 
-    def test_force_with_file_arg_clears_cache_and_exits_nonzero_on_missing_output(
-        self, tmp_path: Path
+    @pytest.mark.parametrize("force_first", [True, False], ids=["flag-first", "flag-last"])
+    def test_force_clears_only_the_queued_pdf_before_parse_and_reports_missing_output(
+        self, tmp_path: Path, force_first: bool
     ) -> None:
-        import os
-        import shutil
-        import subprocess
+        script, samples, cache, env = setup_parse_script_env(
+            tmp_path,
+            'if [[ -f "$HOME/.parse/a.pdf.md" ]]; then printf stale; else printf clear; fi '
+            '> "$HOME/cache-state"\n',
+        )
+        pdf_a, pdf_b = samples / "a.pdf", samples / "b.pdf"
+        for pdf in (pdf_a, pdf_b):
+            pdf.write_bytes(b"%PDF")
+            (cache / f"{pdf.name}.md").write_text(f"cached {pdf.name}", encoding="utf-8")
 
-        fake_home = tmp_path / "home"
-        parse_cache = fake_home / ".parse"
-        parse_cache.mkdir(parents=True)
-        # Semtools config with single-quote in API key to verify safe quoting.
-        (fake_home / ".semtools_config.json").write_text(
-            json.dumps({"parse": {"api_key": "key'with\"quotes"}}),
-            encoding="utf-8",
+        args = ["--force", str(pdf_a)] if force_first else [str(pdf_a), "--force"]
+        proc = subprocess.run(
+            ["bash", str(script), *args], env=env, capture_output=True, text=True, check=False
         )
 
-        pdf_dir = tmp_path / "pdfs"
-        pdf_dir.mkdir()
-        pdf_a = pdf_dir / "a.pdf"
-        pdf_b = pdf_dir / "b.pdf"
-        pdf_a.write_bytes(b"%PDF")
-        pdf_b.write_bytes(b"%PDF")
-        (parse_cache / "a.pdf.md").write_text("stale cache", encoding="utf-8")
-
-        bin_dir = tmp_path / "bin"
-        bin_dir.mkdir()
-        for tool in (
-            "bash",
-            "dirname",
-            "basename",
-            "mktemp",
-            "rm",
-            "cat",
-            "find",
-            "sort",
-            "cp",
-            "python3",
-        ):
-            resolved = shutil.which(tool)
-            if resolved:
-                (bin_dir / tool).symlink_to(resolved)
-
-        # Fake `parse` CLI that logs its args, records whether stale cache was already removed
-        # before it ran, and does not create output so FAILED > 0 triggers exit 1.
-        marker = tmp_path / "cache_existed_at_parse_time"
-        args_log = tmp_path / "parse_args.log"
-        fake_parse = bin_dir / "parse"
-        fake_parse.write_text(
-            "#!/usr/bin/env bash\n"
-            f'printf "%s\\n" "$@" > "{args_log}"\n'
-            f'if [ -f "{parse_cache / "a.pdf.md"}" ]; then touch "{marker}"; fi\n'
-            "exit 0\n",
-            encoding="utf-8",
-        )
-        os.chmod(fake_parse, 0o755)
-
-        for args in (["--force", str(pdf_a)], [str(pdf_a), "--force"]):
-            (parse_cache / "a.pdf.md").write_text("stale cache", encoding="utf-8")
-            marker.unlink(missing_ok=True)
-            args_log.unlink(missing_ok=True)
-            proc = subprocess.run(
-                ["bash", str(self.SCRIPT_PATH), *args],
-                env={"PATH": str(bin_dir), "HOME": str(fake_home)},
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            assert args_log.exists(), f"parse was never invoked for {args}: {proc.stderr}"
-            logged = args_log.read_text(encoding="utf-8").splitlines()
-            assert str(pdf_a) in logged
-            assert str(pdf_b) not in logged
-            assert "Done: 0 parsed, 1 failed." in proc.stdout
-            assert proc.returncode == 1, f"Expected exit 1 on FAILED > 0 for {args}"
-            assert not marker.exists(), f"--force did not clear cache before parse for {args}"
+        assert_parse_invocation(env, pdf_a)
+        assert (Path(env["HOME"]) / "cache-state").read_text(encoding="utf-8") == "clear"
+        assert (cache / "b.pdf.md").read_text(encoding="utf-8") == "cached b.pdf"
+        assert not (cache / "a.pdf.md").exists()
+        assert not pdf_a.with_suffix(".md").exists()
+        assert not pdf_b.with_suffix(".md").exists()
+        assert proc.returncode == 1
+        assert "Missing output for: a.pdf" in proc.stderr
+        assert "Done: 0 parsed, 1 failed." in proc.stdout
 
 
 class TestExtractSampleDeedsScript:

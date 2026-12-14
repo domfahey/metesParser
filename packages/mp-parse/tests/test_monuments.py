@@ -233,13 +233,18 @@ class TestClassifyMonumentStatus:
         assert classify_monument_status(None) is None
 
 
-class TestMonumentPatterns:
-    def test_patterns_list_available(self) -> None:
-        from mp_parse.monuments import MONUMENT_PATTERNS
+def test_monument_type_and_status_follow_each_endpoint() -> None:
+    from mp_parse.calls import extract_calls
 
-        assert len(MONUMENT_PATTERNS) > 20
-
-    def test_status_patterns_available(self) -> None:
-        from mp_parse.monuments import MONUMENT_STATUS_PATTERNS
-
-        assert len(MONUMENT_STATUS_PATTERNS) >= 5
+    calls, _ = extract_calls(
+        "BEGINNING at a pin; THENCE N 0° E 100 feet along Stone Road to a capped iron pin found; "
+        "THENCE N 90° E 30 feet to an iron pipe set; THENCE S 0° E 100 feet to a point; "
+        "THENCE N 90° W 30 feet to the point of beginning."
+    )
+    assert calls[0].along == "Stone Road"
+    assert [(c.to, c.monument_type, c.monument_status) for c in calls] == [
+        ("a capped iron pin found", "capped_pin", "found"),
+        ("an iron pipe set", "iron_pipe", "set"),
+        ("a point", None, None),
+        ("the point of beginning", None, None),
+    ]

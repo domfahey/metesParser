@@ -183,8 +183,8 @@ def test_without_commencing_no_course_is_a_tie_in():
     text = COMMENCING.replace("COMMENCING at the corner of X and Y; thence N 45° E 50 feet", "")
     text = "BEGINNING at a pin" + text.removeprefix(" to the point of beginning")
     calls, _ = extract_calls(text)
-    assert len(calls) == 4
-    assert not any(c.is_tie_in for c in calls)
+    assert _azimuths(calls) == SQUARE
+    assert [c.is_tie_in for c in calls] == [False] * 4
 
 
 def test_no_tie_in_is_guessed_across_a_skipped_course():
@@ -195,7 +195,8 @@ def test_no_tie_in_is_guessed_across_a_skipped_course():
     # Course 1 was skipped: the first call reaching the point of beginning may not be
     # the tie, so no boundary is guessed.
     gapped = [c.model_copy(update={"course": c.course + 1}) for c in unmarked]
-    assert not any(c.is_tie_in for c in _mark_commencement_tie_ins(gapped, COMMENCING, 1))
+    expected = [c.model_copy(deep=True) for c in gapped]
+    assert _mark_commencement_tie_ins(gapped, COMMENCING, 1) == expected
 
 
 def test_commencing_at_the_point_of_beginning_marks_no_tie_in():
@@ -205,7 +206,9 @@ def test_commencing_at_the_point_of_beginning_marks_no_tie_in():
         "100 feet to the point of beginning."
     )
     calls, _ = extract_calls(text)
-    assert not any(c.is_tie_in for c in calls)
+    assert _azimuths(calls) == SQUARE
+    assert [c.is_tie_in for c in calls] == [False] * 4
+    assert verify_closure(calls).area_sq_ft == pytest.approx(10_000)
 
 
 def test_commencing_tie_in_per_tract():

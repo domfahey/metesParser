@@ -51,10 +51,11 @@ def test_pdf_processor_prefers_injected_client(monkeypatch):
     def _fail_factory(self, provider):
         raise AssertionError("Should not initialize internal client")
 
-    monkeypatch.setattr(PDFProcessor, "_create_client", _fail_factory, raising=False)
+    monkeypatch.setattr(PDFProcessor, "_create_client", _fail_factory)
 
-    processor = PDFProcessor(client=RecordingClient(), cache=False)
-    assert isinstance(processor.client, RecordingClient)
+    client = RecordingClient()
+    processor = PDFProcessor(client=client, cache=False)
+    assert processor.client is client
 
 
 def test_extract_text_from_pdf_uses_llm_client(tmp_path):

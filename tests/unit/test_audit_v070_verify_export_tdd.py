@@ -240,9 +240,11 @@ def test_check_distance_reasonableness_uses_curve_arc_length() -> None:
     )
     straight = _line(2, 90.0, 100.0)
 
-    warnings = check_distance_reasonableness([curve, straight])
-
-    assert not any("suspiciously short" in w for w in warnings)
+    assert check_distance_reasonableness([curve, straight]) == []
+    # The same placeholder cannot conceal an actually short arc.
+    short = curve.model_copy(update={"arc_length_ft": 0.25})
+    warnings = check_distance_reasonableness([short, straight, _line(3, 180.0, 100.0)])
+    assert warnings == ["Course 1: suspiciously short distance (0.25 ft)"]
 
 
 # ---------------------------------------------------------------------------
@@ -302,13 +304,12 @@ def test_multi_tract_verify_closure_preserves_inferred_role_block_with_double_en
         tracts=[t1, t2],
         double_entry_calls=[*t1.calls, *t2.calls],
     )
-    assert all(
-        any(c.name == "description_roles_inferred" and c.status == "blocked" for c in r.checks)
-        for r in results
-    )
-    assert all(
-        any(c.name == "double_entry" and c.status == "passed" for c in r.checks) for r in results
-    )
+    assert [r.area_sq_ft for r in results] == pytest.approx([10_000, 2_500])
+    for result in results:
+        checks = {c.name: c.status for c in result.checks}
+        assert checks["description_roles_inferred"] == "blocked"
+        assert checks["double_entry"] == "passed"
+        assert not result.is_fully_verified()
 
 
 def test_closure_tolerance_propagates_to_exception_area_and_intersections() -> None:

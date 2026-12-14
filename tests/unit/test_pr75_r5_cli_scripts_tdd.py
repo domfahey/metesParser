@@ -8,7 +8,6 @@ import json
 import math
 import os
 import re
-import shutil
 import signal
 import subprocess
 import time
@@ -50,6 +49,7 @@ from metesparser.models import (
 from metesparser.pipeline import Pipeline
 from metesparser.review_packet import _as_bool, generate_traverse_plot
 from metesparser.run_registry import RunManifest, RunResults, format_comparison_table
+from tests.fixtures.parse_script import assert_parse_invocation, setup_parse_script_env
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -1255,63 +1255,9 @@ def test_build_claude_plugin_passes_utf8_encoding_to_all_read_and_write_text() -
 # ---------------------------------------------------------------------------
 
 
-def _setup_parse_script_env(
-    tmp_path: Path, fake_parse_body: str
-) -> tuple[Path, Path, Path, dict[str, str]]:
-    repo_root = tmp_path / "repo"
-    scripts_dir = repo_root / "scripts"
-    sample_dir = repo_root / "sample_deeds"
-    scripts_dir.mkdir(parents=True)
-    sample_dir.mkdir(parents=True)
-
-    script_copy = scripts_dir / "parse_pdfs_to_md.sh"
-    script_copy.write_text(
-        (REPO_ROOT / "scripts" / "parse_pdfs_to_md.sh").read_text(encoding="utf-8"),
-        encoding="utf-8",
-    )
-    os.chmod(script_copy, 0o755)
-
-    fake_home = tmp_path / "home"
-    parse_cache = fake_home / ".parse"
-    parse_cache.mkdir(parents=True)
-
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    for tool in (
-        "bash",
-        "dirname",
-        "basename",
-        "mktemp",
-        "rm",
-        "cat",
-        "find",
-        "sort",
-        "cp",
-        "tr",
-        "python3",
-    ):
-        resolved = shutil.which(tool)
-        if resolved:
-            (bin_dir / tool).symlink_to(resolved)
-
-    fake_parse = bin_dir / "parse"
-    fake_parse.write_text(
-        "#!/usr/bin/env bash\n" + fake_parse_body.replace("__PARSE_CACHE__", str(parse_cache)),
-        encoding="utf-8",
-    )
-    os.chmod(fake_parse, 0o755)
-
-    env = {
-        "PATH": str(bin_dir),
-        "HOME": str(fake_home),
-        "LLAMA_CLOUD_API_KEY": "test-key",
-    }
-    return script_copy, sample_dir, parse_cache, env
-
-
 @pytest.mark.slow
 def test_parse_pdfs_rejects_unrecognized_flag(tmp_path: Path) -> None:
-    script, _, _, env = _setup_parse_script_env(tmp_path, "exit 0\n")
+    script, _, _, env = setup_parse_script_env(tmp_path, "exit 0\n")
     proc = subprocess.run(
         ["bash", str(script), "--bad-flag"],
         env=env,
@@ -1327,7 +1273,7 @@ def test_parse_pdfs_rejects_unrecognized_flag(tmp_path: Path) -> None:
 def test_parse_pdfs_missing_explicit_file_exits_nonzero_without_misleading_message(
     tmp_path: Path,
 ) -> None:
-    script, _, _, env = _setup_parse_script_env(tmp_path, "exit 0\n")
+    script, _, _, env = setup_parse_script_env(tmp_path, "exit 0\n")
     proc = subprocess.run(
         ["bash", str(script), "does_not_exist.pdf"],
         env=env,
@@ -1342,9 +1288,9 @@ def test_parse_pdfs_missing_explicit_file_exits_nonzero_without_misleading_messa
 
 @pytest.mark.slow
 def test_parse_pdfs_uppercase_pdf_extension_produces_clean_md(tmp_path: Path) -> None:
-    script, sample_dir, _, env = _setup_parse_script_env(
+    script, sample_dir, _, env = setup_parse_script_env(
         tmp_path,
-        'printf "parsed upper\\n" > "__PARSE_CACHE__/UPPER_DEED.PDF.md"\nexit 0\n',
+        'printf "parsed upper\\n" > "$HOME/.parse/UPPER_DEED.PDF.md"\nexit 0\n',
     )
     upper_pdf = sample_dir / "UPPER_DEED.PDF"
     upper_pdf.write_bytes(b"%PDF")
@@ -1357,16 +1303,16 @@ def test_parse_pdfs_uppercase_pdf_extension_produces_clean_md(tmp_path: Path) ->
         check=False,
     )
     assert proc.returncode == 0, proc.stderr
+    assert_parse_invocation(env, upper_pdf)
     assert (sample_dir / "UPPER_DEED.md").read_text(encoding="utf-8") == "parsed upper\n"
     assert not (sample_dir / "UPPER_DEED.PDF.md").exists()
 
 
 @pytest.mark.slow
 def test_parse_pdfs_detects_duplicate_basenames_before_invoking_parse(tmp_path: Path) -> None:
-    invoked_marker = tmp_path / "parse_was_invoked"
-    script, _, _, env = _setup_parse_script_env(
+    script, _, _, env = setup_parse_script_env(
         tmp_path,
-        f'printf "invoked\\n" > "{invoked_marker}"\nexit 0\n',
+        "exit 0",
     )
     dir_a = tmp_path / "dir_a"
     dir_b = tmp_path / "dir_b"
@@ -1386,14 +1332,14 @@ def test_parse_pdfs_detects_duplicate_basenames_before_invoking_parse(tmp_path: 
     )
     assert proc.returncode != 0
     assert "same.pdf" in proc.stderr
-    assert not invoked_marker.exists()
+    assert not (Path(env["HOME"]) / "parse-args").exists()
 
 
 @pytest.mark.slow
 def test_parse_pdfs_handles_leading_dash_filename_with_double_dash(tmp_path: Path) -> None:
-    script, sample_dir, _, env = _setup_parse_script_env(
+    script, sample_dir, _, env = setup_parse_script_env(
         tmp_path,
-        'printf "dash ok\\n" > "__PARSE_CACHE__/-dash.pdf.md"\nexit 0\n',
+        'printf "dash ok\\n" > "$HOME/.parse/-dash.pdf.md"\nexit 0\n',
     )
     dash_pdf = sample_dir / "-dash.pdf"
     dash_pdf.write_bytes(b"%PDF")
@@ -1407,14 +1353,15 @@ def test_parse_pdfs_handles_leading_dash_filename_with_double_dash(tmp_path: Pat
         check=False,
     )
     assert proc.returncode == 0, proc.stderr
+    assert_parse_invocation(env, dash_pdf)
     assert (sample_dir / "-dash.md").read_text(encoding="utf-8") == "dash ok\n"
 
 
 @pytest.mark.slow
 def test_parse_pdfs_copies_partial_successes_when_parse_exits_nonzero(tmp_path: Path) -> None:
-    script, sample_dir, _, env = _setup_parse_script_env(
+    script, sample_dir, _, env = setup_parse_script_env(
         tmp_path,
-        'printf "ok content\\n" > "__PARSE_CACHE__/ok.pdf.md"\nexit 2\n',
+        'printf "ok content\\n" > "$HOME/.parse/ok.pdf.md"\nexit 2\n',
     )
     pdf_ok = sample_dir / "ok.pdf"
     pdf_fail = sample_dir / "fail.pdf"
@@ -1428,8 +1375,11 @@ def test_parse_pdfs_copies_partial_successes_when_parse_exits_nonzero(tmp_path: 
         text=True,
         check=False,
     )
-    assert proc.returncode != 0
+    assert proc.returncode == 1
     assert (sample_dir / "ok.md").read_text(encoding="utf-8") == "ok content\n"
+    assert_parse_invocation(env, pdf_ok, pdf_fail)
+    assert "exited with status 2" in proc.stderr
+    assert "Missing output for: fail.pdf" in proc.stderr
     assert not (sample_dir / "fail.md").exists()
     assert "Done: 1 parsed, 1 failed." in proc.stdout
 
@@ -1438,9 +1388,9 @@ def test_parse_pdfs_copies_partial_successes_when_parse_exits_nonzero(tmp_path: 
 def test_parse_pdfs_exits_nonzero_when_parse_fails_even_if_all_outputs_exist(
     tmp_path: Path,
 ) -> None:
-    script, sample_dir, _, env = _setup_parse_script_env(
+    script, sample_dir, _, env = setup_parse_script_env(
         tmp_path,
-        'printf "ok content\\n" > "__PARSE_CACHE__/ok.pdf.md"\nexit 3\n',
+        'printf "ok content\\n" > "$HOME/.parse/ok.pdf.md"\nexit 3\n',
     )
     pdf_ok = sample_dir / "ok.pdf"
     pdf_ok.write_bytes(b"%PDF")
@@ -1452,7 +1402,10 @@ def test_parse_pdfs_exits_nonzero_when_parse_fails_even_if_all_outputs_exist(
         text=True,
         check=False,
     )
-    assert proc.returncode != 0
+    assert proc.returncode == 1
+    assert_parse_invocation(env, pdf_ok)
+    assert "exited with status 3" in proc.stderr
+    assert "Done: 1 parsed, 0 failed." in proc.stdout
     assert (sample_dir / "ok.md").read_text(encoding="utf-8") == "ok content\n"
 
 
@@ -1460,11 +1413,9 @@ def test_parse_pdfs_exits_nonzero_when_parse_fails_even_if_all_outputs_exist(
 def test_parse_pdfs_missing_arg_alongside_valid_exits_before_invoking_parse(
     tmp_path: Path,
 ) -> None:
-    invoked_marker = tmp_path / "parse_was_invoked"
-    script, sample_dir, _, env = _setup_parse_script_env(
+    script, sample_dir, _, env = setup_parse_script_env(
         tmp_path,
-        f'printf "invoked\\n" > "{invoked_marker}"\n'
-        'printf "good md\\n" > "__PARSE_CACHE__/good.pdf.md"\nexit 0\n',
+        'printf "good md\\n" > "$HOME/.parse/good.pdf.md"\nexit 0\n',
     )
     good_pdf = sample_dir / "good.pdf"
     good_pdf.write_bytes(b"%PDF")
@@ -1478,13 +1429,13 @@ def test_parse_pdfs_missing_arg_alongside_valid_exits_before_invoking_parse(
     )
     assert proc.returncode == 1
     assert "missing.pdf" in proc.stderr
-    assert not invoked_marker.exists()
+    assert not (Path(env["HOME"]) / "parse-args").exists()
     assert not (sample_dir / "good.md").exists()
 
 
 @pytest.mark.slow
 def test_parse_pdfs_clears_stale_cache_before_parse_without_force(tmp_path: Path) -> None:
-    script, sample_dir, parse_cache, env = _setup_parse_script_env(
+    script, sample_dir, parse_cache, env = setup_parse_script_env(
         tmp_path,
         "exit 2\n",
     )
@@ -1503,6 +1454,7 @@ def test_parse_pdfs_clears_stale_cache_before_parse_without_force(tmp_path: Path
         check=False,
     )
     assert proc.returncode == 1
+    assert_parse_invocation(env, deed_pdf)
     assert deed_md.read_text(encoding="utf-8") == "original md\n"
     assert not stale_cache.exists()
     assert "Done: 0 parsed, 1 failed." in proc.stdout
@@ -1512,11 +1464,9 @@ def test_parse_pdfs_clears_stale_cache_before_parse_without_force(tmp_path: Path
 def test_parse_pdfs_no_arg_discovery_uppercase_pdf_creates_and_skips_second_run(
     tmp_path: Path,
 ) -> None:
-    invocations = tmp_path / "invocations.log"
-    script, sample_dir, _, env = _setup_parse_script_env(
+    script, sample_dir, _, env = setup_parse_script_env(
         tmp_path,
-        f'printf "run\\n" >> "{invocations}"\n'
-        'printf "parsed upper\\n" > "__PARSE_CACHE__/UPPER_DEED.PDF.md"\nexit 0\n',
+        'printf "parsed upper\\n" > "$HOME/.parse/UPPER_DEED.PDF.md"\nexit 0\n',
     )
     upper_pdf = sample_dir / "UPPER_DEED.PDF"
     upper_pdf.write_bytes(b"%PDF")
@@ -1529,9 +1479,9 @@ def test_parse_pdfs_no_arg_discovery_uppercase_pdf_creates_and_skips_second_run(
         check=False,
     )
     assert first.returncode == 0, first.stderr
+    assert_parse_invocation(env, upper_pdf)
     assert (sample_dir / "UPPER_DEED.md").read_text(encoding="utf-8") == "parsed upper\n"
     assert not (sample_dir / "UPPER_DEED.PDF.md").exists()
-    assert invocations.read_text(encoding="utf-8").splitlines() == ["run"]
 
     second = subprocess.run(
         ["bash", str(script)],
@@ -1542,15 +1492,14 @@ def test_parse_pdfs_no_arg_discovery_uppercase_pdf_creates_and_skips_second_run(
     )
     assert second.returncode == 0, second.stderr
     assert "No PDFs to process." in second.stdout
-    assert invocations.read_text(encoding="utf-8").splitlines() == ["run"]
+    assert_parse_invocation(env, upper_pdf)
 
 
 @pytest.mark.slow
 def test_parse_pdfs_rejects_case_insensitive_cache_collision_across_dirs(tmp_path: Path) -> None:
-    invoked_marker = tmp_path / "parse_was_invoked"
-    script, _, _, env = _setup_parse_script_env(
+    script, _, _, env = setup_parse_script_env(
         tmp_path,
-        f'printf "invoked\\n" > "{invoked_marker}"\nexit 0\n',
+        "exit 0",
     )
     dir_a = tmp_path / "d1"
     dir_b = tmp_path / "d2"
@@ -1570,15 +1519,14 @@ def test_parse_pdfs_rejects_case_insensitive_cache_collision_across_dirs(tmp_pat
     )
     assert proc.returncode == 1
     assert "deed.PDF" in proc.stderr
-    assert not invoked_marker.exists()
+    assert not (Path(env["HOME"]) / "parse-args").exists()
 
 
 @pytest.mark.slow
 def test_parse_pdfs_rejects_same_dir_output_path_collisions(tmp_path: Path) -> None:
-    invoked_marker = tmp_path / "parse_was_invoked"
-    script, sample_dir, _, env = _setup_parse_script_env(
+    script, sample_dir, _, env = setup_parse_script_env(
         tmp_path,
-        f'printf "invoked\\n" > "{invoked_marker}"\nexit 0\n',
+        "exit 0",
     )
     pdf_lower = sample_dir / "deed.pdf"
     pdf_no_ext = sample_dir / "deed"
@@ -1595,7 +1543,7 @@ def test_parse_pdfs_rejects_same_dir_output_path_collisions(tmp_path: Path) -> N
     )
     assert proc_no_ext.returncode == 1
     assert "deed.md" in proc_no_ext.stderr
-    assert not invoked_marker.exists()
+    assert not (Path(env["HOME"]) / "parse-args").exists()
 
     # 2. Same-dir `deed.pdf` + `deed.PDF` (on case-sensitive OR case-insensitive FS) collide
     pdf_upper = sample_dir / "deed.PDF"
@@ -1609,7 +1557,7 @@ def test_parse_pdfs_rejects_same_dir_output_path_collisions(tmp_path: Path) -> N
         check=False,
     )
     assert proc_case.returncode == 1
-    assert not invoked_marker.exists()
+    assert not (Path(env["HOME"]) / "parse-args").exists()
 
     # 3. Symlinked parent directory alias for `deed` + `deed.pdf` resolves canonical dir and collides
     sym_dir = tmp_path / "sample_symlink"
@@ -1623,7 +1571,7 @@ def test_parse_pdfs_rejects_same_dir_output_path_collisions(tmp_path: Path) -> N
     )
     assert proc_symlink.returncode == 1
     assert "deed.md" in proc_symlink.stderr
-    assert not invoked_marker.exists()
+    assert not (Path(env["HOME"]) / "parse-args").exists()
 
 
 @pytest.mark.slow
@@ -1632,7 +1580,7 @@ def test_parse_pdfs_cleans_up_temp_config_on_sigint_during_parse(tmp_path: Path)
     ready_marker = tmp_path / "parse_ready"
     isolated_tmp = tmp_path / "tmp"
     isolated_tmp.mkdir()
-    script, sample_dir, _, env = _setup_parse_script_env(
+    script, sample_dir, _, env = setup_parse_script_env(
         tmp_path,
         'cfg=""\n'
         "while [ $# -gt 0 ]; do\n"
@@ -1687,10 +1635,9 @@ def test_parse_pdfs_cleans_up_temp_config_on_sigint_during_parse(tmp_path: Path)
 def test_parse_pdfs_rejects_null_blank_or_non_string_semtools_api_key(
     tmp_path: Path, bad_api_key: object
 ) -> None:
-    invoked_marker = tmp_path / "parse_was_invoked"
-    script, sample_dir, _, env = _setup_parse_script_env(
+    script, sample_dir, _, env = setup_parse_script_env(
         tmp_path,
-        f'printf "invoked\\n" > "{invoked_marker}"\nexit 0\n',
+        "exit 0",
     )
     env.pop("LLAMA_CLOUD_API_KEY", None)
     fake_home = Path(env["HOME"])
@@ -1710,7 +1657,7 @@ def test_parse_pdfs_rejects_null_blank_or_non_string_semtools_api_key(
     )
     assert proc.returncode == 1
     assert "Error: No API key found" in proc.stderr
-    assert not invoked_marker.exists()
+    assert not (Path(env["HOME"]) / "parse-args").exists()
 
 
 # ---------------------------------------------------------------------------
