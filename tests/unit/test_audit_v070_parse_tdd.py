@@ -110,10 +110,13 @@ class TestCallsFixes:
 
         # Default strict=True rejects invalid packed DMS (minutes=75)
         with pytest.raises(ValueError, match=r"Invalid packed DMS: minutes=75 \(must be 0-59\)"):
-            extract_direction("THENCE N 45.75° E 100 feet")
+            extract_direction("THENCE N 45.7500° E 100 feet")
 
         # Direct strict=False returns non-fabricated verbatim packed token
-        assert extract_direction("THENCE N 45.75° E 100 feet", strict=False) == "N 45.75° E"
+        assert extract_direction("THENCE N 45.7500° E 100 feet", strict=False) == "N 45.7500° E"
+
+        # Two decimals of sixty or more are decimal degrees, never converted and never raised
+        assert extract_direction("THENCE N 45.75° E 100 feet") == "N 45.75° E"
 
         # Text-order priority: quadrant vs packed
         assert extract_direction("N 45°30' E 100 feet to a point N 46.1631° E") == "N 45°30' E"

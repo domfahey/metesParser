@@ -60,6 +60,9 @@ def test_grouped_distance_still_read() -> None:
         "N 0.30° E",
         "S 89.59° W",
         "N 45.01° E",
+        # Sixty or more hundredths cannot be minutes; still not assumed to be decimal.
+        "N 45.75° E",
+        "S 10.99° W",
     ],
 )
 def test_decimal_degrees_are_not_silently_read_as_packed(bearing: str) -> None:
