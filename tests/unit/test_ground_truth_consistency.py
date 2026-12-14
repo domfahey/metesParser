@@ -24,8 +24,8 @@ SAMPLE_DEEDS = Path(__file__).resolve().parents[2] / "sample_deeds"
 GROUND_TRUTHS = sorted(SAMPLE_DEEDS.glob("*.ground_truth.json"))
 
 _DEG_UNIT = r"(?:[°\u00ba]|deg(?:rees?)?\.?|d\.?(?![a-z]))"
-_MIN_UNIT = r"(?:'(?!')|\u2019(?!\u2019)|\u2032|min(?:utes?)?\.?|m\.?(?![a-z]))"
-_SEC_UNIT = r"(?:[\"\u201d\u2033]|''|\u2019\u2019|sec(?:onds?)?\.?|s\.?(?![a-z]))"
+_MIN_UNIT = r"(?:'(?!')|\u2019(?!\u2019)|\u2032(?!\u2032)|min(?:utes?)?\.?|m\.?(?![a-z]))"
+_SEC_UNIT = r"(?:[\"\u201d\u2033]|''|\u2019\u2019|\u2032\u2032|sec(?:onds?)?\.?|s\.?(?![a-z]))"
 
 _QUADRANT = re.compile(
     rf"\b(?P<ns>North|South|N|S)(?![a-z])\.?\s*"
@@ -123,24 +123,72 @@ def _quadrant_azimuth(quadrant: str) -> float | None:
     return parsed[0] if parsed is not None else None
 
 
+_UNQUALIFIED_ANGLE = re.compile(
+    rf"\b\d{{1,3}}(?:\.\d+)?\s*{_DEG_UNIT}"
+    rf"(?:\s*[,:]?\s*\d{{1,2}}(?:\.\d+)?\.?\s*{_MIN_UNIT}"
+    r"(?!\s*,?\s*\d+(?:\.\d+)?\s*inch(?:es)?\b))?"
+    rf"(?:\s*[,:]?\s*\d{{1,2}}(?:\.\d+)?\s*{_SEC_UNIT})?",
+    re.IGNORECASE,
+)
 _FEET = re.compile(
+    r"(?:\b(?P<label>radius|arc|chord|width|total)\b(?:\s+(?:length|distance))?"
+    r"(?:\s+(?:of|is))?\s*[:=]?\s*)?"
     r"(?<![\d.,+−/-])(?:(?P<grouped>\d{1,3}(?:,\d{3})+(?:\.\d+)?)|(?P<plain>\d+(?:[.,]\d+)?))"
     r"\s*(?:feet\b|foot\b|ft\b\.?|['’′])"
     r'(?:\s*,?\s*(?P<inches>\d+(?:\.\d+)?)\s*(?:inch(?:es)?\b|["″]))?',
     re.IGNORECASE,
 )
+# "In width or breadth" describes a parcel course in the Euclid Avenue deeds.
+_REFERENCE_AFTER = re.compile(
+    r"[\s-]*(?:wide|right[\s-]+of[\s-]+way|in\s+width(?!\s+or\s+breadth)"
+    r"|(?:\w+wardly\s+)?therefrom)\b",
+    re.IGNORECASE,
+)
+_CURVE_FIELDS = {"radius": "radius_ft", "arc": "arc_length_ft", "chord": "chord_length_ft"}
+# Lettered tie courses and successive bearings can also start without "thence".
+_DIRECTION_START = r"\b(?:(?:north|south|east|west)\b|[NSEW]\.?\s*\d)"
+_COURSE_BREAK = re.compile(
+    r"\b(?:thence|then)\b|(?<!\w)\((?:\d+|[a-z])\)(?!\s*(?:feet|foot|ft)\b)"
+    rf"|(?:[.;]|\brunning)\s+(?={_DIRECTION_START})",
+    re.IGNORECASE,
+)
 
 
-def _printed_feet(text: str) -> Iterator[float]:
-    """Read complete foot measurements in order, excluding minute marks inside bearings."""
-    for match in _FEET.finditer(_QUADRANT.sub(" ", text)):
+def _printed_feet(text: str) -> dict[str, float]:
+    """Keep each course's first length per role, giving an explicit total precedence."""
+    lengths: dict[str, float] = {}
+    # A separator prevents the feet and inches on opposite sides of an angle from joining.
+    text = _UNQUALIFIED_ANGLE.sub("|", _QUADRANT.sub("|", text))
+    for match in _FEET.finditer(text):
+        label = (match.group("label") or "").lower()
+        if label == "width" or _REFERENCE_AFTER.match(text, match.end()):
+            continue
         grouped = match.group("grouped")
         amount = grouped.replace(",", "") if grouped else match.group("plain").replace(",", ".")
         feet = float(amount)
         if inches := match.group("inches"):
             # The Kings Highway fixtures transcribe feet plus inches to four decimal places.
             feet = round(feet + float(inches) / 12, 4)
-        yield feet
+        if label == "total":
+            lengths["distance_ft"] = feet
+        else:
+            lengths.setdefault(_CURVE_FIELDS.get(label, "distance_ft"), feet)
+    return lengths
+
+
+def _course_measurements(text: str, *, first_is_tie: bool) -> Iterator[dict[str, float]]:
+    clauses = _COURSE_BREAK.split(text)
+    if (
+        len(clauses) > 1
+        and not first_is_tie
+        and re.search(r"\b(?:beginning|commencing)\b", clauses[0], re.IGNORECASE)
+    ):
+        clauses = clauses[1:]
+    for clause in clauses:
+        # Skip empty markers in "thence (1)", preserving a bearing with missing length.
+        lengths = _printed_feet(clause)
+        if lengths or re.match(_DIRECTION_START, clause.strip(), re.IGNORECASE):
+            yield lengths
 
 
 def _ids(paths: list[Path]) -> list[str]:
@@ -206,7 +254,7 @@ def test_bearing_appears_in_the_description(path):
             position = match.end()
 
 
-@pytest.mark.parametrize("path", COURSE_CASES, ids=_ids(COURSE_CASES))
+@pytest.mark.parametrize("path", GROUND_TRUTHS, ids=_ids(GROUND_TRUTHS))
 def test_source_phrases_and_monuments_match_the_description(path):
     gt = _load(path)
     legal = _squash(gt.get("expected_legal_description") or "")
@@ -251,40 +299,33 @@ def test_text_has_no_duplicate_words_or_line_break_hyphens(path):
 
 @pytest.mark.parametrize("path", COURSE_CASES, ids=_ids(COURSE_CASES))
 def test_course_lengths_match_printed_measurements(path):
-    """Consume lengths in course order, allowing either arc or radius to appear first."""
     gt = _load(path)
-    legal = _squash(gt.get("expected_legal_description") or "")
-    remaining = _printed_feet(legal)
-    for call in gt["expected_calls"]:
+    _check_course_lengths(_squash(gt.get("expected_legal_description") or ""), gt["expected_calls"])
+
+
+def _check_course_lengths(legal: str, calls: list[dict]) -> None:
+    """Match each course to its own measurements, in either arc/radius order."""
+    courses = _course_measurements(legal, first_is_tie=bool(calls[0].get("is_tie_in")))
+    for call in calls:
+        printed = next(courses, {})
         radius = call.get("radius_ft")
         arc = call.get("arc_length_ft")
         delta = call.get("delta_deg")
         distance = call.get("distance_ft")
         if arc is None:
-            assert _is_number(distance) and distance in remaining, (
+            assert _is_number(distance) and printed.get("distance_ft") == distance, (
                 f"course {call['course']}: {distance} feet missing or out of order"
             )
         elif distance is not None:
             assert abs(arc - distance) <= 1e-4, (
                 f"course {call['course']}: distance_ft != arc_length_ft"
             )
-        dimensions = {
-            field: call[field]
-            for field in ("radius_ft", "arc_length_ft", "chord_length_ft")
-            if call.get(field) is not None
-        }
-        if dimensions:
-            for printed in remaining:
-                field = next(
-                    (k for k, v in dimensions.items() if _is_number(v) and v == printed), None
+        for field in _CURVE_FIELDS.values():
+            value = call.get(field)
+            if value is not None:
+                assert _is_number(value) and printed.get(field) == value, (
+                    f"course {call['course']} {field}: {value} feet missing from {printed}"
                 )
-                if field is not None:
-                    del dimensions[field]
-                    if not dimensions:
-                        break
-            assert not dimensions, (
-                f"course {call['course']} {next(iter(dimensions))} missing or out of order: {dimensions}"
-            )
         if radius is not None and arc is not None and delta is not None:
             expected_arc = radius * math.radians(delta)
             assert abs(expected_arc - arc) <= 0.05, (
@@ -436,6 +477,101 @@ def _square_calls(closing_distance_ft: float = 100.0) -> list[dict]:
 
 
 class TestPrintedDistanceChecks:
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "THENCE N 0° E 100 feet; S 90° E 125 feet.",
+            "Beginning at an iron pin, running North 100 feet to a stake; thence East 125 feet.",
+        ],
+    )
+    def test_courses_without_thence_keep_their_lengths(self, source):
+        _check_course_lengths(
+            source, [{"course": 1, "distance_ft": 100}, {"course": 2, "distance_ft": 125}]
+        )
+
+    @pytest.mark.parametrize(
+        ("distance", "other", "source"),
+        [
+            (
+                141.73,
+                66,
+                "BEGINNING at Haddon Avenue (66 feet wide); thence Northeast 141.73 feet.",
+            ),
+            (141.73, 66, "THENCE Northeast along Haddon Avenue, 66 feet in width, 141.73 feet."),
+            (
+                141.73,
+                66,
+                "THENCE Northeast 141.73 feet to Haddon Avenue, having a width of 66 feet.",
+            ),
+            (
+                141.73,
+                60,
+                "BEGINNING 60 feet from a point; running thence (1) Northeast 141.73 feet.",
+            ),
+            (
+                307.52,
+                292.51,
+                "North passing a stone 292.51 feet from the avenue, a total distance of 307.52 feet.",
+            ),
+            (
+                158.6667,
+                10,
+                "North parallel to the first course and distant 10 feet eastwardly therefrom 158 feet 8 inches.",
+            ),
+            (217.14, 68, "East 217.14 feet to a stake, said stake being 68 feet from other lands."),
+        ],
+    )
+    def test_width_or_offset_cannot_replace_the_course_length(self, distance, other, source):
+        _check_course_lengths(source, [{"course": 1, "distance_ft": distance}])
+        with pytest.raises(AssertionError, match="course 1: .* feet"):
+            _check_course_lengths(source, [{"course": 1, "distance_ft": other}])
+
+    def test_one_course_cannot_borrow_a_measurement_from_the_next(self):
+        source = (
+            "THENCE (1) North 100 feet; THENCE (2) East passing a pin at 75 feet, "
+            "a total distance of 125 feet."
+        )
+        calls = [{"course": 1, "distance_ft": 100}, {"course": 2, "distance_ft": 125}]
+        _check_course_lengths(source, calls)
+        calls[0]["distance_ft"] = 75
+        with pytest.raises(AssertionError, match="course 1: 75 feet"):
+            _check_course_lengths(source, calls)
+
+    def test_missing_length_does_not_shift_following_courses(self):
+        source = "THENCE North 100 feet; THENCE East to a point; THENCE South 125 feet."
+        with pytest.raises(AssertionError, match="course 2: 125 feet"):
+            _check_course_lengths(
+                source, [{"course": 1, "distance_ft": 100}, {"course": 2, "distance_ft": 125}]
+            )
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "Northwestwardly an arc distance of 182.19 feet along a curve of radius 4173.79 feet.",
+            "Curving left with a radius of 4173.79 feet, an arc distance of 182.19 feet.",
+        ],
+    )
+    def test_curve_labels_distinguish_the_arc_from_the_radius(self, source):
+        call = {
+            "course": 1,
+            "curve_dir": "left",
+            "radius_ft": 4173.79,
+            "arc_length_ft": 182.19,
+            "distance_ft": 182.19,
+        }
+        _check_course_lengths(source, [call])
+        call.update(radius_ft=182.19, arc_length_ft=4173.79, distance_ft=4173.79)
+        with pytest.raises(AssertionError, match="course 1 radius_ft"):
+            _check_course_lengths(source, [call])
+
+    def test_curve_chord_cannot_replace_arc_length(self):
+        source = "Curve right, arc 100 feet, chord length 98 feet."
+        call = {"course": 1, "curve_dir": "right", "arc_length_ft": 100, "chord_length_ft": 98}
+        _check_course_lengths(source, [call])
+        call.update(arc_length_ft=98, chord_length_ft=100)
+        with pytest.raises(AssertionError, match="course 1 arc_length_ft"):
+            _check_course_lengths(source, [call])
+
     def test_reversing_two_lengths_preserves_the_set_but_breaks_course_order(self, tmp_path):
         path = _write_gt(
             tmp_path,
@@ -448,7 +584,7 @@ class TestPrintedDistanceChecks:
                 ],
             },
         )
-        with pytest.raises(AssertionError, match="course 2.*100 feet"):
+        with pytest.raises(AssertionError, match="course 1: 125 feet"):
             test_course_lengths_match_printed_measurements(path)
 
     def test_a_line_and_curve_cannot_share_one_printed_length(self, tmp_path):
@@ -493,6 +629,36 @@ class TestPrintedDistanceChecks:
         )
         with pytest.raises(AssertionError, match="course 1: .* feet"):
             test_course_lengths_match_printed_measurements(path)
+
+    @pytest.mark.parametrize(
+        ("angle", "distance"),
+        [
+            ("89°43'30\"", 45.5),
+            ("89º 43′ 6″", 43.5),
+            ("89 degrees, 43’ 6″", 43.5),
+            ("89°43’6’’", 43),
+            ("89°43′6′′", 6),
+            ("89°43′", 43),
+        ],
+    )
+    def test_angle_minutes_cannot_support_a_course(self, angle, distance):
+        source = f"Interior angle {angle} with last course, 200 feet."
+        _check_course_lengths(source, [{"course": 1, "distance_ft": 200}])
+        with pytest.raises(AssertionError, match="course 1: .* feet"):
+            _check_course_lengths(source, [{"course": 1, "distance_ft": distance}])
+
+    @pytest.mark.parametrize(
+        ("source", "distance"),
+        [
+            ("Interior angle 89°43′ 200' 6\"", 200.5),
+            ("Interior angle 89°43′ 6″; then 43' 6\"", 43.5),
+            ("Interior angle 89° 43 feet, 6 inches", 43.5),
+            ("Interior angle 89°, 43' 6 inches to a monument.", 43.5),
+            ("North 100 feet, 89°43'30\" 6 inches to a monument.", 100),
+        ],
+    )
+    def test_angle_does_not_hide_adjacent_foot_measurements(self, source, distance):
+        _check_course_lengths(source, [{"course": 1, "distance_ft": distance}])
 
     def test_each_repeated_length_needs_separate_evidence(self, tmp_path):
         calls = [{"course": i, "distance_ft": 125.25} for i in (1, 2)]
@@ -1007,16 +1173,20 @@ class TestAdditionalGroundTruthGuards:
         with pytest.raises(AssertionError, match="num_calls"):
             test_call_count_assertion_matches_the_courses(_write_gt(tmp_path, "invalid", payload))
 
-    def test_pob_missing_from_legal_description_fails(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize("field", ["expected_pob", "expected_poc"])
+    def test_source_point_missing_from_legal_description_fails(
+        self, tmp_path: Path, field: str
+    ) -> None:
         gt_path = _write_gt(
             tmp_path,
-            "bad_pob",
+            f"bad_{field}",
             {
+                "expected_calls": [],
                 "expected_legal_description": "BEGINNING at a point approved Dec 15, 1931.and adopted.",
-                "expected_pob": "a point approved Dec 15, 1931 and adopted",
+                field: "a point approved Dec 15, 1931 and adopted",
             },
         )
-        with pytest.raises(AssertionError, match="expected_pob"):
+        with pytest.raises(AssertionError, match=field):
             test_source_phrases_and_monuments_match_the_description(gt_path)
 
     def test_duplicate_word_in_normalized_text_fails(self, tmp_path: Path) -> None:
