@@ -4,7 +4,8 @@ import re
 
 from .azimuth import parse_packed_dms, parse_quadrant_bearing, quadrant_to_azimuth
 
-# DD.MM[SS[s...]], with two digits for minutes or four or more for minutes and seconds.
+# DD.MM[SS[s...]]: four or more decimals for minutes and seconds. Two decimals read as
+# minutes only when they are zero; see is_ambiguous_packed_dms.
 _PACKED_DMS_NUMBER = r"(\d{1,3}\.\d+)"
 PACKED_DMS_PATTERN = re.compile(rf"(N|S)\s+{_PACKED_DMS_NUMBER}°\s*(E|W)", re.IGNORECASE)
 # A complete imported field can use full cardinal names or omit spaces.
@@ -72,8 +73,16 @@ def compact_dms_parts(match: re.Match[str]) -> tuple[str | None, str | None]:
 
 
 def is_ambiguous_packed_dms(value: str) -> bool:
-    """Recognize a numeric token with only one or three digits after the point."""
-    return len(value.partition(".")[2]) in (1, 3)
+    """Recognize a numeric token that may be decimal degrees rather than packed DMS.
+
+    One or three decimals cannot be DD.MM[SS]. Two decimals read as DD.MM differ
+    from decimal degrees (45.50 is 45°50' packed, 45.5° decimal) unless the minutes
+    are zero; sixty or more cannot be minutes and is left to the packed range check.
+    """
+    decimals = value.partition(".")[2]
+    if len(decimals) in (1, 3):
+        return True
+    return len(decimals) == 2 and 0 < int(decimals) < 60
 
 
 def _structured_dms_parts(text: str) -> tuple[str, str, str | None, str | None, str] | None:

@@ -36,7 +36,12 @@ _CARDINAL_ONLY_PATTERN = re.compile(
 )
 
 AMBIGUOUS_DECIMAL_DEGREES_NOTE = "incomplete bearing - ambiguous decimal degrees"
-_AMBIGUOUS_DECIMAL_DEGREES = re.compile(r"(?:N|S)\s+\d{1,3}\.(?:\d|\d{3})\u00b0\s*(?:E|W)", re.I)
+
+
+def _is_ambiguous_decimal_bearing(text: str) -> bool:
+    """Return True for a whole degree-sign bearing that may be decimal degrees, not DD.MMSS."""
+    match = PACKED_DMS_PATTERN.fullmatch(text)
+    return match is not None and dms.is_ambiguous_packed_dms(match.group(2))
 
 
 # A number group right after an identifier word ("Lot N 12-3 E", "Route N 9-1 E")

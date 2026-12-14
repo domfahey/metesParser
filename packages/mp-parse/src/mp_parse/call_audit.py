@@ -31,9 +31,9 @@ from .curve_extract import (
     _CurvePositioning,
 )
 from .dms_forms import (
-    _AMBIGUOUS_DECIMAL_DEGREES,
     _CARDINAL_ONLY_PATTERN,
     AMBIGUOUS_DECIMAL_DEGREES_NOTE,
+    _is_ambiguous_decimal_bearing,
 )
 from .metadata import CourseClause, extract_distance
 from .monuments import MONUMENT_PATTERNS
@@ -347,7 +347,7 @@ def _assemble_call_notes(
     if cardinal_only and not pos.chord_positioned:
         note_parts.append("incomplete bearing - cardinal only")
     elif not note_parts and not parsed_bearing and not is_due_cardinal:
-        if _AMBIGUOUS_DECIMAL_DEGREES.fullmatch((raw_direction or "").strip()):
+        if _is_ambiguous_decimal_bearing((raw_direction or "").strip()):
             note_parts.append(AMBIGUOUS_DECIMAL_DEGREES_NOTE)
         else:
             note_parts.append("incomplete bearing")

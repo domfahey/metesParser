@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from mp_parse.calls import extract_single_call
+from mp_parse.calls import extract_calls, extract_single_call
 from mp_parse.units import LENGTH_NUMBER, parse_number
 
 
@@ -48,13 +48,42 @@ def test_grouped_distance_still_read() -> None:
     assert call.distance_ft == pytest.approx(1200.5)
 
 
-@pytest.mark.parametrize("bearing", ["N 45.5° E", "S 12.125° W", "N 0.7° E"])
+@pytest.mark.parametrize(
+    "bearing",
+    [
+        "N 45.5° E",
+        "S 12.125° W",
+        "N 0.7° E",
+        # Two decimals read as DD.MM differ from decimal degrees: 45°50' is not 45.5°.
+        "N 45.50° E",
+        "S 12.25° W",
+        "N 0.30° E",
+        "S 89.59° W",
+        "N 45.01° E",
+    ],
+)
 def test_decimal_degrees_are_not_silently_read_as_packed(bearing: str) -> None:
     call = extract_single_call(f"THENCE {bearing} 100 feet to a point", 1)
     assert call is not None
     assert call.bearing_azimuth_deg_from_north is None
     assert call.bearing_quadrant is None
     assert "incomplete bearing - ambiguous decimal degrees" in (call.notes or "")
+
+
+def test_two_decimal_degrees_stay_unresolved_in_a_full_description() -> None:
+    calls, _tracts = extract_calls(
+        "BEGINNING at a point; THENCE N 45.50° E 100 feet to a pin; "
+        "THENCE S 44° E 50 feet to the point of beginning."
+    )
+    assert [call.bearing_azimuth_deg_from_north for call in calls] == [None, pytest.approx(136.0)]
+    assert "incomplete bearing - ambiguous decimal degrees" in (calls[0].notes or "")
+
+
+@pytest.mark.parametrize(("bearing", "azimuth"), [("N 45.00° E", 45.0), ("S 00.00° E", 180.0)])
+def test_two_zero_decimals_read_the_same_either_way(bearing: str, azimuth: float) -> None:
+    call = extract_single_call(f"THENCE {bearing} 100 feet to a point", 1)
+    assert call is not None
+    assert call.bearing_azimuth_deg_from_north == pytest.approx(azimuth)
 
 
 def test_four_digit_packed_dms_still_read() -> None:

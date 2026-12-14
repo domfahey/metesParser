@@ -1105,7 +1105,7 @@ Nine findings, fixed red-green on `fix/code-review-2026-10-29` (findings 3-8 als
 - **Seconds kept in `bearing_quadrant`:** "S 89°59'59\" W" is stored as stated instead of "S 90°00' W"; 186 sample bearing strings gain their stated seconds, azimuths unchanged (`3cb6eae`).
 - **CSV row numbers:** errors and `rejected_rows` give the physical line where the record starts, correct after multi-line quoted cells (`c5b68e5`).
 - **Cleanup:** duplicate "due {cardinal}" block removed from `extract_direction` (`4fb7dfb`).
-- **Known limitations:** two-decimal degree values ("N 45.50° E") are still read as packed minutes; a comma list "100, 200 feet" reads 200.
+- **Known limitations:** two-decimal degree values ("N 45.50° E") are still read as packed minutes (fixed 2026-12-14: they now fail closed with "incomplete bearing - ambiguous decimal degrees" unless the minutes are `00`, in text parsing and in structured quadrants checked by verification); a comma list "100, 200 feet" reads 200.
 
 ### PR #60 thirty-eighth review (2026-10-30)
 Seven findings, fixed red-green on `fix/code-review-2026-10-29`:

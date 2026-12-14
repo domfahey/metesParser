@@ -70,7 +70,7 @@ def test_wrapped_numbered_call_keeps_its_continuation(extract_calls) -> None:
         ("46.1631", 46 + 16 / 60 + 31 / 3600),
         ("12.3045", 12 + 30 / 60 + 45 / 3600),
         ("46.16315", 46 + 16 / 60 + 31.5 / 3600),
-        ("46.16", 46 + 16 / 60),
+        ("46.00", 46.0),
     ],
 )
 def test_packed_dms_retains_minutes_and_seconds(
@@ -79,6 +79,18 @@ def test_packed_dms_retains_minutes_and_seconds(
     text = f"THENCE N {packed}° E 100 feet to an iron pin"
     call = extract_calls(text)[0]
     assert math.isclose(call.bearing_azimuth_deg_from_north, expected, abs_tol=1e-8)
+
+
+@pytest.mark.parametrize(
+    "extract_calls",
+    [package_extract_calls, MonolithCallExtractor.extract_calls],
+    ids=["package", "monolith"],
+)
+def test_two_decimal_degrees_fail_closed_instead_of_reading_minutes(extract_calls) -> None:
+    # 46.16° is 46°16' packed but 46.16° decimal; neither reading is assumed.
+    call = extract_calls("THENCE N 46.16° E 100 feet to an iron pin")[0]
+    assert call.bearing_azimuth_deg_from_north is None
+    assert "incomplete bearing - ambiguous decimal degrees" in (call.notes or "")
 
 
 @pytest.mark.parametrize(
