@@ -125,9 +125,19 @@ match. Change `SCORING_VERSION` when extraction or comparison changes the
 meaning of an exact result. The self-check measures parser and scoring
 behavior on reference text. Live OCR accuracy requires a separate run.
 
+### Sample ground-truth checks
+
+`tests/unit/test_ground_truth_consistency.py` checks every `sample_deeds/*.ground_truth.json` against its own `expected_legal_description`. Records store the values the deed prints, never corrected substitutes, so `printed_*` override fields are rejected. Each course's bearing, distance and labelled curve dimensions (radius, arc, chord) must appear in that course's text and in order. Widths, offsets and angles are not counted as course lengths, and an unlabelled length on a curve is read as its arc. The checks also cover quadrant and azimuth agreement, beginning and commencement points, monument classification, and a stored closure recomputed from the courses.
+
+```sh
+uv run pytest tests/unit/test_ground_truth_consistency.py --no-cov
+```
+
+The [test signal audit](implementation/2026-12-13-test-signal-audit.md) records how these checks were tested against corrupted records. The [bug audit](implementation/2026-12-13-audit-regressions.md) maps each December 2026 finding to its regression tests.
+
 ## Fixtures and markers
 
-Root fixtures in `tests/conftest.py` include `deed_call_factory`, `sample_legal_text`, and `isolate_logging_state`. Shared legal-description text lives in `tests/fixtures/sample_deeds.py`. Other suites define their own focused fixtures alongside package/plugin tests.
+Root fixtures in `tests/conftest.py` include `deed_call_factory`, `sample_legal_text`, and `isolate_logging_state`. Shared legal-description text lives in `tests/fixtures/sample_deeds.py`. `tests/fixtures/parse_script.py` runs `scripts/parse_pdfs_to_md.sh` against a private home directory and a fake offline parse CLI. Other suites define their own focused fixtures alongside package/plugin tests.
 
 Root markers are `slow`, `integration`, `e2e`, `regression`, `curve`, and `validation`. For example, `uv run pytest -m 'integration' --no-cov` runs marked root integration tests. Package-only commands should use `--no-cov`; use `--import-mode=importlib` when collecting multiple package/plugin test trees.
 

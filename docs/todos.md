@@ -374,6 +374,6 @@ Follow-up work from the live D1 (full 87-deed) and D4 (5-deed pilot) benchmarks 
 - [x] Medium-High — 3. Flip `skip_llm_normalize` default to `True` across `PDFProcessor`, `Pipeline`, and CLI (with explicit opt-in to run Stage 3). **Effort: Small to Medium.** Completed 2026-11-29.
   - Defaulted `skip_llm_normalize=True` on `mp_ocr.extract.PDFProcessor`, `metesparser.pdf_processor.PDFProcessor`, `Pipeline`, and `metesparser extract/batch` (`argparse.BooleanOptionalAction` supporting `--skip-llm-normalize` / `--no-skip-llm-normalize`), updated affected `mp-ocr` and root unit tests (preserving Stage 3 opt-in coverage), and synced `docs/API.md`, `docs/DEVELOPER_REFERENCE.md`, `docs/ARCHITECTURE.md`, `README.md`, and `CHANGELOG.md`.
 
-- [ ] Medium — 4. Open, review, and merge PR #87 from `feat/eval-skip-norm-and-triage`. **Effort: Small.**
+- [x] Medium — 4. Open, review, and merge PR #87 from `feat/eval-skip-norm-and-triage`. **Effort: Small.** Merged 2026-11-30.
   - Ship eval D1/D4 flags (`5434e4f`), structural D4 fallback + gap bridging (`c130c1c`), multi-image `Image N:` labels (`b149e14`), `skipped_courses` fallback (`1ab66a9`), and `skip_llm_normalize=True` default flip.
   - Run full quality/type/test/package/plugin gates (`make quality`, `make type`, `make test-cov`, `make test-packages-cov`, `make test-plugin`) and rebuild/smoke-test `dist/metesparser-plugin.zip` and `dist/metesparser-chat-skill.zip` after merge.
