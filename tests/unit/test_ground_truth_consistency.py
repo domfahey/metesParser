@@ -133,7 +133,8 @@ _UNQUALIFIED_ANGLE = re.compile(
 _FEET = re.compile(
     r"(?:\b(?P<label>radius|arc|chord|width|total)\b(?:\s+(?:length|distance))?"
     r"(?:\s+(?:of|is))?\s*[:=]?\s*)?"
-    r"(?<![\d.,+−/-])(?:(?P<grouped>\d{1,3}(?:,\d{3})+(?:\.\d+)?)|(?P<plain>\d+(?:[.,]\d+)?))"
+    r"(?:(?P<sign>[-+−])\s*|(?<![\d.,+−/-]))"
+    r"(?:(?P<grouped>\d{1,3}(?:,\d{3})+(?:\.\d+)?)|(?P<plain>\d+(?:[.,]\d+)?))"
     r"\s*(?:feet\b|foot\b|ft\b\.?|['’′])"
     r'(?:\s*,?\s*(?P<inches>\d+(?:\.\d+)?)\s*(?:inch(?:es)?\b|["″]))?',
     re.IGNORECASE,
@@ -145,23 +146,49 @@ _REFERENCE_AFTER = re.compile(
     re.IGNORECASE,
 )
 _CURVE_FIELDS = {"radius": "radius_ft", "arc": "arc_length_ft", "chord": "chord_length_ft"}
-# Lettered tie courses and successive bearings can also start without "thence".
-_DIRECTION_START = r"\b(?:(?:north|south|east|west)\b|[NSEW]\.?\s*\d)"
+# Outside an explicit transition, an enumerator needs a clause boundary and course wording.
+_DIRECTION_START = (
+    r"\b(?:due\s+(?:north|south|east|west)\b|"
+    r"(?:north|south|east|west|northeast|northwest|southeast|southwest)(?:erly|wardly)?\b|"
+    r"[NS][EW]\b|[NSEW]\.?\s*\d)"
+)
+_COURSE_START = rf"(?:\b(?:in\s+an?\s+)?{_DIRECTION_START}|\b(?:an?\s+)?curv(?:e|ing)\b)"
+_COURSE_NUMBER = r"(?:\((?:\d+|[a-z])\)|\d+[.)])"
+_COURSE_ORDINAL = (
+    r"(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|"
+    r"thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth|twentieth)\b,?"
+)
 _COURSE_BREAK = re.compile(
-    r"\b(?:thence|then)\b|(?<!\w)\((?:\d+|[a-z])\)(?!\s*(?:feet|foot|ft)\b)"
-    rf"|(?:[.;]|\brunning)\s+(?={_DIRECTION_START})",
-    re.IGNORECASE,
+    rf"""
+    \b(?:thence|then)\b (?:\s*[,;:]?\s*{_COURSE_NUMBER}(?=\s|{_COURSE_START}))?
+    # A lot number, including "Lot No. (2)", is part of the current course.
+    | (?: ^[ \t]* | (?<=[;:,])\s* | (?<!\bNo\.)(?<=[.)])\s+ | (?<=\band)\s+ )
+      (?:{_COURSE_NUMBER}|{_COURSE_ORDINAL})\s*
+      (?={_COURSE_START}|\b(?:along|(?:still\s+)?continuing\s+along)\b)
+    | ;\s* (?={_COURSE_START})
+    # Require stronger evidence after an abbreviation or a possible line wrap.
+    | (?: (?:\.|\brunning)\s+ | (?:(?<=\bfeet)|(?<=\bfoot)|(?<=\bft))[ \t]*\n\s* )
+      (?=(?:due\s+)?(?:north|south|east|west)\b|[NSEW]\.?\s*\d)
+    """,
+    re.IGNORECASE | re.MULTILINE | re.VERBOSE,
 )
 
 
-def _printed_feet(text: str) -> dict[str, float]:
+def _printed_feet(text: str) -> dict[str, float | None]:
     """Keep each course's first length per role, giving an explicit total precedence."""
-    lengths: dict[str, float] = {}
+    lengths: dict[str, float | None] = {}
     # A separator prevents the feet and inches on opposite sides of an angle from joining.
     text = _UNQUALIFIED_ANGLE.sub("|", _QUADRANT.sub("|", text))
     for match in _FEET.finditer(text):
         label = (match.group("label") or "").lower()
         if label == "width" or _REFERENCE_AFTER.match(text, match.end()):
+            continue
+        field = _CURVE_FIELDS.get(label, "distance_ft")
+        if field in lengths and label != "total":
+            continue
+        if match.group("sign") in ("-", "−"):
+            # Preserve the role so neither an omitted field nor a later offset can match it.
+            lengths[field] = None
             continue
         grouped = match.group("grouped")
         amount = grouped.replace(",", "") if grouped else match.group("plain").replace(",", ".")
@@ -169,26 +196,26 @@ def _printed_feet(text: str) -> dict[str, float]:
         if inches := match.group("inches"):
             # The Kings Highway fixtures transcribe feet plus inches to four decimal places.
             feet = round(feet + float(inches) / 12, 4)
-        if label == "total":
-            lengths["distance_ft"] = feet
-        else:
-            lengths.setdefault(_CURVE_FIELDS.get(label, "distance_ft"), feet)
+        lengths[field] = feet
     return lengths
 
 
-def _course_measurements(text: str, *, first_is_tie: bool) -> Iterator[dict[str, float]]:
+def _course_evidence(text: str, calls: list[dict]) -> Iterator[tuple[str, dict[str, float | None]]]:
+    """Split before normalizing whitespace so line-initial course numbers survive."""
     clauses = _COURSE_BREAK.split(text)
     if (
         len(clauses) > 1
-        and not first_is_tie
+        and not (calls and calls[0].get("is_tie_in"))
         and re.search(r"\b(?:beginning|commencing)\b", clauses[0], re.IGNORECASE)
     ):
         clauses = clauses[1:]
     for clause in clauses:
-        # Skip empty markers in "thence (1)", preserving a bearing with missing length.
+        # A later tract's point of beginning can describe its own locating course.
+        clause = re.split(r"\b(?:beginning|commencing)\s+at\b", clause, maxsplit=1, flags=re.I)[0]
+        clause = _squash(clause)
         lengths = _printed_feet(clause)
-        if lengths or re.match(_DIRECTION_START, clause.strip(), re.IGNORECASE):
-            yield lengths
+        if lengths or re.match(_COURSE_START, clause, re.IGNORECASE):
+            yield clause, lengths
 
 
 def _ids(paths: list[Path]) -> list[str]:
@@ -216,11 +243,11 @@ def test_azimuth_range_and_quadrant_agreement(path):
 
 @pytest.mark.parametrize("path", COURSE_CASES, ids=_ids(COURSE_CASES))
 def test_bearing_appears_in_the_description(path):
-    """Match bearings in course order, consuming each source occurrence once."""
+    """Use each course's own bearing, excluding adjoining lines and endpoints."""
     gt = _load(path)
-    legal = _squash(gt.get("expected_legal_description") or "")
-    position = 0
-    for call in gt["expected_calls"]:
+    calls = gt["expected_calls"]
+    courses = _course_evidence(gt.get("expected_legal_description") or "", calls)
+    for call in calls:
         direction = call.get("direction_text") or ""
         azimuth = call.get("bearing_azimuth_deg_from_north")
         parsed = _parse_direction(direction)
@@ -242,16 +269,28 @@ def test_bearing_appears_in_the_description(path):
         assert direction.strip(), f"course {call['course']}: empty direction"
         if parsed is not None:
             patterns = [parsed[1]]
+            bearing_start = rf"{_QUADRANT.pattern}|{_DUE_CARDINAL.pattern}"
         else:
             # A curve can quote a direction and a turn separated by the along clause.
             patterns = [rf"\b{re.escape(part)}\b" for part in _squash(direction).split(", ")]
+            bearing_start = _DIRECTION_START
+        clause, _ = next(courses, ("", {}))
+        for field in ("along", "to"):
+            if reference := call.get(field):
+                clause = clause.replace(_squash(reference), " ")
+        # An unlabelled endpoint can also include a bearing to another monument.
+        for endpoint in re.finditer(r"\bto\b", clause, re.IGNORECASE):
+            if "distance_ft" in _printed_feet(clause[: endpoint.start()]):
+                clause = clause[: endpoint.start()]
+                break
         for pattern in patterns:
-            match = re.compile(pattern, re.IGNORECASE).search(legal, position)
-            assert match, (
+            match = re.search(pattern, clause, re.IGNORECASE)
+            # A reference can repeat the expected bearing after a different course bearing.
+            assert match and not re.search(bearing_start, clause[: match.start()], re.IGNORECASE), (
                 f"course {call['course']}: {direction!r} not found in legal description "
-                f"after offset {position}"
+                f"for this course: {clause!r}"
             )
-            position = match.end()
+            clause = clause[match.end() :]
 
 
 @pytest.mark.parametrize("path", GROUND_TRUTHS, ids=_ids(GROUND_TRUTHS))
@@ -297,40 +336,43 @@ def test_text_has_no_duplicate_words_or_line_break_hyphens(path):
         assert split_dir is None, f"{field}: soft-hyphenated direction {split_dir.group(0)!r}"
 
 
-@pytest.mark.parametrize("path", COURSE_CASES, ids=_ids(COURSE_CASES))
+@pytest.mark.parametrize("path", GROUND_TRUTHS, ids=_ids(GROUND_TRUTHS))
 def test_course_lengths_match_printed_measurements(path):
     gt = _load(path)
-    _check_course_lengths(_squash(gt.get("expected_legal_description") or ""), gt["expected_calls"])
+    _check_course_lengths(gt.get("expected_legal_description") or "", gt["expected_calls"])
 
 
 def _check_course_lengths(legal: str, calls: list[dict]) -> None:
     """Match each course to its own measurements, in either arc/radius order."""
-    courses = _course_measurements(legal, first_is_tie=bool(calls[0].get("is_tie_in")))
+    courses = _course_evidence(legal, calls)
     for call in calls:
-        printed = next(courses, {})
+        _, printed = next(courses, ("", {}))
         radius = call.get("radius_ft")
         arc = call.get("arc_length_ft")
         delta = call.get("delta_deg")
         distance = call.get("distance_ft")
+        for field in _CURVE_FIELDS.values():
+            value = call.get(field)
+            if value is not None or field in printed:
+                assert _is_number(value) and printed.get(field) == value, (
+                    f"course {call['course']} {field}: recorded {value!r}, "
+                    f"printed {printed.get(field)!r}"
+                )
         if arc is None:
             assert _is_number(distance) and printed.get("distance_ft") == distance, (
                 f"course {call['course']}: {distance} feet missing or out of order"
             )
         elif distance is not None:
-            assert abs(arc - distance) <= 1e-4, (
+            assert _is_number(distance) and abs(arc - distance) <= 1e-4, (
                 f"course {call['course']}: distance_ft != arc_length_ft"
             )
-        for field in _CURVE_FIELDS.values():
-            value = call.get(field)
-            if value is not None:
-                assert _is_number(value) and printed.get(field) == value, (
-                    f"course {call['course']} {field}: {value} feet missing from {printed}"
-                )
         if radius is not None and arc is not None and delta is not None:
             expected_arc = radius * math.radians(delta)
             assert abs(expected_arc - arc) <= 0.05, (
                 f"course {call['course']}: R*delta={expected_arc:.4f} != arc={arc}"
             )
+    extra = next(courses, None)
+    assert extra is None, f"unmatched source course {len(calls) + 1}: {extra}"
 
 
 @pytest.mark.parametrize("path", COURSE_CASES, ids=_ids(COURSE_CASES))
@@ -478,13 +520,96 @@ def _square_calls(closing_distance_ft: float = 100.0) -> list[dict]:
 
 class TestPrintedDistanceChecks:
     @pytest.mark.parametrize(
+        "courses",
+        [
+            "(1) due North 100 feet; (2) due East 125 feet.",
+            "1) due North 100 feet; 2) due East 125 feet.",
+            "1. due North 100 feet; 2. due East 125 feet.",
+            "First, due North 100 feet; Second, due East 125 feet.",
+            "(1)due North 100 feet;(2)due East 125 feet.",
+            "(1) due North 100 feet, (2) due East 125 feet.",
+            "(1) due North 100 feet; and (2) due East 125 feet.",
+            "(1) due North 100 feet\n(2) due East 125 feet.",
+        ],
+    )
+    def test_numbered_courses_keep_their_bearings_and_lengths(self, tmp_path, courses):
+        payload = {
+            "expected_legal_description": "THENCE the following two courses and distances: "
+            + courses,
+            "expected_calls": [
+                {
+                    "course": 1,
+                    "direction_text": "due North",
+                    "bearing_azimuth_deg_from_north": 0,
+                    "distance_ft": 100,
+                },
+                {
+                    "course": 2,
+                    "direction_text": "due East",
+                    "bearing_azimuth_deg_from_north": 90,
+                    "distance_ft": 125,
+                },
+            ],
+        }
+        path = _write_gt(tmp_path, "numbered", payload)
+        test_course_lengths_match_printed_measurements(path)
+        test_bearing_appears_in_the_description(path)
+
+    @pytest.mark.parametrize(
+        "prefix",
+        ["a distance of -", "a distance of −", "a distance of - ", "a distance of − ", ",- "],
+    )
+    def test_negative_distance_cannot_use_its_magnitude_or_an_incidental_length(self, prefix):
+        source = f"North {prefix}2.86 feet to a pin, which is 40 feet from the avenue."
+        for distance in (2.86, 40):
+            with pytest.raises(AssertionError, match="course 1: .* feet"):
+                _check_course_lengths(source, [{"course": 1, "distance_ft": distance}])
+
+    def test_negative_radius_cannot_disappear_from_a_curve(self):
+        source = "Curving right, radius - 565.45 feet, arc 304.57 feet."
+        call = {"course": 1, "curve_dir": "right", "arc_length_ft": 304.57}
+        with pytest.raises(AssertionError, match="course 1 radius_ft"):
+            _check_course_lengths(source, [call])
+
+    @pytest.mark.parametrize("recorded", [0, 1])
+    def test_source_course_cannot_be_omitted_at_the_end(self, recorded):
+        source = "THENCE North 100 feet to a stake; THENCE due East 25 feet to the beginning."
+        calls = [{"course": 1, "distance_ft": 100}, {"course": 2, "distance_ft": 25}]
+        _check_course_lengths(source, calls)
+        with pytest.raises(AssertionError, match="unmatched source course"):
+            _check_course_lengths(source, calls[:recorded])
+
+    @pytest.mark.parametrize("field", ["radius_ft", "arc_length_ft", "chord_length_ft"])
+    def test_each_printed_curve_dimension_is_required(self, field):
+        source = "Curving right, radius 565.45 feet, arc 304.57 feet, chord 300.90 feet."
+        call = {
+            "course": 1,
+            "curve_dir": "right",
+            "radius_ft": 565.45,
+            "arc_length_ft": 304.57,
+            "distance_ft": 304.57,
+            "chord_length_ft": 300.90,
+        }
+        _check_course_lengths(source, [call])
+        with pytest.raises(AssertionError, match=f"course 1 {field}"):
+            _check_course_lengths(source, [call | {field: None}])
+
+    @pytest.mark.parametrize(
         "source",
         [
             "THENCE N 0° E 100 feet; S 90° E 125 feet.",
             "Beginning at an iron pin, running North 100 feet to a stake; thence East 125 feet.",
+            "THENCE N 45° E along Lot (2) 100 feet to a stake; THENCE S 45° W 125 feet.",
+            "THENCE N 45° E 100 feet along Lot No. (2) South 10° E 25 feet from a stone; "
+            "THENCE S 45° W 125 feet.",
+            "THENCE N 45° E 100 feet along U.S. Eastwardly Line to a pin; THENCE S 45° W 125 feet.",
+            "BEGINNING 15 feet from a pin, running due North 100 feet; due East 125 feet.",
+            "THENCE the following two courses and distances: Northeast 100 feet; SW 125 feet.",
+            "THENCE the following two courses: Northwest 100 feet; in a Southerly direction 125 feet.",
+            "THENCE N 45° E 100 feet\nS 45° W 125 feet.",
         ],
     )
-    def test_courses_without_thence_keep_their_lengths(self, source):
+    def test_only_course_transitions_split_measurements(self, source):
         _check_course_lengths(
             source, [{"course": 1, "distance_ft": 100}, {"course": 2, "distance_ft": 125}]
         )
@@ -519,6 +644,11 @@ class TestPrintedDistanceChecks:
                 "North parallel to the first course and distant 10 feet eastwardly therefrom 158 feet 8 inches.",
             ),
             (217.14, 68, "East 217.14 feet to a stake, said stake being 68 feet from other lands."),
+            (125, 100, "North along Road - 100 feet wide, 125 feet to a stake."),
+            (100, 10, "North 100 feet to a pin - 10 feet from the avenue."),
+            (100, 10, "North passing a pin - 10 feet from the road, a total distance of 100 feet."),
+            (1025.25, 15, "North +1,025.25 feet to a pin, 15 feet from a road."),
+            (1025.25, 15, "North + 1,025.25 feet to a pin, 15 feet from a road."),
         ],
     )
     def test_width_or_offset_cannot_replace_the_course_length(self, distance, other, source):
@@ -689,6 +819,43 @@ class TestPrintedDistanceChecks:
 class TestBearingConsistencyChecks:
     """Synthetic regression tests for direction_text, azimuth, and description checks."""
 
+    @pytest.mark.parametrize(
+        "legal",
+        [
+            "BEGINNING at a stone N 36° W from Main Street; thence S 36° W 87.31 feet.",
+            "THENCE S 36° W 87.31 feet to the beginning. TRACT 2 BEGINNING at a pin N 36° W.",
+            "THENCE S 36° W 87.31 feet to a pin bearing N 36° W from the road.",
+            "THENCE Northwest 87.31 feet to a pin bearing N 36° W from the road.",
+        ],
+    )
+    def test_locator_bearing_cannot_replace_a_boundary_bearing(self, tmp_path, legal):
+        call = {"course": 1, "direction_text": "N 36° W", "bearing_azimuth_deg_from_north": 324}
+        payload = {"expected_legal_description": legal, "expected_calls": [call]}
+        with pytest.raises(AssertionError, match="course 1: .*not found in legal description"):
+            test_bearing_appears_in_the_description(_write_gt(tmp_path, "locator", payload))
+
+    @pytest.mark.parametrize(
+        "field, clause",
+        [
+            ("along", "Northwest along the Southwest line of Haddon Avenue 129 feet"),
+            ("to", "NW 129 feet to the Southwest line of Haddon Avenue"),
+        ],
+    )
+    @pytest.mark.parametrize("record_reference", [True, False])
+    def test_direction_in_a_reference_is_not_the_course_direction(
+        self, tmp_path, field, clause, record_reference
+    ):
+        reference = "the Southwest line of Haddon Avenue"
+        call = {"course": 1, "direction_text": "Southwest"}
+        if record_reference:
+            call[field] = reference
+        payload = {
+            "expected_legal_description": f"THENCE {clause}.",
+            "expected_calls": [call],
+        }
+        with pytest.raises(AssertionError, match="course 1: .*not found in legal description"):
+            test_bearing_appears_in_the_description(_write_gt(tmp_path, "reference", payload))
+
     def test_bearings_must_follow_the_order_of_the_courses(self, tmp_path):
         payload = {
             "expected_legal_description": "Due East 10 feet, then due North 20 feet.",
@@ -697,7 +864,7 @@ class TestBearingConsistencyChecks:
                 {"course": 2, "direction_text": "due East", "bearing_azimuth_deg_from_north": 90},
             ],
         }
-        with pytest.raises(AssertionError, match="course 2: .*not found in legal description"):
+        with pytest.raises(AssertionError, match="course 1: .*not found in legal description"):
             test_bearing_appears_in_the_description(_write_gt(tmp_path, "reversed", payload))
 
     @pytest.mark.parametrize(

@@ -16,7 +16,8 @@ from metesparser.pdf_processor import PDFProcessor
 class RecordingClient:
     """Make a fresh response distinguishable from a replay at either stage."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, stable_pdf_response: bool = False) -> None:
+        self.stable_pdf_response = stable_pdf_response
         self.pdf_requests: list[bytes] = []
         self.text_requests: list[str] = []
 
@@ -24,6 +25,8 @@ class RecordingClient:
         self, prompt: str, pdf_path: str, *, response_mime_type: str | None = None
     ) -> str:
         self.pdf_requests.append(Path(pdf_path).read_bytes())
+        if self.stable_pdf_response:
+            return "Stable deed OCR text"
         return f"Document version {len(self.pdf_requests)}"
 
     def generate_text(self, prompt: str, *, response_mime_type: str | None = None) -> str:
@@ -92,7 +95,9 @@ def test_explicit_cache_is_independent_of_environment_and_wrapped_client(deed: P
 def test_cli_no_cache_refreshes_both_stages_without_replacing_saved_result(
     deed: Path, monkeypatch: pytest.MonkeyPatch, command: str
 ) -> None:
-    client = RecordingClient()
+    # Keep OCR stable so an incorrect stage-two cache sees the same prompt on
+    # bypass and can be detected by its stale result.
+    client = RecordingClient(stable_pdf_response=True)
     monkeypatch.setattr(PDFProcessor, "_create_client", lambda self, provider: client)
     monkeypatch.setattr(cli, "configure_logging", lambda **kwargs: None)
     monkeypatch.setattr(cli, "RUNS_DIR", deed.parent / "runs")
@@ -111,9 +116,27 @@ def test_cli_no_cache_refreshes_both_stages_without_replacing_saved_result(
 
     assert run("first") == [100] * 4
     assert run("cached") == [100] * 4
+
+    cache_dir = deed.parent / "cache"
+
+    def cache_snapshot() -> dict[Path, bytes]:
+        return {
+            path.relative_to(cache_dir): path.read_bytes()
+            for path in cache_dir.rglob("*")
+            if path.is_file()
+        }
+
+    saved_cache = cache_snapshot()
+    assert saved_cache
     assert run("bypass", "--no-cache") == [200] * 4
+    assert cache_snapshot() == saved_cache
+    # A different OCR response also has to reach the text stage on bypass.
+    client.stable_pdf_response = False
+    assert run("changed", "--no-cache") == [300] * 4
+    assert cache_snapshot() == saved_cache
     assert run("replay") == [100] * 4
-    assert client.pdf_requests == [deed.read_bytes()] * 2
-    first, second = client.text_requests
-    assert "Document version 1" in first
-    assert "Document version 2" in second
+    assert client.pdf_requests == [deed.read_bytes()] * 3
+    first, second, changed = client.text_requests
+    assert first == second
+    assert "Stable deed OCR text" in first
+    assert "Document version 3" in changed
