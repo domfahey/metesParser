@@ -890,6 +890,7 @@ delivery = [
 ]
 dev = [
     { name = "mypy" },
+    { name = "packaging" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "pytest-cov" },
@@ -926,6 +927,7 @@ requires-dist = [
     { name = "mp-verify", editable = "packages/mp-verify" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.14.0" },
     { name = "openai", specifier = ">=2.3.0" },
+    { name = "packaging", marker = "extra == 'dev'", specifier = ">=25.0" },
     { name = "playwright", marker = "extra == 'browser-test'", specifier = ">=1.49,<2" },
     { name = "pydantic", specifier = ">=2.10.0" },
     { name = "pypdf", specifier = ">=7.2.0" },
