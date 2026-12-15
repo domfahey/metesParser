@@ -39,6 +39,7 @@ dev = [
     "ruff>=0.8.0",
     "mypy>=1.14.0",
     "types-pyyaml>=6.0.12",
+    "packaging>=25.0",
 ]
 gemini = [
     "google-genai>=3.0.0",

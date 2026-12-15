@@ -16,4 +16,4 @@ Among the composable packages, only `mp-ocr` calls an LLM provider. `mp-parse`, 
 
 - The same prepared calls give the same results with or without a provider, and the audit log covers one package's prompts and responses.
 - The plugin's native reading is a separate source-preparation stage. Its accuracy is not established by `mp-ocr` tests.
-- Two things enforce this today: the workspace dependency declarations and the plugin build's fixed wheel set (`scripts/build_claude_plugin.py`). No test asserts it directly.
+- Two things enforce this: the workspace dependency declarations and the plugin build's fixed wheel set (`scripts/build_claude_plugin.py`). [`tests/unit/test_llm_boundary.py`](../../tests/unit/test_llm_boundary.py) asserts the boundary directly: no other package declares `mp-ocr` or an LLM SDK, none imports them, and the plugin and chat runtime wheel set excludes `mp-ocr`.
