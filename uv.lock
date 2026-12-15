@@ -944,7 +944,7 @@ provides-extras = ["delivery", "geo", "web-map", "vision", "browser-test", "dev"
 
 [[package]]
 name = "mp-bearing"
-version = "1.2.0"
+version = "1.2.1"
 source = { editable = "packages/mp-bearing" }
 dependencies = [
     { name = "mp-models" },
@@ -1070,7 +1070,7 @@ provides-extras = ["gemini", "vision", "dev"]
 
 [[package]]
 name = "mp-parse"
-version = "3.0.0"
+version = "3.0.1"
 source = { editable = "packages/mp-parse" }
 dependencies = [
     { name = "mp-bearing" },
@@ -1098,7 +1098,7 @@ provides-extras = ["dev"]
 
 [[package]]
 name = "mp-review"
-version = "3.0.0"
+version = "3.0.1"
 source = { editable = "packages/mp-review" }
 dependencies = [
     { name = "mp-bearing" },
