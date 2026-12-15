@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Two-decimal degree bearings (`mp-bearing`, `mp-parse`, `mp-verify`):** "N 45.50° E" was read as packed degrees-minutes (45°50′, about 45.83°) instead of failing closed, so a deed using decimal degrees got a wrong bearing with no warning. Two-decimal values now leave the azimuth empty with "incomplete bearing - ambiguous decimal degrees", as one- and three-decimal values already did, and a structured quadrant in that form blocks verification. This includes 60 or more after the point ("N 45.75° E"), which previously stopped the whole description with an invalid-packed-minutes error. Values ending in `.00` read the same either way and still parse; four-or-more-decimal packed values (`46.1631°`) are unchanged.
+- **Two-decimal degree bearings (`mp-bearing`, `mp-parse`, `mp-verify`):** "N 45.50° E" was read as packed degrees-minutes (45°50′, about 45.83°) instead of failing closed, so a deed using decimal degrees got a wrong bearing with no warning. Two-decimal values now leave the azimuth empty with "incomplete bearing - ambiguous decimal degrees", as one- and three-decimal values already did, and a structured quadrant in that form blocks verification. This includes 60 or more after the point ("N 45.75° E"), which previously stopped the whole description with an invalid-packed-minutes error in strict mode (non-strict skipped the course). The ambiguity note is now kept beside meander and tangent notes. Values ending in `.00` read the same either way and still parse; four-or-more-decimal packed values (`46.1631°`) are unchanged. See [ADR 0008](docs/adr/0008-fail-closed-two-decimal-degree-bearings.md).
 
 ## [0.8.0] - 2026-12-14
 
