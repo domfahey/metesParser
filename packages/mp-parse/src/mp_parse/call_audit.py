@@ -31,9 +31,9 @@ from .curve_extract import (
     _CurvePositioning,
 )
 from .dms_forms import (
-    _AMBIGUOUS_DECIMAL_DEGREES,
     _CARDINAL_ONLY_PATTERN,
     AMBIGUOUS_DECIMAL_DEGREES_NOTE,
+    _is_ambiguous_decimal_bearing,
 )
 from .metadata import CourseClause, extract_distance
 from .monuments import MONUMENT_PATTERNS
@@ -346,10 +346,11 @@ def _assemble_call_notes(
         note_parts.append(tangent_note)
     if cardinal_only and not pos.chord_positioned:
         note_parts.append("incomplete bearing - cardinal only")
-    elif not note_parts and not parsed_bearing and not is_due_cardinal:
-        if _AMBIGUOUS_DECIMAL_DEGREES.fullmatch((raw_direction or "").strip()):
+    elif not parsed_bearing and not is_due_cardinal:
+        # The ambiguity note explains a rejected bearing even beside a meander or tangent note.
+        if _is_ambiguous_decimal_bearing((raw_direction or "").strip()):
             note_parts.append(AMBIGUOUS_DECIMAL_DEGREES_NOTE)
-        else:
+        elif not note_parts:
             note_parts.append("incomplete bearing")
     unread_chord = curve_info.get("chord_bearing_unread") if is_curve else None
     if isinstance(unread_chord, str):

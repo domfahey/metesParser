@@ -219,6 +219,8 @@ def test_opposite_structured_quadrant_blocks_verification(quadrant):
         "North 0.125° East",
         "N0.5°E",
         "S 0-00' 60'' E",
+        "N 0.30° E",
+        "North 0.45° East",
     ],
 )
 def test_invalid_structured_quadrant_blocks_verification(quadrant):

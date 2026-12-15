@@ -98,7 +98,6 @@ from .curve_extract import _runs_along_radial as _runs_along_radial
 from .curve_extract import _stated_unread_bearing as _stated_unread_bearing
 from .curve_extract import _without_reference_bearings as _without_reference_bearings
 from .curve_extract import extract_curve_info as extract_curve_info
-from .dms_forms import _AMBIGUOUS_DECIMAL_DEGREES as _AMBIGUOUS_DECIMAL_DEGREES
 from .dms_forms import _BEARING_PART as _BEARING_PART
 from .dms_forms import _CARDINAL_ONLY_PATTERN as _CARDINAL_ONLY_PATTERN
 from .dms_forms import _COMMA_WORD_DMS as _COMMA_WORD_DMS
@@ -132,6 +131,7 @@ from .dms_forms import _expand_hyphen_marked_dms as _expand_hyphen_marked_dms
 from .dms_forms import _expand_marked_dms as _expand_marked_dms
 from .dms_forms import _format_quadrant as _format_quadrant
 from .dms_forms import _has_out_of_range_bearing as _has_out_of_range_bearing
+from .dms_forms import _is_ambiguous_decimal_bearing as _is_ambiguous_decimal_bearing
 from .dms_forms import _normalize_bearing_forms as _normalize_bearing_forms
 from .dms_forms import _normalize_bearing_segments as __normalize_bearing_segments_impl
 from .dms_forms import _without_incomplete_bearing_note as _without_incomplete_bearing_note

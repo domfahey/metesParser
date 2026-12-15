@@ -177,7 +177,7 @@ non_tangent,radial_bearing,notes,curve_type
 | 4 | Exception area verification | `mp-verify` | `verify_closure()` | Net area = main - exception |
 | 5 | POB closure detection | `mp-parse` | `is_closure_to_pob()` | Checks last 60 chars of call text |
 | 6 | POC vs POB distinction | `mp-parse` | `extract_poc_and_pob()` | COMMENCING at → POC, POINT OF BEGINNING → POB |
-| 7 | Packed DMS parsing | `mp-bearing` | `parse_packed_dms()` | 46.1631 → 46°16'31" → 46.2753° |
+| 7 | Packed DMS parsing | `mp-bearing` | `parse_packed_dms()`, `is_ambiguous_packed_dms()` | 46.1631 → 46°16'31" → 46.2753°. Four or more decimals are packed; one or three decimals, and two other than `.00`, are left unresolved as ambiguous decimal degrees ([ADR 0008](adr/0008-fail-closed-two-decimal-degree-bearings.md)) |
 | 8 | Chord bearing extraction | `mp-parse` | `extract_curve_info()` | "chord of which bears S 34°57' E" |
 | 9 | Non-tangent curve detection | `mp-parse` | `extract_curve_info()` | Keywords: non-tangent, radial line bears |
 | 10 | Basis of bearing | `mp-parse` | `extract_basis_of_bearing()` | "bearings based on", "referenced to" |
