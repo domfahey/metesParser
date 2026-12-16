@@ -63,6 +63,12 @@ def test_grouped_distance_still_read() -> None:
         # Sixty or more hundredths cannot be minutes; still not assumed to be decimal.
         "N 45.75° E",
         "S 10.99° W",
+        # Four or more decimals: packed DD.MMSS and decimal degrees still differ.
+        "N 46.1631° E",
+        "N 45.5000° E",
+        "N 45.7500° E",
+        "S 12.5960° W",
+        "N 46.16315° E",
     ],
 )
 def test_decimal_degrees_are_not_silently_read_as_packed(bearing: str) -> None:
@@ -79,6 +85,7 @@ def test_decimal_degrees_are_not_silently_read_as_packed(bearing: str) -> None:
         "THENCE approximately N 45.50° E 100 feet to a point",
         "THENCE N 45.5° E 100 feet along the meander of the creek to a point",
         "THENCE approximately N 45.75° E 100 feet to a point",
+        "THENCE approximately N 46.1631° E 100 feet to a point",
     ],
 )
 def test_ambiguous_decimal_note_survives_a_meander_note(text: str) -> None:
@@ -89,26 +96,24 @@ def test_ambiguous_decimal_note_survives_a_meander_note(text: str) -> None:
     assert "incomplete bearing - ambiguous decimal degrees" in (call.notes or "")
 
 
-def test_two_decimal_degrees_stay_unresolved_in_a_full_description() -> None:
+@pytest.mark.parametrize("bearing", ["N 45.50° E", "N 46.1631° E", "N 45.7500° E"])
+def test_decimal_degrees_stay_unresolved_in_a_full_description(bearing: str) -> None:
     calls, _tracts = extract_calls(
-        "BEGINNING at a point; THENCE N 45.50° E 100 feet to a pin; "
+        f"BEGINNING at a point; THENCE {bearing} 100 feet to a pin; "
         "THENCE S 44° E 50 feet to the point of beginning."
     )
     assert [call.bearing_azimuth_deg_from_north for call in calls] == [None, pytest.approx(136.0)]
     assert "incomplete bearing - ambiguous decimal degrees" in (calls[0].notes or "")
 
 
-@pytest.mark.parametrize(("bearing", "azimuth"), [("N 45.00° E", 45.0), ("S 00.00° E", 180.0)])
-def test_two_zero_decimals_read_the_same_either_way(bearing: str, azimuth: float) -> None:
+@pytest.mark.parametrize(
+    ("bearing", "azimuth"),
+    [("N 45.00° E", 45.0), ("S 00.00° E", 180.0), ("N 45.0000° E", 45.0), ("S 00.0000° E", 180.0)],
+)
+def test_whole_degree_decimals_read_the_same_either_way(bearing: str, azimuth: float) -> None:
     call = extract_single_call(f"THENCE {bearing} 100 feet to a point", 1)
     assert call is not None
     assert call.bearing_azimuth_deg_from_north == pytest.approx(azimuth)
-
-
-def test_four_digit_packed_dms_still_read() -> None:
-    call = extract_single_call("THENCE N 46.1631° E 100 feet to a point", 1)
-    assert call is not None
-    assert call.bearing_azimuth_deg_from_north == pytest.approx(46.275277777)
 
 
 def test_seconds_are_kept_and_never_round_into_next_degree() -> None:

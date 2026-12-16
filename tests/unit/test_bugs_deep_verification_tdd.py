@@ -163,7 +163,7 @@ class _MalformedDeedClient:
     text = (
         "THENCE due North 100 feet; THENCE due East 100 feet; "
         "THENCE due South 100 feet; THENCE due West 100 feet; "
-        "THENCE N 12.5960° E 10 feet to a corner."
+        "THENCE N12.5960° E 10 feet to a corner."
     )
 
     def generate_text(self, *_args, **_kwargs):

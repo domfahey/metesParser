@@ -5,7 +5,6 @@ from __future__ import annotations
 import math
 
 import pytest
-from mp_parse import extract_direction as package_extract_direction
 from mp_parse.metadata import extract_along_to_fields as package_extract_along_to_fields
 
 from metesparser.call_extractor import CallExtractor as MonolithCallExtractor
@@ -57,28 +56,14 @@ def test_wrapped_numbered_call_keeps_its_continuation(extract_calls) -> None:
 
 
 @pytest.mark.parametrize(
-    "extract_direction,extract_calls",
-    [
-        (package_extract_direction, package_extract_calls),
-        (MonolithCallExtractor.extract_direction, MonolithCallExtractor.extract_calls),
-    ],
+    "extract_calls",
+    [package_extract_calls, MonolithCallExtractor.extract_calls],
     ids=["package", "monolith"],
 )
-@pytest.mark.parametrize(
-    "packed,expected",
-    [
-        ("46.1631", 46 + 16 / 60 + 31 / 3600),
-        ("12.3045", 12 + 30 / 60 + 45 / 3600),
-        ("46.16315", 46 + 16 / 60 + 31.5 / 3600),
-        ("46.00", 46.0),
-    ],
-)
-def test_packed_dms_retains_minutes_and_seconds(
-    extract_direction, extract_calls, packed: str, expected: float
-) -> None:
-    text = f"THENCE N {packed}° E 100 feet to an iron pin"
-    call = extract_calls(text)[0]
-    assert math.isclose(call.bearing_azimuth_deg_from_north, expected, abs_tol=1e-8)
+@pytest.mark.parametrize("decimals", ["00", "0000"])
+def test_whole_degree_decimals_still_read(extract_calls, decimals: str) -> None:
+    call = extract_calls(f"THENCE N 46.{decimals}° E 100 feet to an iron pin")[0]
+    assert math.isclose(call.bearing_azimuth_deg_from_north, 46.0, abs_tol=1e-8)
 
 
 @pytest.mark.parametrize(
@@ -86,21 +71,14 @@ def test_packed_dms_retains_minutes_and_seconds(
     [package_extract_calls, MonolithCallExtractor.extract_calls],
     ids=["package", "monolith"],
 )
-def test_two_decimal_degrees_fail_closed_instead_of_reading_minutes(extract_calls) -> None:
-    # 46.16° is 46°16' packed but 46.16° decimal; neither reading is assumed.
-    call = extract_calls("THENCE N 46.16° E 100 feet to an iron pin")[0]
+@pytest.mark.parametrize("value", ["46.16", "46.1631", "12.3045", "46.16315", "12.5960"])
+def test_degree_sign_decimals_fail_closed_instead_of_reading_packed_dms(
+    extract_calls, value: str
+) -> None:
+    # 46.1631° is 46°16'31" packed but 46.1631° decimal; neither reading is assumed.
+    call = extract_calls(f"THENCE N {value}° E 100 feet to an iron pin")[0]
     assert call.bearing_azimuth_deg_from_north is None
     assert "incomplete bearing - ambiguous decimal degrees" in (call.notes or "")
-
-
-@pytest.mark.parametrize(
-    "extract_direction",
-    [package_extract_direction, MonolithCallExtractor.extract_direction],
-    ids=["package", "monolith"],
-)
-def test_invalid_packed_dms_is_rejected(extract_direction) -> None:
-    with pytest.raises(ValueError, match=r"Invalid packed DMS: seconds=60 \(must be 0-59\)"):
-        extract_direction("THENCE N 12.5960° E 100 feet")
 
 
 @pytest.mark.parametrize(

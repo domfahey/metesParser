@@ -11,7 +11,8 @@ Each record explains one decision that shapes how MetesParser behaves and that s
 | [0005](0005-monolith-models-stay-hand-synced.md) | Monolith `models.py` stays a hand-synced copy | Accepted |
 | [0006](0006-indefinite-flag-as-reserved-csv-note.md) | Carry the indefinite flag in a reserved CSV note | Accepted |
 | [0007](0007-agpl-license.md) | License under AGPL-3.0-only with commercial licenses | Accepted |
-| [0008](0008-fail-closed-two-decimal-degree-bearings.md) | Fail closed on two-decimal degree bearings | Accepted |
+| [0008](0008-fail-closed-two-decimal-degree-bearings.md) | Fail closed on two-decimal degree bearings | Accepted; extended by 0009 |
+| [0009](0009-fail-closed-four-decimal-degree-bearings.md) | Fail closed on four-or-more-decimal degree bearings | Accepted |
 
 ## When to write one
 

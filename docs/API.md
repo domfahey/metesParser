@@ -102,8 +102,10 @@ measurement and the complete number is valid. For example, `N 0° E for 100.`
 followed by `50 feet` means 100.50 feet. A break after the comma in `1,200`
 or `300,07` preserves 1,200 feet or 300.07 feet respectively. A lot number
 stays separate from the distance. Ambiguous splits require review.
-Packed bearings can touch the distance. Both `N 45.3000° E100FT` and
-`N 45.3000° E 100FT` give an azimuth of 45.5° and a distance of 100 feet.
+Bearings can touch the distance. Both `N 45.0000° E100FT` and
+`N 45.0000° E 100FT` give an azimuth of 45° and a distance of 100 feet.
+A nonzero degree-sign decimal such as `N 45.3000° E` could be packed DMS or
+decimal degrees, so it gets no azimuth ([ADR 0009](adr/0009-fail-closed-four-decimal-degree-bearings.md)).
 
 Parallelism checks recognize wrapped phrases such as “the same line” and
 “continuing” while preserving the original `along` wording.

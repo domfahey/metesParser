@@ -251,7 +251,7 @@ class TestTransformationRecording:
 
     def test_malformed_call_fails_closed_and_recovery_is_explicit(self):
         """Mixed input raises by default; explicit recovery audits only accepted calls."""
-        text = "THENCE North 45 degrees East 100.00 feet; THENCE N 12.5960° E 75.00 feet"
+        text = "THENCE North 45 degrees East 100.00 feet; THENCE N12.5960° E 75.00 feet"
 
         with pytest.raises(ValueError, match=r"course 2"):
             CallExtractor.extract_calls(text, audit_context=_make_audit_context())

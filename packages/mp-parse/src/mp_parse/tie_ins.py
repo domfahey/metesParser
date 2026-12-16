@@ -58,10 +58,7 @@ def _is_initial_course_prefix(prefix: str) -> bool:
     ):
         return True
 
-    try:
-        direction = extract_direction(candidate)
-    except ValueError:
-        return False
+    direction = extract_direction(candidate)
     if not direction or not candidate.lstrip().lower().startswith(direction.lower()):
         return False
     if _CARDINAL_ONLY_PATTERN.fullmatch(direction):
@@ -114,10 +111,7 @@ def _states_complete_course(text: str) -> bool:
         return False
     if re.search(r"\b(?:[NSEW])\s+\d", text, re.I) or CURVE_KEYWORD_PATTERN.search(text):
         return True
-    try:
-        return bool(extract_direction(text))
-    except ValueError:
-        return True
+    return bool(extract_direction(text))
 
 
 def _cut_closing_sentence(text: str) -> tuple[str, str] | None:

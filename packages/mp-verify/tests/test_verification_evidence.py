@@ -221,6 +221,8 @@ def test_opposite_structured_quadrant_blocks_verification(quadrant):
         "S 0-00' 60'' E",
         "N 0.30° E",
         "North 0.45° East",
+        "N 0.3000° E",
+        "North 0.4500° East",
     ],
 )
 def test_invalid_structured_quadrant_blocks_verification(quadrant):
@@ -263,9 +265,6 @@ def test_structured_bearing_accepts_rounding_wrap_and_preserves_descriptive_text
         "N12d30m18sE",
         "North 12 degrees 30 minutes 18 seconds East",
         "N. 12°30′18″ E.",
-        "N 12.3018° E",
-        "North 12.3018° East",
-        "N12.3018°E",
         "N 12-30'-18\" E",
         "N 12°30'18'' E",
         "North 12 degrees, 30 minutes and 18 seconds East",

@@ -1,6 +1,6 @@
 # 0008. Fail closed on two-decimal degree bearings
 
-- Status: Accepted
+- Status: Accepted; extended to four or more decimals by [0009](0009-fail-closed-four-decimal-degree-bearings.md)
 - Date: 2026-12-14
 - Source: PR #92; bug #43 for the packed convention
 

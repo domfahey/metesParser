@@ -11,7 +11,6 @@ from mp_bearing import (
     bearing_to_azimuth,
     dms,
     due_cardinal_to_azimuth,
-    parse_packed_dms,
 )
 from mp_models import DeedCall, split_notes
 
@@ -270,8 +269,8 @@ def extract_direction(text: str, *, strict: bool = True) -> str:
 
     Args:
         text: Call text
-        strict: If True (default), invalid packed DMS raises ValueError. If False,
-            returns the verbatim packed DMS token without fabricating an azimuth.
+        strict: Kept for existing callers; it has no effect. A degree-sign decimal
+            that may be decimal degrees is returned verbatim, never converted or raised.
 
     Returns:
         Direction string (e.g., "S 56 deg 40' W" or "southwesterly")
@@ -283,23 +282,11 @@ def extract_direction(text: str, *, strict: bool = True) -> str:
 
     if packed_match:
         cardinal1 = packed_match.group(1).upper()
-        packed_value = float(packed_match.group(2))
         cardinal2 = packed_match.group(3).upper()
         if dms.is_ambiguous_packed_dms(packed_match.group(2)):
             return packed_match.group(0)  # ambiguous decimal degrees: never converted
-        try:
-            decimal_degrees = parse_packed_dms(packed_value)
-        except ValueError:
-            if strict:
-                raise
-            return packed_match.group(0)
-        total_seconds = round(decimal_degrees * 3600, 4)
-        degree, remainder = divmod(total_seconds, 3600)
-        minutes, seconds = divmod(remainder, 60)
-        seconds_text = f"{seconds:.4f}".rstrip("0").rstrip(".")
-        if seconds < 10:
-            seconds_text = f"0{seconds_text}"
-        return f"{cardinal1} {int(degree)}\u00b0{int(minutes):02d}'{seconds_text}\" {cardinal2}"
+        degree = int(float(packed_match.group(2)))
+        return f"{cardinal1} {degree}\u00b000'00\" {cardinal2}"
 
     # "due {cardinal}" check -- must come before simple cardinal so "due North"
     # is captured as the full phrase, not truncated to "north".

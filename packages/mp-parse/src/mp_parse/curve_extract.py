@@ -438,8 +438,8 @@ def _reference_bearing(
 
     ``text`` must be normalized (``_normalize_bearing_forms``). The bearing is the
     first course-form bearing within the clause (up to the next comma or
-    semicolon); decimal seconds are kept whole. ``packed`` also accepts packed
-    DMS ("N 45.3000\u00b0 E"), which only course stripping needs; stored chord
+    semicolon); decimal seconds are kept whole. ``packed`` also accepts degree-sign
+    decimals ("N 45.3000\u00b0 E"), which only course stripping needs; stored chord
     and radial bearings stay in quadrant form.
     """
     clause_end = _CLAUSE_END.search(text, start)

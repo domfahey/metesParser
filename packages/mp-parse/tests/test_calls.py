@@ -78,12 +78,12 @@ class TestExtractDirection:
         result = extract_direction("100.00 feet along the fence")
         assert result == ""
 
-    def test_packed_dms(self) -> None:
+    def test_degree_sign_decimal_is_converted_only_when_whole(self) -> None:
         from mp_parse.calls import extract_direction
 
-        result = extract_direction("N 46.1631° E")
-        # Should be converted to standard DMS format
-        assert result == "N 46°16'31\" E"
+        # Packed DMS or decimal degrees: kept verbatim, never converted (ADR 0009)
+        assert extract_direction("N 46.1631° E") == "N 46.1631° E"
+        assert extract_direction("N 46.0000° E") == "N 46°00'00\" E"
 
 
 class TestExtractCurveInfo:
