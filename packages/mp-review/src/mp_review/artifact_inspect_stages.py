@@ -207,17 +207,18 @@ def inspect_review(inspector: _InspectorBase, directory: Path) -> None:
                 "unverifiable",
             )
             return
-        if (
-            manifest.get("engine_version") != api.ENGINE_VERSION
-            or manifest.get("replay_version") != api.REPLAY_VERSION
-        ):
+        replayable = (
+            manifest.get("engine_version") == api.ENGINE_VERSION
+            and manifest.get("replay_version") == api.REPLAY_VERSION
+        )
+        if not replayable:
+            # Keep going: dependents and the re-run command need the identities below.
             inspector.issue(
                 node,
                 "algorithm_version_mismatch",
                 "Review was produced by an incompatible algorithm version.",
                 "stale",
             )
-            return
         source_path = inspector.reference(directory, source.get("path"))
         raw = inspector.check_hash(
             node, source_path, source.get("sha256"), code="source_hash_mismatch"
@@ -243,6 +244,9 @@ def inspect_review(inspector: _InspectorBase, directory: Path) -> None:
                 continue
             target = inspector.reference(directory, name)
             inspector.check_hash(node, target, expected)
+        node["identities"]["calls_sha256"] = _sha(inspector.read(directory / "calls.json"))
+        if not replayable:
+            return
         saved_calls = inspector.load(directory / "calls.json")
         saved_verification = inspector.load(directory / "verification.json")
         saved_audit = inspector.load(directory / "audit.json")
@@ -273,7 +277,6 @@ def inspect_review(inspector: _InspectorBase, directory: Path) -> None:
                 "replay_mismatch",
                 "Saved calls, verification, audit, or recorded status differ from deterministic replay.",
             )
-        node["identities"]["calls_sha256"] = _sha(inspector.read(directory / "calls.json"))
         inspector.contexts[node["id"]] = {
             "calls": fresh["calls"],
             "verification": fresh["verification"],

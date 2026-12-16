@@ -151,6 +151,46 @@ def test_algorithm_version_change_is_stale(chain):
     assert "algorithm_version_mismatch" in codes(node)
 
 
+@pytest.mark.parametrize("key", ["engine_version", "replay_version"])
+def test_older_engine_review_blocks_its_plot_and_offers_a_rerun(tmp_path, key):
+    from mp_review.plot import plot_file
+
+    shutil.copy(SOURCE_FIXTURES / "description-a.txt", tmp_path / "deed.txt")
+    directory = tmp_path / "review"
+    assert review_file(tmp_path / "deed.txt", output_dir=directory)["status"] != "error"
+    plotted = plot_file(directory / "calls.json", tmp_path / "plot", input_format="calls")
+    assert plotted["status"] != "error"
+    path = directory / "review-manifest.json"
+    data = json.loads(path.read_bytes())
+    data[key] = "older"
+    write_json(path, data)
+
+    result = inspect(tmp_path, "plot")
+
+    review = nodes(result, "review")[0]
+    assert review["status"] == "stale"
+    assert codes(review) == {"algorithm_version_mismatch"}
+    plot = nodes(result, "plot")[0]
+    assert plot["dependency_ids"] == [review["id"]]
+    assert plot["local_status"] == "present_valid"
+    assert plot["status"] == "blocked"
+    assert "upstream_invalid" in codes(plot)
+    assert result["earliest_invalid_stage"] == "review"
+    command = result["recommendations"][0]["command"]
+    assert command["arguments"][:2] == ["review", str(directory / "source.txt")]
+
+
+def test_older_engine_review_with_undeclared_artifact_stays_stale(chain):
+    path = chain / "review-a/review-manifest.json"
+    data = json.loads(path.read_bytes())
+    data["engine_version"] = "older"
+    del data["artifacts"]["verification.json"]
+    write_json(path, data)
+    node = nodes(inspect(chain), "review")[0]
+    assert node["status"] == "stale"
+    assert "algorithm_version_mismatch" in codes(node)
+
+
 @pytest.mark.parametrize("key", ["parameters", "replay_version"])
 def test_missing_replay_parameters_remain_unverifiable(chain, key):
     path = chain / "review-a/review-manifest.json"
