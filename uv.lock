@@ -1155,7 +1155,7 @@ provides-extras = ["delivery", "geo", "web-map", "dev"]
 
 [[package]]
 name = "mp-verify"
-version = "3.0.0"
+version = "3.0.1"
 source = { editable = "packages/mp-verify" }
 dependencies = [
     { name = "mp-bearing" },

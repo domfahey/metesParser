@@ -19,7 +19,7 @@ dependencies = [
     "mp-ocr>=2.0.0",
     "mp-bearing>=1.2.1",
     "mp-parse>=3.0.1",
-    "mp-verify>=3.0.0",
+    "mp-verify>=3.0.1",
     "mp-export>=3.0.0",
     "mp-review>=3.0.1",
 ]
