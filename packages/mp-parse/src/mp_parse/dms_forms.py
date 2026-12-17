@@ -219,18 +219,6 @@ _BEARING_SHAPE = re.compile(
 )
 
 
-def _unread_bearing(text: str) -> str | None:
-    """Return the first quadrant-shaped bearing in ``text``, skipping identifier labels.
-
-    Used on a course whose bearing no pattern could read, so the stated wording is
-    reported rather than treated as if the deed stated no bearing.
-    """
-    for match in _BEARING_SHAPE.finditer(text):
-        if not _ends_with(_IDENTIFIER_BEFORE, text, match.start()):
-            return match.group(0)
-    return None
-
-
 def _format_quadrant(cardinal1: str, degrees: float, cardinal2: str) -> str:
     """Quadrant bearing as stated: seconds kept, never rounded into the next degree/minute."""
     total = round(degrees * 3600, 2)

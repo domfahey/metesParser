@@ -98,6 +98,7 @@ from .curve_extract import _runs_along_radial as _runs_along_radial
 from .curve_extract import _stated_unread_bearing as _stated_unread_bearing
 from .curve_extract import _without_reference_bearings as _without_reference_bearings
 from .curve_extract import extract_curve_info as extract_curve_info
+from .curve_tangents import _resolve_curve_tangent
 from .dms_forms import _BEARING_PART as _BEARING_PART
 from .dms_forms import _CARDINAL_ONLY_PATTERN as _CARDINAL_ONLY_PATTERN
 from .dms_forms import _COMMA_WORD_DMS as _COMMA_WORD_DMS
@@ -960,6 +961,11 @@ def _extract_call(
         # Never keep only the first of several courses.
         raise MultipleCoursesError(MULTIPLE_COURSES_ERROR)
     raw_direction = course_bearing.direction
+    unread_tangent = None
+    if _describes_curve(curve_info):
+        raw_direction, unread_tangent = _resolve_curve_tangent(
+            raw_direction, course_bearing.distance_text
+        )
     # direction_text keeps the deed's wording; the normalized form is for parsing only.
     direction_text = course_bearing.text if raw_direction else call_text.strip()
 
@@ -1054,7 +1060,7 @@ def _extract_call(
         is_curve=is_curve,
         is_meander=is_meander,
         raw_direction=raw_direction,
-        bearing_text=course_bearing.distance_text,
+        unread_tangent=unread_tangent,
         parsed_bearing=parsed_bearing,
         is_due_cardinal=is_due_cardinal,
         curve_info=curve_info,

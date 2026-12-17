@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from mp_models import (
+    AMBIGUOUS_DECIMAL_DEGREES_NOTE,
     DESCRIPTION_ROLES_NOTE,
     EASEMENT_TRACT_NOTE,
     EXCEPTION_TRACT_NOTE,
@@ -465,7 +466,11 @@ def _compare_flat_calls(
                 f"bearing: primary={pri.direction_text!r} ({pri_az}), "
                 f"escalated={esc.direction_text!r} ({esc_az})"
             )
-        elif not (_has_curve_geometry(pri) and _has_curve_geometry(esc)):
+        elif not (_has_curve_geometry(pri) and _has_curve_geometry(esc)) or (
+            # Both tangents were left unresolved, so only their wording can differ.
+            AMBIGUOUS_DECIMAL_DEGREES_NOTE in split_notes(pri.notes)
+            and AMBIGUOUS_DECIMAL_DEGREES_NOTE in split_notes(esc.notes)
+        ):
             pri_dir_norm = _normalize_text_token(pri.direction_text)
             esc_dir_norm = _normalize_text_token(esc.direction_text)
             if pri_dir_norm != esc_dir_norm:

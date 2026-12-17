@@ -54,6 +54,8 @@ def _calls(first_course: str) -> list[DeedCall]:
         "South 95 degrees 30 minutes West",
         "S10.3000° W",
         "S 10.5 deg W",
+        'S 10°30´00" W',
+        "S (10.5°) W",
     ],
 )
 @pytest.mark.parametrize("placement", ["before", "after"])
@@ -68,6 +70,49 @@ def test_unreadable_stated_tangent_blocks_verified_export(tmp_path, tangent, pla
     assert any(warning.startswith("Course 1: ") for warning in result.warnings)
     with pytest.raises(ValueError):
         export_verified_csv(calls, result, str(tmp_path / "parcel.csv"))
+
+
+@pytest.mark.parametrize(
+    "wording",
+    [
+        "S 10°30'",
+        "azimuth 190°30'",
+        "on an azimuth of 190.5",
+        "at an interior angle of 95°30'",
+        "southwesterly at an angle of 95 degrees",
+    ],
+)
+def test_any_unread_angle_before_the_curve_blocks(wording):
+    calls = _calls(f"{wording} {CURVE}")
+    assert calls[0].bearing_azimuth_deg_from_north is None
+    assert "tangent bearing not read: " in (calls[0].notes or "")
+    assert not verify_closure(calls).is_fully_verified()
+
+
+@pytest.mark.parametrize("tangent", ["S 95° W", "S 10.3000° W", "azimuth 190°30'"])
+@pytest.mark.parametrize(
+    ("curve", "tail"),
+    [
+        (CURVE, ", to a point on the line of lands bearing N 45°40' E"),
+        (CURVE.replace("a curve", "a non-tangent curve"), ", to a point due North of a stone"),
+    ],
+)
+def test_a_later_bearing_never_replaces_an_unread_tangent(tangent, curve, tail):
+    calls = _calls(f"{tangent} {curve}{tail}")
+    assert calls[0].bearing_azimuth_deg_from_north is None
+    assert not verify_closure(calls).is_fully_verified()
+
+
+def test_an_unread_tangent_beside_a_read_neighbour_bearing_blocks():
+    calls = _calls(f"along lands bearing N 45°40' E, S 95°30'00\" W {CURVE}")
+    assert calls[0].bearing_azimuth_deg_from_north is None
+    assert not verify_closure(calls).is_fully_verified()
+
+
+def test_a_read_tangent_is_kept_beside_a_stated_turning_angle():
+    call = _calls(f"N 45°40' E, at an angle of 95°30' from Main Street, {CURVE}")[0]
+    assert call.bearing_azimuth_deg_from_north == pytest.approx(45 + 40 / 60)
+    assert "not read" not in (call.notes or "")
 
 
 @pytest.mark.parametrize("tangent", ["S 10.3000° W", "S 95°30'00\" W"])
@@ -92,12 +137,49 @@ def test_curve_that_states_no_tangent_still_verifies_by_its_chord():
     "wording",
     [
         "along Lot N 12-3 E and",
-        "along the South 10 feet of the West lot and",
         "along Route N 9-1 E and",
+        "along Parcel A N 12-3 E and",
+        "along Section 12 N 1-2 E and",
+        "along Parcel A N 10 E and",
+        "with a delta of 28°38'52\"",
+        "through a central angle of 28°38'52\"",
+        "with delta (28°38'52\")",
+        "with a central angle (delta) of 28°38'52\"",
+        "with a degree of curvature (D) of 57°17'45\"",
+        "by a delta angle = 28°38'52\"",
+        "along a 57°17'45\" curve and",
+        "with a degree of curve of 57°17'45\"",
     ],
 )
-def test_identifiers_and_widths_are_not_unread_tangents(wording):
-    assert "not read" not in (_calls(f"{wording} {CURVE}")[0].notes or "")
+def test_labels_widths_and_curve_elements_are_not_unread_tangents(wording):
+    calls = _calls(f"{wording} {CURVE}")
+    assert "not read" not in (calls[0].notes or "")
+    assert verify_closure(calls).is_fully_verified()
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        ", to a point on the line of lands bearing N 95° E",
+        ", to lands whose line bears S 95°30' W",
+        ", to Parcel A N 12-3 E",
+        ", through a central angle of 28°38'52\"",
+    ],
+)
+def test_wording_after_the_curve_about_something_else_does_not_block(tail):
+    assert verify_closure(_calls(CURVE + tail)).is_fully_verified()
+
+
+def test_a_width_is_not_an_unread_tangent():
+    call = _calls(f"along the South 10 feet of the West lot and {CURVE}")[0]
+    assert "not read" not in (call.notes or "")
+
+
+def test_an_unread_chord_before_the_curve_is_reported_once():
+    chord = "chord bearing N 60°00'00\" E"
+    notes = _calls(f"chord bearing S 95°30'00\" W {CURVE.replace(chord + ', ', '')}")[0].notes or ""
+    assert "chord bearing not read: " in notes
+    assert "tangent bearing not read: " not in notes
 
 
 @pytest.mark.parametrize("tangent", ["S 10.3000° W", "S 95°30'00\" W"])

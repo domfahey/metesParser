@@ -114,8 +114,9 @@ Complete quadrant bearings, including hyphenated DMS, must agree
 with their azimuths to within one arcsecond. The limit is inclusive on both
 sides of the 0°/360° boundary. A quadrant with a nonzero degree-sign decimal
 (`N 46.1631° E`) blocks verification because its notation is ambiguous. A stated
-radius conflict, an unreadable chord bearing or an unreadable stated tangent
-blocks verification even when other measurements locate the endpoint. Circular-arc perimeter uses the same radius and sweep
+radius conflict, an unreadable chord bearing or a stated curve tangent reported as
+`tangent bearing not read` blocks verification even when other measurements
+locate the endpoint. Circular-arc perimeter uses the same radius and sweep
 as the plotted course. A second entry must agree on eligibility as well as
 geometry and must pass its own checks.
 

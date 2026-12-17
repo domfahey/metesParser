@@ -16,7 +16,15 @@ After ADR 0008, a degree-sign value with four or more decimals was the only nonz
 
 A degree-sign value with four or more decimals is ambiguous and is read neither way, as ADR 0008 decided for two. The call gets no azimuth and keeps the note `incomplete bearing - ambiguous decimal degrees`. Values whose decimals are all zero (`N 45.0000° E`) still parse, because both readings agree.
 
-A curve can be placed by its chord without a tangent azimuth, so leaving the tangent unresolved is not enough there: the stated tangent would go unchecked and a contradictory deed could reach verified export. A curve whose stated tangent was not read, for this or any other reason (`S 95°30'00" W`), therefore blocks verification until an azimuth is supplied. A curve that states no tangent still verifies by its chord.
+A curve can be placed by its chord without a tangent azimuth, so leaving the tangent unresolved is not enough there: the stated tangent would go unchecked and a contradictory deed could reach verified export. A curve therefore blocks verification, until an azimuth is supplied, when the parser finds a stated angle it could not read:
+
+- any angle before the curve wording, whatever its notation (`S 95°30'00" W`, `S 10°30'`, `azimuth 190°30'`), except the curve's own delta or degree of curve and parcel, lot or section labels;
+- an angle labelled as the tangent, anywhere in the call;
+- another quadrant-shaped bearing after the curve wording, unless it describes a tie or an adjoining line.
+
+In the first two cases a bearing read elsewhere in the call is not used as the tangent, because it belongs to something else. An angle turned from another line counts only when no bearing is read before the curve. A curve with none of these still verifies by its chord.
+
+This depends on recognizing that an angle is stated. A direction with no degree mark or word, no "azimuth" and no quadrant shape is still missed.
 
 The precision rule is defined in the [feature reference](../DEVELOPER_REFERENCE.md#feature-reference) and follows "Never Fabricate Data" in [AGENTS.md](../../AGENTS.md).
 
@@ -25,7 +33,8 @@ The precision rule is defined in the [feature reference](../DEVELOPER_REFERENCE.
 - No nonzero degree-sign decimal is converted to an azimuth, and the `N 46.1631° E` form no longer stops a strict parse. A non-strict parse keeps the call, unresolved, instead of skipping it.
 - Loss: a deed that really prints packed DD.MMSS now needs a reviewer to restate the bearing (`N 46°16'31" E`), for example as a revision in the explicit packed DMS quadrant format ([revisions](../../plugins/metesparser/references/revisions.md)). This withdraws bug #43's reading of deed text.
 - Structured CSV/JSON rows whose quadrant is written this way now block verification, even with a matching azimuth. Quadrants written by the parser were always DMS and are unaffected.
-- The verified-export gate is tighter for curves. This also closes the gap for one- to three-decimal and out-of-range tangents, which verified by the chord alone. The unread wording is kept in the note `tangent bearing not read: ...`, so it also blocks after a CSV round trip.
+- The verified-export gate is tighter for curves. This also closes the gap for one- to three-decimal, out-of-range and otherwise unread tangents, which verified by the chord alone. The unread wording is kept in the note `tangent bearing not read: ...`, so it also blocks after a CSV round trip.
+- Double entry and OCR escalation compare the deed's wording when both readings are ambiguous, since neither has an azimuth to compare.
 - No sample deed changes: courses, notes and verification results are the same for all 87, but they contain only four curves.
 - Unchanged: `parse_packed_dms()` and the revision formats that name packed DMS explicitly, where the reader has stated the convention.
 - `extract_direction(strict=...)` is kept for callers but no longer has an effect.

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from mp_models import (
+    AMBIGUOUS_DECIMAL_DEGREES_NOTE,
     DESCRIPTION_ROLES_NOTE,
     INVALID_STATED_AREA_NOTE_PREFIX,
     NON_BOUNDARY_NOTES,
@@ -11,7 +12,7 @@ from mp_models import (
     split_notes,
 )
 
-from .curve_checks import _CURVE_EVIDENCE_NOTE_PREFIXES
+from .curve_checks import curve_evidence_notes
 from .traverse import effective_indefinite, structured_bearing_issue
 
 
@@ -25,10 +26,16 @@ def _eligibility_notes(call: DeedCall) -> set[str]:
             (
                 INVALID_STATED_AREA_NOTE_PREFIX,
                 UNAPPLIED_EXCEPTION_NOTE_PREFIX,
-                *_CURVE_EVIDENCE_NOTE_PREFIXES,
             )
         )
-    }
+    } | set(curve_evidence_notes(call))
+
+
+def _ambiguous_bearing_wording(call: DeedCall) -> str | None:
+    """The stated wording, without spacing or case, of a bearing left ambiguous."""
+    if AMBIGUOUS_DECIMAL_DEGREES_NOTE not in split_notes(call.notes):
+        return None
+    return "".join((call.direction_text or "").split()).upper()
 
 
 def _has_curve_fields(call: DeedCall) -> bool:
@@ -114,6 +121,13 @@ def _compare_call_pair(
     if az1 is None or az2 is None:
         if az1 != az2:
             discrepancies.append(f"Course {course_num}: Azimuth presence mismatch")
+        else:
+            wording1, wording2 = _ambiguous_bearing_wording(c1), _ambiguous_bearing_wording(c2)
+            if wording1 and wording2 and wording1 != wording2:
+                discrepancies.append(
+                    f"Course {course_num}: Ambiguous bearing mismatch - "
+                    f"'{c1.direction_text}' vs '{c2.direction_text}'"
+                )
     elif abs((az1 - az2 + 180.0) % 360.0 - 180.0) > 0.0001:
         discrepancies.append(f"Course {course_num}: Azimuth mismatch - {az1:.6f} vs {az2:.6f}")
 
