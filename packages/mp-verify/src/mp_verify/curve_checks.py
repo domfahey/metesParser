@@ -16,8 +16,10 @@ from mp_bearing import (
     tangent_chord_tolerance_deg,
 )
 from mp_models import (
+    AMBIGUOUS_DECIMAL_DEGREES_NOTE,
     RADIUS_CONFLICT_NOTE_PREFIX,
     UNREAD_CHORD_BEARING_NOTE_PREFIX,
+    UNREAD_TANGENT_BEARING_NOTE_PREFIX,
     CheckResult,
     DeedCall,
     split_notes,
@@ -191,10 +193,21 @@ def radial_tangent_issue(call: DeedCall) -> str | None:
 
 
 def curve_evidence_notes(call: DeedCall) -> list[str]:
-    """Contradictory or unreadable curve evidence preserved in the calls' notes."""
-    return [
-        note for note in split_notes(call.notes) if note.startswith(_CURVE_EVIDENCE_NOTE_PREFIXES)
-    ]
+    """Contradictory or unreadable curve evidence preserved in the calls' notes.
+
+    An unread tangent counts until an azimuth is supplied: the chord may place the
+    curve, but the stated tangent was never checked against it.
+    """
+    notes = split_notes(call.notes)
+    evidence = [note for note in notes if note.startswith(_CURVE_EVIDENCE_NOTE_PREFIXES)]
+    if call.is_curve() and call.bearing_azimuth_deg_from_north is None:
+        evidence += [
+            note
+            for note in notes
+            if note == AMBIGUOUS_DECIMAL_DEGREES_NOTE
+            or note.startswith(UNREAD_TANGENT_BEARING_NOTE_PREFIX)
+        ]
+    return evidence
 
 
 def _check_single_curve_consistency(

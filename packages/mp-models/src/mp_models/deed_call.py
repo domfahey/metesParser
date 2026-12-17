@@ -57,6 +57,7 @@ PARENTHETICAL_NOTE_PREFIX = "parenthetical: "
 # A radius conflict quotes both measurements and an unread bearing can include punctuation.
 RADIUS_CONFLICT_NOTE_PREFIX = "radius conflict: "
 UNREAD_CHORD_BEARING_NOTE_PREFIX = "chord bearing not read: "
+UNREAD_TANGENT_BEARING_NOTE_PREFIX = "tangent bearing not read: "
 # A note with one of these prefixes carries deed wording verbatim, which may itself
 # hold "; " ("EXCEPTING the West 10 feet thereof; conveyed to the County"). Such a
 # note runs to the next "; " that starts another verbatim note (or the fixed
@@ -71,6 +72,7 @@ VERBATIM_NOTE_PREFIXES: tuple[str, ...] = (
 )
 # Fixed notes the system writes (exact text; some hold "; "). Every fixed note is
 # registered here so a verbatim note never swallows the note that follows it.
+AMBIGUOUS_DECIMAL_DEGREES_NOTE = "incomplete bearing - ambiguous decimal degrees"
 LEGACY_CURVE_NOTE = "curve type not recorded (legacy CSV); treated as circular"
 # Carry an explicit parser or caller flag through the fixed 22-column CSV schema.
 INDEFINITE_COURSE_NOTE = "indefinite course - requires review"
@@ -91,7 +93,7 @@ NON_BOUNDARY_NOTES: tuple[str, ...] = (EASEMENT_TRACT_NOTE, EXCEPTION_TRACT_NOTE
 FIXED_NOTES: tuple[str, ...] = (
     "incomplete bearing",
     "incomplete bearing - cardinal only",
-    "incomplete bearing - ambiguous decimal degrees",
+    AMBIGUOUS_DECIMAL_DEGREES_NOTE,
     "meander / approximate",
     "arc length not stated - course distance computed from radius and delta",
     "tangent bearing not stated - curve positioned by chord and delta in verification",
@@ -113,6 +115,7 @@ INVALID_STATED_AREA_NOTE_PREFIX = "invalid stated area: "
 FIXED_NOTE_PREFIXES: tuple[str, ...] = (
     "stated direction ",
     UNREAD_CHORD_BEARING_NOTE_PREFIX,
+    UNREAD_TANGENT_BEARING_NOTE_PREFIX,
     "radial bearing not read: ",
     RADIUS_CONFLICT_NOTE_PREFIX,
     "curve length ambiguous: ",
@@ -125,6 +128,7 @@ _EMBEDDED_PUNCTUATION_PREFIXES = (
     *VERBATIM_NOTE_PREFIXES,
     RADIUS_CONFLICT_NOTE_PREFIX,
     UNREAD_CHORD_BEARING_NOTE_PREFIX,
+    UNREAD_TANGENT_BEARING_NOTE_PREFIX,
 )
 
 

@@ -1,6 +1,6 @@
 [project]
 name = "mp-models"
-version = "2.1.0"
+version = "2.2.0"
 requires-python = ">=3.11"
 description = "Pydantic schemas for metes and bounds deed parsing"
 license = "AGPL-3.0-only"

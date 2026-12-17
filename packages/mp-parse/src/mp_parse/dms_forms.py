@@ -12,6 +12,7 @@ from mp_bearing import (
     dms,
     due_cardinal_to_azimuth,
 )
+from mp_models import AMBIGUOUS_DECIMAL_DEGREES_NOTE as AMBIGUOUS_DECIMAL_DEGREES_NOTE
 from mp_models import DeedCall, split_notes
 
 from .metadata import read_course_length
@@ -33,8 +34,6 @@ _CARDINAL_ONLY_PATTERN = re.compile(
     r"(north|south|east|west|northeast|northwest|southeast|southwest|NE|NW|SE|SW)(?:erly|wardly)?",
     re.IGNORECASE,
 )
-
-AMBIGUOUS_DECIMAL_DEGREES_NOTE = "incomplete bearing - ambiguous decimal degrees"
 
 
 def _is_ambiguous_decimal_bearing(text: str) -> bool:
@@ -210,6 +209,28 @@ def _course_bearing_spans(text: str) -> list[tuple[int, int]]:
     return merged
 
 
+_N = r"(?:N|S|(?i:north|south))"
+_EW = r"(?:E|W|(?i:east|west))"
+# A quadrant-shaped token in any notation: cardinal, a number with degree, minute or
+# second marks or words only, cardinal.
+_BEARING_SHAPE = re.compile(
+    rf"(?<![A-Za-z0-9]){_N}\.?\s*\d(?:[\d\s.\-\u00b0\u00ba\u02da'\u2018\u2019\u2032\"\u201c\u201d\u2033]"
+    rf"|(?i:degrees?|deg|minutes?|min|seconds?|sec|and|[dms])){{0,40}}?{_EW}(?![A-Za-z])"
+)
+
+
+def _unread_bearing(text: str) -> str | None:
+    """Return the first quadrant-shaped bearing in ``text``, skipping identifier labels.
+
+    Used on a course whose bearing no pattern could read, so the stated wording is
+    reported rather than treated as if the deed stated no bearing.
+    """
+    for match in _BEARING_SHAPE.finditer(text):
+        if not _ends_with(_IDENTIFIER_BEFORE, text, match.start()):
+            return match.group(0)
+    return None
+
+
 def _format_quadrant(cardinal1: str, degrees: float, cardinal2: str) -> str:
     """Quadrant bearing as stated: seconds kept, never rounded into the next degree/minute."""
     total = round(degrees * 3600, 2)
@@ -221,8 +242,6 @@ def _format_quadrant(cardinal1: str, degrees: float, cardinal2: str) -> str:
     return f"{cardinal1} {int(deg)}\u00b0{int(minutes):02d}'{seconds_text}\" {cardinal2}"
 
 
-_N = r"(?:N|S|(?i:north|south))"
-_EW = r"(?:E|W|(?i:east|west))"
 _OUT_OF_RANGE_BEARING = re.compile(
     rf"\b{_N}\.?\s*(?P<deg>\d{{1,3}}(?:\.\d+)?)\s*(?P<sep>\u00b0|\u00ba|-|(?i:degrees?|deg\b\.?))"
     rf"(?P<rest>[^;,]{{0,40}}?)\s*(?<![A-Za-z]){_EW}(?![A-Za-z])"

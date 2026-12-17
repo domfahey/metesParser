@@ -1054,6 +1054,7 @@ def _extract_call(
         is_curve=is_curve,
         is_meander=is_meander,
         raw_direction=raw_direction,
+        bearing_text=course_bearing.distance_text,
         parsed_bearing=parsed_bearing,
         is_due_cardinal=is_due_cardinal,
         curve_info=curve_info,
