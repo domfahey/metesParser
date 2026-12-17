@@ -3,7 +3,7 @@
 import math
 
 import pytest
-from mp_export import export_verified_csv
+from mp_export import calls_to_csv, csv_to_calls, export_verified_csv
 from mp_models import DeedCall
 from mp_parse import extract_calls
 from mp_verify import verify_closure
@@ -68,6 +68,13 @@ def test_unreadable_stated_tangent_blocks_verified_export(tmp_path, tangent, pla
     assert any(warning.startswith("Course 1: ") for warning in result.warnings)
     with pytest.raises(ValueError):
         export_verified_csv(calls, result, str(tmp_path / "parcel.csv"))
+
+
+@pytest.mark.parametrize("tangent", ["S 10.3000° W", "S 95°30'00\" W"])
+def test_unreadable_tangent_still_blocks_after_a_csv_round_trip(tmp_path, tangent):
+    path = tmp_path / "calls.csv"
+    calls_to_csv(_calls(f"{tangent} {CURVE}"), str(path))
+    assert not verify_closure(csv_to_calls(str(path))).is_fully_verified()
 
 
 def test_unreadable_tangent_is_kept_verbatim_in_the_notes():

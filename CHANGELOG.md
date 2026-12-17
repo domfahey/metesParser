@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Review engine 3.0.1 (`mp-review`):** `ENGINE_VERSION` is now 3.0.1 because the decimal-degree bearing fixes below change parse results, so reviews saved by the 3.0.0 engine inspect as stale and must be re-run. Package versions: `mp-review`, `mp-parse` and `mp-verify` 3.0.1, `mp-bearing` 1.2.1, `mp-models` 2.2.0; each package requires the releases it depends on.
+- **Review engine 3.0.1 (`mp-review`):** `ENGINE_VERSION` is now 3.0.1 because the decimal-degree bearing fixes below change parse results, so reviews saved by the 3.0.0 engine inspect as stale and must be re-run. Package versions: `mp-review`, `mp-parse` and `mp-verify` 3.0.1, `mp-bearing` 1.2.1, `mp-models` 2.2.0; installing `mp-review` or the root package brings in all of them.
 
 ### Fixed
 
