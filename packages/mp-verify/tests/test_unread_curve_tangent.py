@@ -329,10 +329,23 @@ def test_a_curve_s_own_tangent_after_a_neighbour_bearing_is_read(course):
     assert verify_closure(_calls(course)).is_fully_verified()
 
 
-def test_a_curve_s_own_compass_word_outranks_a_neighbour_bearing():
-    call = _calls(
-        "southwesterly " + CURVE + ", to a point on the line of lands bearing N 10°00' E"
-    )[0]
-    assert call.direction_text == "southwesterly"
-    assert call.bearing_azimuth_deg_from_north is None
-    assert "not used as tangent" not in (call.notes or "")
+@pytest.mark.parametrize(
+    "course",
+    [
+        CURVE
+        + ", to the northeasterly corner of lands of Smith, on the line of lands bearing N 10°00' E",
+        CURVE + ", to a point on the northerly line of lands of Smith, which line bears N 10°00' E",
+        CURVE
+        + ", to a point on the line of lands bearing N 10°00' E, said point being northeasterly of a stone",
+        "along the easterly line of Main Street, which line bears N 10°00' E, on a curve to the right "
+        "with a radius of 100 feet, an arc length of 50 feet, chord bearing N 60°00'00\" E, "
+        "chord distance 49.48 feet",
+        CURVE + ", to a point due North of a stone, and on the line of lands bearing N 10°00' E",
+        "southwesterly " + CURVE + ", to a point on the line of lands bearing N 10°00' E",
+    ],
+)
+def test_a_compass_word_or_point_location_does_not_replace_a_neighbour_bearing(course):
+    calls = _calls(course)
+    assert calls[0].bearing_azimuth_deg_from_north is None
+    assert "tie or adjoiner bearing not used as tangent: " in (calls[0].notes or "")
+    assert not verify_closure(calls).is_fully_verified()
