@@ -312,10 +312,14 @@ def test_wrapped_length_can_follow_a_compact_bearing(course: str, distance: floa
 
 
 @pytest.mark.parametrize("gap", ["", " "])
-def test_packed_dms_bearing_allows_attached_distance(gap: str) -> None:
-    [call], _ = extract_calls(f"THENCE N 45.3000° E{gap}100FT to a pin.")
-    assert call.bearing_azimuth_deg_from_north == 45.5
-    assert call.distance_ft == 100.0
+def test_degree_sign_decimal_bearing_allows_attached_distance(gap: str) -> None:
+    [whole], _ = extract_calls(f"THENCE N 45.0000° E{gap}100FT to a pin.")
+    assert whole.bearing_azimuth_deg_from_north == 45.0
+    assert whole.distance_ft == 100.0
+    # The distance is still read when the bearing is ambiguous.
+    [ambiguous], _ = extract_calls(f"THENCE N 45.3000° E{gap}100FT to a pin.")
+    assert ambiguous.bearing_azimuth_deg_from_north is None
+    assert ambiguous.distance_ft == 100.0
 
 
 def test_identifier_and_malformed_length_guards_remain_for_attached_distances() -> None:

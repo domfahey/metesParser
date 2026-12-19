@@ -21,7 +21,7 @@ from metesparser import models as monolith_models
 from metesparser.call_extractor import CallExtractor
 from metesparser.closure_checker import ClosureChecker
 
-MALFORMED = "N 12.5960° E 75.00 feet"
+MALFORMED = "N12.5960° E 75.00 feet"
 # Without course 2 the remaining four courses form a closed 100 ft square.
 DEED = (
     "BEGINNING at a point; THENCE due North 100.00 feet; THENCE "
@@ -187,7 +187,7 @@ def test_html_audit_reports_list_skipped_courses():
         extract(DEED, strict=False, audit_context=ctx)
         page = render(ctx)
         assert "Skipped Courses" in page
-        assert "N 12.5960° E 75.00 feet" in page
+        assert "N12.5960° E 75.00 feet" in page
 
 
 @pytest.mark.parametrize("marker", ["thence:", "THENCE;", "thence,"])

@@ -15,6 +15,7 @@ from mp_models import (
     PASSING_CALL_NOTE_PREFIX,
     RECORD_CALL_NOTE_PREFIX,
     UNREAD_CHORD_BEARING_NOTE_PREFIX,
+    UNREAD_TANGENT_BEARING_NOTE_PREFIX,
     Decision,
     DeedCall,
     Transformation,
@@ -292,6 +293,7 @@ def _assemble_call_notes(
     is_curve: bool,
     is_meander: bool,
     raw_direction: str,
+    unread_tangent: str | None,
     parsed_bearing: tuple[str, float, str] | None,
     is_due_cardinal: bool,
     curve_info: dict[str, float | str | None],
@@ -352,6 +354,10 @@ def _assemble_call_notes(
             note_parts.append(AMBIGUOUS_DECIMAL_DEGREES_NOTE)
         elif not note_parts:
             note_parts.append("incomplete bearing")
+    if unread_tangent and AMBIGUOUS_DECIMAL_DEGREES_NOTE not in note_parts:
+        # A chord can still place the curve, so verification must see that its tangent
+        # was stated but not checked.
+        note_parts.append(f"{UNREAD_TANGENT_BEARING_NOTE_PREFIX}{unread_tangent!r}")
     unread_chord = curve_info.get("chord_bearing_unread") if is_curve else None
     if isinstance(unread_chord, str):
         note_parts.append(f"{UNREAD_CHORD_BEARING_NOTE_PREFIX}{unread_chord!r}")

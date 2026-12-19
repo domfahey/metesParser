@@ -11,8 +11,8 @@ from mp_bearing import (
     bearing_to_azimuth,
     dms,
     due_cardinal_to_azimuth,
-    parse_packed_dms,
 )
+from mp_models import AMBIGUOUS_DECIMAL_DEGREES_NOTE as AMBIGUOUS_DECIMAL_DEGREES_NOTE
 from mp_models import DeedCall, split_notes
 
 from .metadata import read_course_length
@@ -34,8 +34,6 @@ _CARDINAL_ONLY_PATTERN = re.compile(
     r"(north|south|east|west|northeast|northwest|southeast|southwest|NE|NW|SE|SW)(?:erly|wardly)?",
     re.IGNORECASE,
 )
-
-AMBIGUOUS_DECIMAL_DEGREES_NOTE = "incomplete bearing - ambiguous decimal degrees"
 
 
 def _is_ambiguous_decimal_bearing(text: str) -> bool:
@@ -211,6 +209,16 @@ def _course_bearing_spans(text: str) -> list[tuple[int, int]]:
     return merged
 
 
+_N = r"(?:N|S|(?i:north|south))"
+_EW = r"(?:E|W|(?i:east|west))"
+# A quadrant-shaped token in any notation: cardinal, a number with degree, minute or
+# second marks or words only, cardinal.
+_BEARING_SHAPE = re.compile(
+    rf"(?<![A-Za-z0-9]){_N}\.?\s*\d(?:[\d\s.\-\u00b0\u00ba\u02da'\u2018\u2019\u2032\"\u201c\u201d\u2033]"
+    rf"|(?i:degrees?|deg|minutes?|min|seconds?|sec|and|[dms])){{0,40}}?{_EW}(?![A-Za-z])"
+)
+
+
 def _format_quadrant(cardinal1: str, degrees: float, cardinal2: str) -> str:
     """Quadrant bearing as stated: seconds kept, never rounded into the next degree/minute."""
     total = round(degrees * 3600, 2)
@@ -222,8 +230,6 @@ def _format_quadrant(cardinal1: str, degrees: float, cardinal2: str) -> str:
     return f"{cardinal1} {int(deg)}\u00b0{int(minutes):02d}'{seconds_text}\" {cardinal2}"
 
 
-_N = r"(?:N|S|(?i:north|south))"
-_EW = r"(?:E|W|(?i:east|west))"
 _OUT_OF_RANGE_BEARING = re.compile(
     rf"\b{_N}\.?\s*(?P<deg>\d{{1,3}}(?:\.\d+)?)\s*(?P<sep>\u00b0|\u00ba|-|(?i:degrees?|deg\b\.?))"
     rf"(?P<rest>[^;,]{{0,40}}?)\s*(?<![A-Za-z]){_EW}(?![A-Za-z])"
@@ -270,8 +276,8 @@ def extract_direction(text: str, *, strict: bool = True) -> str:
 
     Args:
         text: Call text
-        strict: If True (default), invalid packed DMS raises ValueError. If False,
-            returns the verbatim packed DMS token without fabricating an azimuth.
+        strict: Kept for existing callers; it has no effect. A degree-sign decimal
+            that may be decimal degrees is returned verbatim, never converted or raised.
 
     Returns:
         Direction string (e.g., "S 56 deg 40' W" or "southwesterly")
@@ -283,23 +289,11 @@ def extract_direction(text: str, *, strict: bool = True) -> str:
 
     if packed_match:
         cardinal1 = packed_match.group(1).upper()
-        packed_value = float(packed_match.group(2))
         cardinal2 = packed_match.group(3).upper()
         if dms.is_ambiguous_packed_dms(packed_match.group(2)):
             return packed_match.group(0)  # ambiguous decimal degrees: never converted
-        try:
-            decimal_degrees = parse_packed_dms(packed_value)
-        except ValueError:
-            if strict:
-                raise
-            return packed_match.group(0)
-        total_seconds = round(decimal_degrees * 3600, 4)
-        degree, remainder = divmod(total_seconds, 3600)
-        minutes, seconds = divmod(remainder, 60)
-        seconds_text = f"{seconds:.4f}".rstrip("0").rstrip(".")
-        if seconds < 10:
-            seconds_text = f"0{seconds_text}"
-        return f"{cardinal1} {int(degree)}\u00b0{int(minutes):02d}'{seconds_text}\" {cardinal2}"
+        degree = int(float(packed_match.group(2)))
+        return f"{cardinal1} {degree}\u00b000'00\" {cardinal2}"
 
     # "due {cardinal}" check -- must come before simple cardinal so "due North"
     # is captured as the full phrase, not truncated to "north".

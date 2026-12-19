@@ -113,9 +113,9 @@ def test_strict_default_rejects_malformed_course_instead_of_returning_partial_tr
     text = (
         "THENCE N 0° E 100 feet; THENCE N 90° E 100 feet; "
         "THENCE S 0° W 100 feet; THENCE N 90° W 100 feet; "
-        "THENCE N 12.5960° E 10 feet"
+        "THENCE N12.5960° E 10 feet"
     )
-    with pytest.raises(ValueError, match=r"course 5.*N 12\.5960"):
+    with pytest.raises(ValueError, match=r"course 5.*N12\.5960"):
         parse_calls(text)
 
 
@@ -148,7 +148,7 @@ def test_strict_default_rejects_unreadable_numbered_course(parse_calls):
 
 @pytest.mark.parametrize("parse_calls", APIS)
 def test_strict_false_allows_explicit_partial_recovery(parse_calls):
-    text = "THENCE N 0° E 100 feet; THENCE N 12.5960° E 10 feet"
+    text = "THENCE N 0° E 100 feet; THENCE N12.5960° E 10 feet"
     skipped: list = []
     calls = parse_calls(text, strict=False, skipped_courses=skipped)
     assert len(calls) == 1
@@ -156,4 +156,4 @@ def test_strict_false_allows_explicit_partial_recovery(parse_calls):
     assert calls[0].bearing_azimuth_deg_from_north == pytest.approx(0)
     assert calls[0].distance_ft == pytest.approx(100)
     # The unparsed course is recorded, never silently dropped.
-    assert [(s.course, s.source_excerpt.strip()) for s in skipped] == [(2, "N 12.5960° E 10 feet")]
+    assert [(s.course, s.source_excerpt.strip()) for s in skipped] == [(2, "N12.5960° E 10 feet")]

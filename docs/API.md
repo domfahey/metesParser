@@ -102,16 +102,20 @@ measurement and the complete number is valid. For example, `N 0° E for 100.`
 followed by `50 feet` means 100.50 feet. A break after the comma in `1,200`
 or `300,07` preserves 1,200 feet or 300.07 feet respectively. A lot number
 stays separate from the distance. Ambiguous splits require review.
-Packed bearings can touch the distance. Both `N 45.3000° E100FT` and
-`N 45.3000° E 100FT` give an azimuth of 45.5° and a distance of 100 feet.
+Bearings can touch the distance. Both `N 45.0000° E100FT` and
+`N 45.0000° E 100FT` give an azimuth of 45° and a distance of 100 feet.
+A nonzero degree-sign decimal such as `N 45.3000° E` could be packed DMS or
+decimal degrees, so it gets no azimuth ([ADR 0009](adr/0009-fail-closed-four-decimal-degree-bearings.md)).
 
 Parallelism checks recognize wrapped phrases such as “the same line” and
 “continuing” while preserving the original `along` wording.
 
-Complete quadrant bearings, including packed and hyphenated DMS, must agree
+Complete quadrant bearings, including hyphenated DMS, must agree
 with their azimuths to within one arcsecond. The limit is inclusive on both
-sides of the 0°/360° boundary. A stated radius conflict or
-unreadable chord bearing blocks verification even when other measurements
+sides of the 0°/360° boundary. A quadrant with a nonzero degree-sign decimal
+(`N 46.1631° E`) blocks verification because its notation is ambiguous. A stated
+radius conflict, an unreadable chord bearing or a stated curve tangent reported as
+`tangent bearing not read` blocks verification even when other measurements
 locate the endpoint. Circular-arc perimeter uses the same radius and sweep
 as the plotted course. A second entry must agree on eligibility as well as
 geometry and must pass its own checks.

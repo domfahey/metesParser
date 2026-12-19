@@ -455,7 +455,7 @@ Use this for each bug ticket in issue tracker/PR discussion:
 - **Commit:** `d99a592`
 
 ### 43) Packed-DMS bearings are never parsed from call text
-- **Status:** `fixed` (verified 2026-02-16)
+- **Status:** `fixed` (verified 2026-02-16); the packed reading of deed text was withdrawn 2026-12-15 because the form may also be decimal degrees ([ADR 0009](adr/0009-fail-closed-four-decimal-degree-bearings.md))
 - **Severity:** `medium`
 - **Reproducibility:** `always`
 - **Location:** `src/metesparser/bearing_converter.py` (`BearingConverter.parse_packed_dms`), `src/metesparser/call_extractor.py` (`CallExtractor.extract_direction`, `CallExtractor.extract_single_call`)

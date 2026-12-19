@@ -13,7 +13,14 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
-from mp_models import CheckResult, ClosureResult, DeedCall, LLMStageRecord, Tract, TractType
+from mp_models import (
+    CheckResult,
+    ClosureResult,
+    DeedCall,
+    LLMStageRecord,
+    Tract,
+    TractType,
+)
 from mp_ocr import (
     CachedLLMClient,
     CourseDisagreement,
@@ -2374,3 +2381,30 @@ class TestEscalationPolicyAndDisagreement:
         with pytest.raises(ValueError, match="at least one"):
             proc.extract_text_from_images([])
         assert img_calls == []
+
+
+@pytest.mark.parametrize(
+    ("primary", "escalated", "differs"),
+    [
+        ("S 10.3000° W", "S 40.2000° W", True),
+        ("S 10.3000° W", "s  10.3000° W", False),
+    ],
+)
+def test_compare_reads_ambiguous_curve_tangents_by_their_wording(
+    primary: str, escalated: str, differs: bool
+) -> None:
+    def _curve(direction: str) -> DeedCall:
+        return DeedCall(
+            course=1,
+            direction_text=direction,
+            distance_ft=50.0,
+            curve_dir="right",
+            radius_ft=100.0,
+            arc_length_ft=50.0,
+            notes="incomplete bearing - ambiguous decimal degrees",
+        )
+
+    found = compare_call_readings([_curve(primary)], [_curve(escalated)])
+    assert bool(found) is differs
+    if differs:
+        assert primary in found[0].details[0] and escalated in found[0].details[0]

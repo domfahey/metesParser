@@ -420,12 +420,10 @@ class TestAdvancedCurveAndAuditBehaviors:
         assert "cardinal_chord_conflict" in audit.call_audits[4].flags
 
     def test_direction_packed_dms_compound_compass_and_distance_alternate_non_feet(self) -> None:
-        # Valid packed DMS with single-digit seconds pads with leading zero
-        assert extract_direction("N 45.3005° E") == "N 45°30'05\" E"
-        # Invalid packed DMS raises in strict mode, returns verbatim in non-strict mode
-        with pytest.raises(ValueError, match=r"Invalid packed DMS: minutes=99 \(must be 0-59\)"):
-            extract_direction("N 45.9999° E", strict=True)
-        assert extract_direction("N 45.9999° E", strict=False) == "N 45.9999° E"
+        # Degree-sign decimals stay verbatim in both modes, whether or not they fit packed DMS
+        for bearing in ("N 45.3005° E", "N 45.9999° E"):
+            assert extract_direction(bearing, strict=True) == bearing
+            assert extract_direction(bearing, strict=False) == bearing
         # 32-point compound compass point
         assert extract_direction("thence North by East 100 feet") == "north by east"
         # Non-feet unit returns 0.0 from extract_distance_alternate
@@ -603,12 +601,13 @@ class TestParsingGuardsAndValidationCleanup:
         assert "call_text" not in warn_rej
 
     def test_initial_course_prefix_and_packed_dms_edges(self) -> None:
-        # Packed DMS course before first THENCE is preserved as Course 1
+        # Degree-sign decimal course before first THENCE is preserved as Course 1, unresolved
         packed_calls, _ = extract_calls(
             "N 45.3000° E 100 feet to a pin; THENCE S 45°00' E 100 feet to the point of beginning."
         )
         assert len(packed_calls) == 2
-        assert packed_calls[0].bearing_quadrant == "N 45°30' E"
+        assert packed_calls[0].direction_text == "N 45.3000° E"
+        assert packed_calls[0].bearing_azimuth_deg_from_north is None
         assert packed_calls[0].distance_ft == pytest.approx(100.0)
 
         # Curve course before first THENCE is preserved as Course 1
@@ -620,14 +619,14 @@ class TestParsingGuardsAndValidationCleanup:
         assert curve_calls[0].curve_dir == "right"
         assert curve_calls[0].radius_ft == pytest.approx(100.0)
 
-        # Leading text with invalid packed DMS is not misread as an initial course prefix
+        # Leading text with a degree-sign decimal is not misread as an initial course prefix
         preamble_calls, _ = extract_calls(
             "along Oak Street N 45.9999° E 100 feet; THENCE S 45°00' E 100 feet to a pin."
         )
         assert len(preamble_calls) == 1
         assert preamble_calls[0].bearing_quadrant == "S 45°00' E"
 
-        # Invalid packed DMS in a THENCE course fails closed
+        # An unspaced degree-sign decimal is not a recognized bearing and fails closed
         with pytest.raises(ValueError, match="Malformed course 1: 'N45.9999° E 100 feet to a pin'"):
             extract_calls("BEGINNING at a pin; THENCE N45.9999° E 100 feet to a pin.")
 

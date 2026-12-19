@@ -2,10 +2,10 @@
 
 import re
 
-from .azimuth import parse_packed_dms, parse_quadrant_bearing, quadrant_to_azimuth
+from .azimuth import parse_quadrant_bearing, quadrant_to_azimuth
 
-# DD.MM[SS[s...]]: four or more decimals for minutes and seconds. Two decimals are
-# read only when they are zero; see is_ambiguous_packed_dms.
+# A decimal before a degree sign may be packed DD.MM[SS] or decimal degrees. Only
+# whole degrees are read; see is_ambiguous_packed_dms.
 _PACKED_DMS_NUMBER = r"(\d{1,3}\.\d+)"
 PACKED_DMS_PATTERN = re.compile(rf"(N|S)\s+{_PACKED_DMS_NUMBER}°\s*(E|W)", re.IGNORECASE)
 # A complete imported field can use full cardinal names or omit spaces.
@@ -75,15 +75,14 @@ def compact_dms_parts(match: re.Match[str]) -> tuple[str | None, str | None]:
 def is_ambiguous_packed_dms(value: str) -> bool:
     """Recognize a numeric token that may be decimal degrees rather than packed DMS.
 
-    One or three decimals cannot be DD.MM[SS]. Two decimals read as DD.MM differ
-    from decimal degrees (45.50 is 45°50' packed, 45.5° decimal) unless they are
-    zero, and sixty or more cannot be minutes at all (45.75 can only be decimal), so
-    every nonzero two-decimal value is treated as ambiguous rather than converted.
+    One or three decimals cannot be DD.MM[SS]. Otherwise the two readings differ
+    (45.50 is 45°50' packed, 45.5° decimal; 46.1631 is 46°16'31" or 46.1631°) unless
+    the decimals are zero. Sixty or more cannot be minutes or seconds, but that may be
+    a misprint rather than proof of decimal degrees, so every nonzero value is
+    treated as ambiguous rather than converted.
     """
     decimals = value.partition(".")[2]
-    if len(decimals) in (1, 3):
-        return True
-    return len(decimals) == 2 and int(decimals) != 0
+    return len(decimals) in (1, 3) or decimals.strip("0") != ""
 
 
 def _structured_dms_parts(text: str) -> tuple[str, str, str | None, str | None, str] | None:
@@ -108,7 +107,7 @@ def structured_quadrant_to_azimuth(text: str) -> float | None:
     if packed := _STRUCTURED_PACKED_DMS.fullmatch(token):
         if is_ambiguous_packed_dms(packed[2]):
             raise ValueError("Ambiguous packed DMS precision")
-        return quadrant_to_azimuth(packed[1][0], parse_packed_dms(float(packed[2])), packed[3][0])
+        return quadrant_to_azimuth(packed[1][0], float(packed[2]), packed[3][0])
 
     parts = _structured_dms_parts(token)
     if parts is None:

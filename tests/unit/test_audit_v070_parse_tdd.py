@@ -108,14 +108,9 @@ class TestCallsFixes:
     def test_extract_direction_non_strict_invalid_packed_and_text_order_priority(self) -> None:
         from mp_parse.calls import extract_direction
 
-        # Default strict=True rejects invalid packed DMS (minutes=75)
-        with pytest.raises(ValueError, match=r"Invalid packed DMS: minutes=75 \(must be 0-59\)"):
-            extract_direction("THENCE N 45.7500° E 100 feet")
-
-        # Direct strict=False returns non-fabricated verbatim packed token
+        # Degree-sign decimals are returned verbatim: never converted, never raised
+        assert extract_direction("THENCE N 45.7500° E 100 feet") == "N 45.7500° E"
         assert extract_direction("THENCE N 45.7500° E 100 feet", strict=False) == "N 45.7500° E"
-
-        # Two decimals of sixty or more are decimal degrees, never converted and never raised
         assert extract_direction("THENCE N 45.75° E 100 feet") == "N 45.75° E"
 
         # Text-order priority: quadrant vs packed
