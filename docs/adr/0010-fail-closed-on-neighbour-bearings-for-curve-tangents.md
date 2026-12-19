@@ -12,9 +12,9 @@ Three attempts to drop such bearings and place the curve by its chord were each 
 
 ## Decision
 
-Course reading is unchanged. After it, if a curve's direction would come from a bearing the parser classifies as a tie or adjoining line, and no unread stated tangent (ADR 0009) applies, the curve gets no azimuth. Its wording is kept in the note `tangent bearing not read: ...`, so verification blocks until an azimuth is supplied, as for the unread tangents of ADR 0009.
+Course reading is unchanged. After it, if a curve's direction would come from a bearing the parser classifies as a tie or adjoining line, and no unread stated tangent (ADR 0009) applies, the curve gets no azimuth and the note `tie or adjoiner bearing not used as tangent: ...`, quoting that bearing. Verification blocks until an azimuth is supplied, as for the unread tangents of ADR 0009, and the note survives a CSV round trip. It names the bearing as the neighbour's, not as the curve's tangent, so a reviewer is not invited to supply it back.
 
-The test is whether the direction is still read once tie and adjoiner pairs are removed from the course text (`mp_parse.curve_tangents._resolve_curve_tangent`). It reuses the existing pair roles and adds no wording patterns, so a phrasing it misses behaves as on main, and one it catches blocks. It cannot let a curve verify that blocked on main.
+The test is whether the direction is still read once tie and adjoiner pairs are removed from the course text (`mp_parse.curve_tangents._resolve_curve_tangent`). It reuses the existing pair roles and adds no wording patterns, so a phrasing it misses behaves as on main, and one it catches blocks. It cannot let a curve verify that blocked on main. A direction that is not a complete bearing (ambiguous decimals, a compass word) is handled as on main.
 
 ## Consequences
 

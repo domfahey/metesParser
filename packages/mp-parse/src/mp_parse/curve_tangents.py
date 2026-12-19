@@ -6,6 +6,7 @@ import re
 from typing import NamedTuple
 
 from mp_bearing import due_cardinal_to_azimuth, parse_quadrant_bearing
+from mp_models import NEIGHBOUR_BEARING_NOT_TANGENT_NOTE_PREFIX, UNREAD_TANGENT_BEARING_NOTE_PREFIX
 
 from .curve_extract import CURVE_KEYWORD_PATTERN, CURVE_WORD
 from .dms_forms import (
@@ -122,19 +123,23 @@ def _states_azimuth(direction: str) -> bool:
 
 
 def _resolve_curve_tangent(direction: str, text: str) -> tuple[str, str | None]:
-    """Return a curve's course direction and its stated tangent wording, if unread.
+    """Return a curve's course direction and a blocking tangent note, if any.
 
     The direction is dropped when the deed states a tangent that was not read: the
     bearing found instead belongs to something else, such as an adjoining line. It is
-    also dropped when it would come from a tie or adjoining line's bearing (ADR 0010):
-    that bearing is reported as unread, so verification blocks until an azimuth is
-    supplied. ``text`` is the course text without its tie and adjoiner pairs.
+    also dropped when it would come from a tie or adjoining line's bearing (ADR 0010),
+    and the note names that bearing as the neighbour's, never as the curve's tangent.
+    Either note blocks verification until an azimuth is supplied. ``text`` is the
+    course text without its tie and adjoiner pairs.
     """
     unread = _find_unread_tangent(text)
-    if unread is not None and (unread.states_tangent or not _states_azimuth(direction)):
-        return ("" if unread.states_tangent else direction), unread.text
+    if unread is not None:
+        if not _states_azimuth(direction):
+            return direction, f"{UNREAD_TANGENT_BEARING_NOTE_PREFIX}{unread.text!r}"
+        if unread.states_tangent:
+            return "", f"{UNREAD_TANGENT_BEARING_NOTE_PREFIX}{unread.text!r}"
     if _states_azimuth(direction) and _read_from_tie_or_adjoiner(direction, text):
-        return "", direction
+        return "", f"{NEIGHBOUR_BEARING_NOT_TANGENT_NOTE_PREFIX}{direction!r}"
     return direction, None
 
 

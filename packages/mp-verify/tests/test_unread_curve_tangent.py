@@ -219,7 +219,7 @@ _NEIGHBOURS = [
 def test_a_neighbour_bearing_is_never_the_curve_tangent_and_blocks(tmp_path, neighbour, tail):
     calls = _calls(CURVE + tail.format(neighbour))
     assert calls[0].bearing_azimuth_deg_from_north is None
-    assert "tangent bearing not read: " in (calls[0].notes or "")
+    assert "tie or adjoiner bearing not used as tangent: " in (calls[0].notes or "")
     result = verify_closure(calls)
     assert not result.is_fully_verified()
     with pytest.raises(ValueError):
@@ -232,7 +232,7 @@ def test_a_supplied_azimuth_resolves_a_neighbour_bearing(neighbour):
     azimuth = 60 - math.degrees(50 / 100) / 2
     calls[0] = calls[0].model_copy(update={"bearing_azimuth_deg_from_north": azimuth})
     warnings = verify_closure(calls).warnings
-    assert not any("not read" in w for w in warnings)
+    assert not any("not used as tangent" in w for w in warnings)
 
 
 @pytest.mark.parametrize(
@@ -279,3 +279,33 @@ def test_a_curve_s_own_tangent_that_disagrees_with_the_chord_still_blocks():
 def test_straight_courses_read_as_before(text, azimuth):
     calls, _ = extract_calls(text, strict=False, skipped_courses=[])
     assert calls[0].bearing_azimuth_deg_from_north == pytest.approx(azimuth)
+
+
+@pytest.mark.parametrize(
+    ("course", "direction"),
+    [
+        ("N 46.1631° E " + CURVE, "N 46.1631° E"),
+        ("S 10.5° W " + CURVE, "S 10.5° W"),
+        ("northeasterly " + CURVE + ", tangent bearing N 10.5° E", "N 10.5° E"),
+    ],
+)
+def test_an_ambiguous_stated_tangent_keeps_its_wording_and_note(course, direction):
+    call = _calls(course)[0]
+    assert call.direction_text == direction
+    assert call.bearing_azimuth_deg_from_north is None
+    assert "incomplete bearing - ambiguous decimal degrees" in (call.notes or "")
+    assert "not read" not in (call.notes or "")
+    assert not verify_closure(_calls(course)).is_fully_verified()
+
+
+def test_a_neighbour_bearing_is_named_as_such_not_as_the_curve_tangent():
+    call = _calls(CURVE + ", to a point on the line of lands bearing N 45°40' E")[0]
+    notes = call.notes or ""
+    assert 'tie or adjoiner bearing not used as tangent: "N 45°40\' E"' in notes
+    assert "tangent bearing not read" not in notes
+
+
+def test_a_neighbour_bearing_note_still_blocks_after_a_csv_round_trip(tmp_path):
+    path = tmp_path / "calls.csv"
+    calls_to_csv(_calls(CURVE + ", to a point on the line of lands bearing N 10°00' E"), str(path))
+    assert not verify_closure(csv_to_calls(str(path))).is_fully_verified()

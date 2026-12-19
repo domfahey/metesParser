@@ -17,6 +17,7 @@ from mp_bearing import (
 )
 from mp_models import (
     AMBIGUOUS_DECIMAL_DEGREES_NOTE,
+    NEIGHBOUR_BEARING_NOT_TANGENT_NOTE_PREFIX,
     RADIUS_CONFLICT_NOTE_PREFIX,
     UNREAD_CHORD_BEARING_NOTE_PREFIX,
     UNREAD_TANGENT_BEARING_NOTE_PREFIX,
@@ -205,7 +206,9 @@ def curve_evidence_notes(call: DeedCall) -> list[str]:
             note
             for note in notes
             if note == AMBIGUOUS_DECIMAL_DEGREES_NOTE
-            or note.startswith(UNREAD_TANGENT_BEARING_NOTE_PREFIX)
+            or note.startswith(
+                (UNREAD_TANGENT_BEARING_NOTE_PREFIX, NEIGHBOUR_BEARING_NOT_TANGENT_NOTE_PREFIX)
+            )
         ]
     return evidence
 
