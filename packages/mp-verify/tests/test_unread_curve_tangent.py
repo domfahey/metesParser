@@ -250,3 +250,41 @@ def test_a_straight_course_stating_only_a_point_due_north_of_an_object_fails_clo
 def test_a_curve_tangent_to_an_adjoining_line_keeps_that_bearing():
     call = _calls(CURVE + ", tangent to the line of lands bearing N 45°40' E")[0]
     assert call.bearing_azimuth_deg_from_north == pytest.approx(45 + 40 / 60)
+
+
+@pytest.mark.parametrize(
+    ("text", "azimuth"),
+    [
+        ("THENCE N 45° E of and along the line of Smith 100 feet to a stone", 45.0),
+        ("THENCE N 45° E, of record, 100 feet to a stone", 45.0),
+        ("THENCE due North of 100 feet to a stone", 0.0),
+    ],
+)
+def test_a_straight_course_bearing_followed_by_of_is_still_read(text, azimuth):
+    calls, _ = extract_calls(text)
+    assert calls[0].bearing_azimuth_deg_from_north == pytest.approx(azimuth)
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        ", tangent to the preceding course, to a point on the line of lands bearing N 10°00' E",
+        ", tangent to the last course, to a point N 10°00' E 5 feet from a stone",
+        ", to a point N 10°00' E 5 feet from a stone",
+    ],
+)
+def test_an_earlier_tangent_to_wording_does_not_admit_a_neighbour_bearing(tail):
+    calls = _calls(CURVE + tail)
+    assert calls[0].bearing_azimuth_deg_from_north is None
+    assert verify_closure(calls).is_fully_verified()
+
+
+@pytest.mark.parametrize("negation", ["non-tangent", "not tangent", "non tangent", "nontangent"])
+def test_a_curve_not_tangent_to_an_adjoining_line_does_not_take_its_bearing(negation):
+    curve = CURVE.replace(
+        "along a curve to the right with",
+        f"along a non-tangent curve to the right, {negation} to the line of lands bearing "
+        "N 10°00' E, with",
+    )
+    calls = _calls(curve)
+    assert calls[0].bearing_azimuth_deg_from_north is None

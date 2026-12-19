@@ -26,6 +26,7 @@ from .dms_forms import (
     _DUE_COURSE_BEARING,
     PACKED_DMS_PATTERN,
     _course_bearing_spans,
+    _ends_with,
     _normalize_bearing_forms,
     _normalize_bearing_segments,
     extract_direction,
@@ -118,7 +119,7 @@ def _course_bearing(
     the caller.
     """
     prepared = _prepare_course_text(call_text, curve_info, normalize_segments=normalize_segments)
-    pairs = _bearing_pairs(prepared.normalized)
+    pairs = _bearing_pairs(prepared.normalized, curve=_describes_curve(curve_info))
     courses = [pair for pair in pairs if pair.complete and pair.boundary]
     text = prepared.normalized
     others = [pair for pair in pairs if not pair.boundary]
@@ -260,11 +261,19 @@ _ADJOINER_BEFORE = re.compile(
 )
 
 
-# "to a point due North of a stone", "a point N 45° E of a monument": a bearing
-# followed at once by "of <object>" places a point; it is not a course direction.
+# "to a point due North of a stone", "a point N 45° E of a monument": a bearing with
+# no length, after "point" and followed at once by "of <object>", places that point;
+# it is not a course direction. "N 45° E of and along the line of ..." is a course.
 _LOCATION_OF = re.compile(r"\s*,?\s*of\s+(?!beginning\b)\S", re.IGNORECASE)
-# "tangent to the line of lands bearing N 45° E" states the curve's own tangent.
-_TANGENT_TO_BEFORE = re.compile(r"\btangent\s+(?:to|with)\b(?:(?!\bcurve\b)[^;])*$", re.IGNORECASE)
+_POINT_BEFORE = re.compile(r"\bpoint\s*,?\s*$", re.IGNORECASE)
+# "tangent to the line of lands bearing N 45° E" states the curve's own tangent, but
+# only when the adjoiner phrase follows "tangent to" directly, with no clause break,
+# and the wording is not negated ("non-tangent to", "not tangent to").
+_TANGENT_TO_BEFORE = re.compile(
+    r"(?<![A-Za-z-])(?<!\bnot\s)(?<!\bnon\s)tangent\s+(?:to|with)\s+[^,;()]{1,80}?"
+    r"\b(?:bears?|bearing|runs?)\s+(?:of\s+)?$",
+    re.IGNORECASE,
+)
 
 
 class _BearingPair(NamedTuple):
@@ -288,7 +297,7 @@ def _is_tie_or_adjoiner(text: str, start: int) -> bool:
     return bool(_ADJOINER_BEFORE.search(before) or _TIE_BEFORE.search(before))
 
 
-def _bearing_pairs(text: str) -> list[_BearingPair]:
+def _bearing_pairs(text: str, *, curve: bool = False) -> list[_BearingPair]:
     """Return every course-form bearing in normalized course text with its role.
 
     A pair is complete when a length follows the bearing before the next bearing.
@@ -309,8 +318,16 @@ def _bearing_pairs(text: str) -> list[_BearingPair]:
         complete = length is not None
         boundary = (
             not _is_tie_or_adjoiner(text, start)
-            and not _LOCATION_OF.match(text, bearing_end)
-            and (index == 0 or not (complete and _TIE_AFTER.match(text[end : end + _ROLE_WINDOW])))
+            and not (
+                not complete
+                and _LOCATION_OF.match(text, bearing_end)
+                and _ends_with(_POINT_BEFORE, text, start)
+            )
+            # A curve states no course length, so even its first pair can be a tie.
+            and (
+                (index == 0 and not curve)
+                or not (complete and _TIE_AFTER.match(text[end : end + _ROLE_WINDOW]))
+            )
         )
         pairs.append(_BearingPair(start, end, complete, boundary))
     return pairs
