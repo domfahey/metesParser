@@ -288,3 +288,58 @@ def test_a_curve_not_tangent_to_an_adjoining_line_does_not_take_its_bearing(nega
     )
     calls = _calls(curve)
     assert calls[0].bearing_azimuth_deg_from_north is None
+
+
+_LABELLED = (
+    "along a curve to the right, tangent bearing {}, {}, "
+    "chord bearing N 60°00'00\" E, chord distance 49.48 feet"
+)
+_LENGTHS_THEN_OF_OR_FROM = [
+    "an arc length of 50 feet of the curve having a radius of 100 feet",
+    "with a radius of 100 feet from the radius point, an arc length of 50 feet",
+    "with an arc length of 50 feet from said point and a radius of 100 feet",
+    "with a radius of 100 feet, of which the arc length is 50 feet",
+]
+
+
+@pytest.mark.parametrize("elements", _LENGTHS_THEN_OF_OR_FROM)
+def test_a_labelled_tangent_followed_by_lengths_is_still_read(elements):
+    call = _calls(_LABELLED.format("N 45°40' E", elements))[0]
+    assert call.bearing_azimuth_deg_from_north == pytest.approx(45 + 40 / 60)
+
+
+@pytest.mark.parametrize("elements", _LENGTHS_THEN_OF_OR_FROM)
+def test_a_labelled_tangent_that_disagrees_with_the_chord_still_blocks(elements):
+    calls = _calls(_LABELLED.format("N 10°00' E", elements))
+    assert calls[0].bearing_azimuth_deg_from_north == pytest.approx(10.0)
+    assert not verify_closure(calls).is_fully_verified()
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        " tangent to the preceding course to a point in the line of Smith which line runs N 10°00' E",
+        ", not being tangent to the line of lands bearing N 10°00' E",
+        ", never tangent to the line of lands bearing N 10°00' E",
+    ],
+)
+def test_tangent_to_wording_about_another_line_does_not_admit_its_bearing(tail):
+    calls = _calls(CURVE + tail)
+    assert calls[0].bearing_azimuth_deg_from_north is None
+    assert verify_closure(calls).is_fully_verified()
+
+
+@pytest.mark.parametrize(
+    "wording", ["tangent to said line", "tangent thereto", "and tangent to the same"]
+)
+def test_an_adjoining_line_the_curve_is_stated_tangent_to_keeps_its_bearing(wording):
+    calls = _calls(CURVE + f", to a point on the line of lands bearing N 10°00' E, {wording}")
+    assert calls[0].bearing_azimuth_deg_from_north == pytest.approx(10.0)
+    assert not verify_closure(calls).is_fully_verified()
+
+
+def test_an_adjoining_line_not_tangent_to_the_curve_is_still_dropped():
+    calls = _calls(
+        CURVE + ", to a point on the line of lands bearing N 10°00' E, not tangent thereto"
+    )
+    assert calls[0].bearing_azimuth_deg_from_north is None

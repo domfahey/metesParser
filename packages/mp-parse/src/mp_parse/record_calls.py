@@ -130,13 +130,7 @@ def _course_bearing(
         # otherwise be read as its tangent. Without one, the chord places the curve.
         text = _without_pairs(
             text,
-            [
-                pair
-                for pair in others
-                if not _TANGENT_TO_BEFORE.search(
-                    text[max(0, pair.start - _ROLE_WINDOW) : pair.start]
-                )
-            ],
+            [pair for pair in others if not _states_tangent_to(text, pair)],
         )
     # Concavity wording names the side of the curve's centre, never the travel direction.
     direction = extract_direction(_CONCAVITY_CLAUSE.sub(" ", text))
@@ -266,13 +260,27 @@ _ADJOINER_BEFORE = re.compile(
 # it is not a course direction. "N 45° E of and along the line of ..." is a course.
 _LOCATION_OF = re.compile(r"\s*,?\s*of\s+(?!beginning\b)\S", re.IGNORECASE)
 _POINT_BEFORE = re.compile(r"\bpoint\s*,?\s*$", re.IGNORECASE)
-# "tangent to the line of lands bearing N 45° E" states the curve's own tangent, but
-# only when the adjoiner phrase follows "tangent to" directly, with no clause break,
-# and the wording is not negated ("non-tangent to", "not tangent to").
+# "tangent bearing N 45° E", "the tangent of which bears ...": a curve's own tangent.
+_TANGENT_LABEL_BEFORE = re.compile(
+    r"\btangent(?:\s+(?:of\s+which|to\s+which|line|bearing|bears?|direction|azimuth|course))*"
+    r"\s*(?:of|is|being|[:=])?\s*$",
+    re.IGNORECASE,
+)
+# "tangent to the line of lands bearing N 45° E": the adjoiner phrase follows "tangent
+# to" with no clause break and no "to a point", so that line's bearing is the tangent.
 _TANGENT_TO_BEFORE = re.compile(
-    r"(?<![A-Za-z-])(?<!\bnot\s)(?<!\bnon\s)tangent\s+(?:to|with)\s+[^,;()]{1,80}?"
+    r"\btangent\s+(?:to|with)\s+(?:(?!\bto\s+a\s+point\b)[^,;()]){1,80}?"
     r"\b(?:bears?|bearing|runs?)\s+(?:of\s+)?$",
     re.IGNORECASE,
+)
+# "..., on the line of lands bearing N 45° E, tangent to said line|thereto".
+_TANGENT_TO_IT_AFTER = re.compile(
+    r"[^;]{0,120}?\btangent\s+(?:(?:to|with)\s+(?:said|the\s+same|that|which)\b|thereto\b|therewith\b)",
+    re.IGNORECASE,
+)
+# "non-tangent to", "not tangent", "not being tangent", "never tangent".
+_NEGATED_BEFORE = re.compile(
+    r"(?:\bnon-?\s*|\b(?:not|never|nor)\b(?:\s+\w+){0,2}\s+)$", re.IGNORECASE
 )
 
 
@@ -283,6 +291,19 @@ class _BearingPair(NamedTuple):
     end: int  # end of its length, or of the bearing without one
     complete: bool
     boundary: bool
+
+
+def _states_tangent_to(text: str, pair: _BearingPair) -> bool:
+    """Return True when a curve is stated tangent to the tie or adjoiner line ``pair`` names."""
+    window_start = max(0, pair.start - _ROLE_WINDOW)
+    before = _TANGENT_TO_BEFORE.search(text, window_start, pair.start)
+    if before and not _NEGATED_BEFORE.search(text, window_start, before.start()):
+        return True
+    after = _TANGENT_TO_IT_AFTER.match(text, pair.end)
+    if not after:
+        return False
+    tangent_at = pair.end + after.group(0).lower().rfind("tangent")
+    return not _NEGATED_BEFORE.search(text, pair.end, tangent_at)
 
 
 def _in_parentheses(text: str, position: int) -> bool:
@@ -316,17 +337,24 @@ def _bearing_pairs(text: str, *, curve: bool = False) -> list[_BearingPair]:
         length = _LENGTH_TOKEN.search(text, bearing_end, segment_end)
         end = length.end() if length else bearing_end
         complete = length is not None
+        # On a curve, a bearing labelled as the tangent is the curve's own, whatever follows.
+        labelled = curve and bool(
+            _TANGENT_LABEL_BEFORE.search(text, max(0, start - _ROLE_WINDOW), start)
+        )
         boundary = (
-            not _is_tie_or_adjoiner(text, start)
-            and not (
-                not complete
-                and _LOCATION_OF.match(text, bearing_end)
-                and _ends_with(_POINT_BEFORE, text, start)
-            )
-            # A curve states no course length, so even its first pair can be a tie.
-            and (
-                (index == 0 and not curve)
-                or not (complete and _TIE_AFTER.match(text[end : end + _ROLE_WINDOW]))
+            labelled
+            or (
+                not _is_tie_or_adjoiner(text, start)
+                and not (
+                    not complete
+                    and _LOCATION_OF.match(text, bearing_end)
+                    and _ends_with(_POINT_BEFORE, text, start)
+                )
+                # A curve states no course length, so even its first pair can be a tie.
+                and (
+                    (index == 0 and not curve)
+                    or not (complete and _TIE_AFTER.match(text[end : end + _ROLE_WINDOW]))
+                )
             )
         )
         pairs.append(_BearingPair(start, end, complete, boundary))
