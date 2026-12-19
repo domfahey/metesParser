@@ -650,12 +650,29 @@ def expand_assessor_abbreviations(text: str) -> str:
         re.IGNORECASE,
     )
 
+    # A distance ends at whitespace, the end of the text or a clause mark. Anything
+    # glued to the number ("S 10*30' W", "S 1O°30' W", "S 10,30' W") is a garbled
+    # bearing, and reading it as due South would invent a bearing.
+    _DISTANCE_END = re.compile(r"(?:\s|[;,.:)](?:\s|$)|$)")
+
+    # A misread degree mark leaves non-letter tokens, or a stray letter, before the
+    # closing E/W ("S 10 * 30' W", "N 45~ E"): still a quadrant bearing, not a distance.
+    _GARBLED_BEARING_TAIL = re.compile(
+        r"(?:\s*(?:[^\sA-Za-z]+|[A-Za-z](?![A-Za-z])))*?\s*(?:E|W|East|West)\b",
+        re.IGNORECASE,
+    )
+
     def _bare_cardinal_replace(m: Match[str]) -> str:
         # Check what follows the captured number in the original string.
         # If degree notation follows, this is a quadrant bearing — leave it alone.
         after_pos = m.end()
         after_text = m.string[after_pos : after_pos + 50]
-        if _DEGREE_AFTER_NUMBER.match(after_text) or _BEARING_TAIL.match(after_text):
+        if (
+            _DEGREE_AFTER_NUMBER.match(after_text)
+            or _BEARING_TAIL.match(after_text)
+            or not _DISTANCE_END.match(after_text)
+            or _GARBLED_BEARING_TAIL.match(after_text)
+        ):
             return m.group(0)  # no change
 
         prefix = m.group(1)  # "thence " (or "proceeding ")
