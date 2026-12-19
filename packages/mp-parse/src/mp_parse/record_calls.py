@@ -122,8 +122,21 @@ def _course_bearing(
     courses = [pair for pair in pairs if pair.complete and pair.boundary]
     text = prepared.normalized
     others = [pair for pair in pairs if not pair.boundary]
-    if courses:
+    if courses or not _describes_curve(curve_info):
         text = _without_pairs(text, others)
+    else:
+        # A curve states no course length, so a tie or adjoining line's bearing would
+        # otherwise be read as its tangent. Without one, the chord places the curve.
+        text = _without_pairs(
+            text,
+            [
+                pair
+                for pair in others
+                if not _TANGENT_TO_BEFORE.search(
+                    text[max(0, pair.start - _ROLE_WINDOW) : pair.start]
+                )
+            ],
+        )
     # Concavity wording names the side of the curve's centre, never the travel direction.
     direction = extract_direction(_CONCAVITY_CLAUSE.sub(" ", text))
     return _CourseBearing(
@@ -247,6 +260,13 @@ _ADJOINER_BEFORE = re.compile(
 )
 
 
+# "to a point due North of a stone", "a point N 45° E of a monument": a bearing
+# followed at once by "of <object>" places a point; it is not a course direction.
+_LOCATION_OF = re.compile(r"\s*,?\s*of\s+(?!beginning\b)\S", re.IGNORECASE)
+# "tangent to the line of lands bearing N 45° E" states the curve's own tangent.
+_TANGENT_TO_BEFORE = re.compile(r"\btangent\s+(?:to|with)\b(?:(?!\bcurve\b)[^;])*$", re.IGNORECASE)
+
+
 class _BearingPair(NamedTuple):
     """A course-form bearing, the length stated after it (if any) and its role."""
 
@@ -287,8 +307,10 @@ def _bearing_pairs(text: str) -> list[_BearingPair]:
         length = _LENGTH_TOKEN.search(text, bearing_end, segment_end)
         end = length.end() if length else bearing_end
         complete = length is not None
-        boundary = not _is_tie_or_adjoiner(text, start) and (
-            index == 0 or not (complete and _TIE_AFTER.match(text[end : end + _ROLE_WINDOW]))
+        boundary = (
+            not _is_tie_or_adjoiner(text, start)
+            and not _LOCATION_OF.match(text, bearing_end)
+            and (index == 0 or not (complete and _TIE_AFTER.match(text[end : end + _ROLE_WINDOW])))
         )
         pairs.append(_BearingPair(start, end, complete, boundary))
     return pairs

@@ -197,3 +197,56 @@ def test_structured_unread_tangent_blocks_a_chord_placed_curve(quadrant):
     calls = _calls(CURVE)
     calls[0] = calls[0].model_copy(update={"bearing_quadrant": quadrant})
     assert not verify_closure(calls).is_fully_verified()
+
+
+@pytest.mark.parametrize("neighbour", ["N 45°40' E", "N 10°00' E", "S 20°00'00\" W"])
+@pytest.mark.parametrize(
+    "tail",
+    [
+        ", to a point on the line of lands bearing {}",
+        ", to a point in the line of Smith, which line runs {}",
+        ", to a point being {} of a monument",
+        ", to a point {} of a monument",
+    ],
+)
+def test_a_neighbour_bearing_never_becomes_the_curve_tangent(neighbour, tail):
+    """A curve stating no tangent is placed by its chord, not by a nearby line's bearing."""
+    calls = _calls(CURVE + tail.format(neighbour))
+    assert calls[0].bearing_azimuth_deg_from_north is None
+    assert "not read" not in (calls[0].notes or "")
+    assert verify_closure(calls).is_fully_verified()
+
+
+@pytest.mark.parametrize("curve", [CURVE, CURVE.replace("a curve", "a non-tangent curve")])
+def test_a_point_due_north_of_an_object_is_not_the_curve_tangent(curve):
+    calls = _calls(curve + ", to a point due North of a stone")
+    assert calls[0].bearing_azimuth_deg_from_north is None
+    assert verify_closure(calls).is_fully_verified()
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [", the tangent of which bears N 45°40' E", ", tangent bearing N 45°40' E"],
+)
+def test_a_tangent_stated_after_the_curve_is_still_read(tail):
+    call = _calls(CURVE + tail)[0]
+    assert call.bearing_azimuth_deg_from_north == pytest.approx(45 + 40 / 60)
+
+
+def test_a_straight_course_to_a_point_due_north_of_an_object_keeps_its_bearing():
+    calls, _ = extract_calls("THENCE N 10° E 100 feet to a point due North of a stone")
+    assert calls[0].bearing_azimuth_deg_from_north == pytest.approx(10.0)
+
+
+def test_a_straight_course_stating_only_a_point_due_north_of_an_object_fails_closed():
+    skipped: list = []
+    calls, _ = extract_calls(
+        "THENCE 100 feet to a point due North of a stone", strict=False, skipped_courses=skipped
+    )
+    assert calls or skipped
+    assert all(call.bearing_azimuth_deg_from_north is None for call in calls)
+
+
+def test_a_curve_tangent_to_an_adjoining_line_keeps_that_bearing():
+    call = _calls(CURVE + ", tangent to the line of lands bearing N 45°40' E")[0]
+    assert call.bearing_azimuth_deg_from_north == pytest.approx(45 + 40 / 60)
