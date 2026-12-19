@@ -645,20 +645,20 @@ def expand_assessor_abbreviations(text: str) -> str:
     # A dashed, spaced or d/m bearing ("N 45-30-00 E", "N 45d30m E") is a
     # quadrant bearing too: only DMS tokens separate the number from E/W.
     _BEARING_TAIL = re.compile(
-        r"(?:\s*(?:[-\d.°'\"′″]+|(?:d(?:eg(?:rees?)?)?|m(?:in(?:utes?)?)?"
+        r"(?:\s*(?:[-\d.°'\"′″]++|(?:d(?:eg(?:rees?)?)?|m(?:in(?:utes?)?)?"
         r"|s(?:ec(?:onds?)?)?)\.?(?![a-z])))*?\s*(?:E|W|East|West)\b",
         re.IGNORECASE,
     )
 
-    # A distance ends at whitespace, the end of the text or a clause mark. Anything
-    # glued to the number ("S 10*30' W", "S 1O°30' W", "S 10,30' W") is a garbled
-    # bearing, and reading it as due South would invent a bearing.
-    _DISTANCE_END = re.compile(r"(?:\s|[;,.:)](?:\s|$)|$)")
-
-    # A misread degree mark leaves non-letter tokens, or a stray letter, before the
-    # closing E/W ("S 10 * 30' W", "N 45~ E"): still a quadrant bearing, not a distance.
+    # A misread degree mark ("S 10*30' W", "S 1O°30' W", "S 10o30' W", "S 10,30' W",
+    # "S 95˚30' W", "N 45~ E") leaves a quadrant bearing that the checks above miss.
+    # Reading it as due South would invent a bearing, so it is left to fail closed.
+    # Distances such as "1,289.81", "100'", "100-1/2" and "100½" do not match: a comma
+    # or letter O counts only before at most two digits and the closing E/W.
+    # Possessive and bounded quantifiers keep OCR symbol runs from backtracking.
     _GARBLED_BEARING_TAIL = re.compile(
-        r"(?:\s*(?:[^\sA-Za-z]+|[A-Za-z](?![A-Za-z])))*?\s*(?:E|W|East|West)\b",
+        r"\s*+(?:[*~^#˚º°]|[oO,](?=\s*+[\d°]))\s*+°?"
+        r"(?:\s*+\d{1,2}(?:\.\d++)?+\s*+[-'′’\"″]*+){0,2}+\s*+(?:E|W|East|West)\b",
         re.IGNORECASE,
     )
 
@@ -670,7 +670,6 @@ def expand_assessor_abbreviations(text: str) -> str:
         if (
             _DEGREE_AFTER_NUMBER.match(after_text)
             or _BEARING_TAIL.match(after_text)
-            or not _DISTANCE_END.match(after_text)
             or _GARBLED_BEARING_TAIL.match(after_text)
         ):
             return m.group(0)  # no change

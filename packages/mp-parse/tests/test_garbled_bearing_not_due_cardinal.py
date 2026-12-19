@@ -7,6 +7,8 @@ skipped and the course fails closed with azimuth None.
 
 from __future__ import annotations
 
+import time
+
 import pytest
 from mp_models import DeedCall, SkippedCourse
 from mp_parse.calls import extract_calls
@@ -80,3 +82,34 @@ def test_bare_cardinal_distance_still_reads_as_due(text: str, expected: str) -> 
 def test_bare_cardinal_course_still_reads_due_south() -> None:
     call = extract_calls("THENCE S 100 feet to a pin")[0][0]
     assert call.bearing_azimuth_deg_from_north == 180.0
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "THENCE S 1,289.81 feet to a pin",
+        "THENCE S 100' to a pin",
+        "THENCE S 100-1/2 feet to a pin",
+        "THENCE S 100½ feet to a pin",
+        "THENCE S 100 & E 50 feet to a pin",
+    ],
+)
+def test_distance_forms_still_read_as_due_south(text: str) -> None:
+    """Thousands groups, foot marks, fractions and a following "& E" stay due South."""
+    calls = extract_calls(text)[0]
+    assert calls[0].bearing_azimuth_deg_from_north == 180.0
+
+
+def test_thousands_distance_on_a_later_course_still_reads_as_due_north() -> None:
+    text = "THENCE S 100.5 feet to a pin; THENCE N 1,000 feet to a pin"
+    calls = extract_calls(text)[0]
+    assert [c.bearing_azimuth_deg_from_north for c in calls] == [180.0, 0.0]
+
+
+@pytest.mark.parametrize("filler", ["_", ".", "*", "-", "#", "'", "1.", "* "])
+def test_symbol_runs_after_a_distance_do_not_stall_normalization(filler: str) -> None:
+    """OCR rules and dot leaders must not cause exponential regex backtracking."""
+    text = "thence S 100 " + filler * 60 + " to a pin"
+    start = time.perf_counter()
+    expand_assessor_abbreviations(text)
+    assert time.perf_counter() - start < 1.0
