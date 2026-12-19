@@ -645,8 +645,20 @@ def expand_assessor_abbreviations(text: str) -> str:
     # A dashed, spaced or d/m bearing ("N 45-30-00 E", "N 45d30m E") is a
     # quadrant bearing too: only DMS tokens separate the number from E/W.
     _BEARING_TAIL = re.compile(
-        r"(?:\s*(?:[-\d.°'\"′″]+|(?:d(?:eg(?:rees?)?)?|m(?:in(?:utes?)?)?"
+        r"(?:\s*(?:[-\d.°'\"′″]++|(?:d(?:eg(?:rees?)?)?|m(?:in(?:utes?)?)?"
         r"|s(?:ec(?:onds?)?)?)\.?(?![a-z])))*?\s*(?:E|W|East|West)\b",
+        re.IGNORECASE,
+    )
+
+    # A misread degree mark ("S 10*30' W", "S 1O°30' W", "S 10o30' W", "S 10,30' W",
+    # "S 95˚30' W", "N 45~ E") leaves a quadrant bearing that the checks above miss.
+    # Reading it as due South would invent a bearing, so it is left to fail closed.
+    # Distances such as "1,289.81", "100'", "100-1/2" and "100½" do not match: a comma
+    # or letter O counts only before at most two digits and the closing E/W.
+    # Possessive and bounded quantifiers keep OCR symbol runs from backtracking.
+    _GARBLED_BEARING_TAIL = re.compile(
+        r"\s*+(?:[*~^#˚º°]|[oO,](?=\s*+[\d°]))\s*+°?"
+        r"(?:\s*+\d{1,2}(?:\.\d++)?+\s*+[-'′’\"″]*+){0,2}+\s*+(?:E|W|East|West)\b",
         re.IGNORECASE,
     )
 
@@ -655,7 +667,11 @@ def expand_assessor_abbreviations(text: str) -> str:
         # If degree notation follows, this is a quadrant bearing — leave it alone.
         after_pos = m.end()
         after_text = m.string[after_pos : after_pos + 50]
-        if _DEGREE_AFTER_NUMBER.match(after_text) or _BEARING_TAIL.match(after_text):
+        if (
+            _DEGREE_AFTER_NUMBER.match(after_text)
+            or _BEARING_TAIL.match(after_text)
+            or _GARBLED_BEARING_TAIL.match(after_text)
+        ):
             return m.group(0)  # no change
 
         prefix = m.group(1)  # "thence " (or "proceeding ")
