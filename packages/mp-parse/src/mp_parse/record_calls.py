@@ -126,6 +126,11 @@ def _course_bearing(
         text = _without_pairs(text, others)
     # Concavity wording names the side of the curve's centre, never the travel direction.
     direction = extract_direction(_CONCAVITY_CLAUSE.sub(" ", text))
+    if not courses and others and _describes_curve(curve_info):
+        # A curve's own stated direction outranks a tie or adjoiner bearing (ADR 0010).
+        own = extract_direction(_CONCAVITY_CLAUSE.sub(" ", _without_pairs(text, others)))
+        if own:
+            direction = own
     return _CourseBearing(
         direction,
         _verbatim_course_direction(direction, prepared.candidates, prepared.normalized_candidates),

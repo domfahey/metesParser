@@ -309,3 +309,30 @@ def test_a_neighbour_bearing_note_still_blocks_after_a_csv_round_trip(tmp_path):
     path = tmp_path / "calls.csv"
     calls_to_csv(_calls(CURVE + ", to a point on the line of lands bearing N 10°00' E"), str(path))
     assert not verify_closure(csv_to_calls(str(path))).is_fully_verified()
+
+
+@pytest.mark.parametrize(
+    "course",
+    [
+        "along a curve to the right, to a point on the line of lands bearing N 10°00' E, "
+        "tangent bearing N 45°40' E, with a radius of 100 feet, an arc length of 50 feet, "
+        "chord bearing N 60°00'00\" E, chord distance 49.48 feet",
+        CURVE + ", to a point on the line of lands bearing N 10°00' E, "
+        "the tangent of which bears N 45°40' E",
+    ],
+)
+def test_a_curve_s_own_tangent_after_a_neighbour_bearing_is_read(course):
+    call = _calls(course)[0]
+    assert call.bearing_azimuth_deg_from_north == pytest.approx(45 + 40 / 60)
+    assert call.direction_text == "N 45°40' E"
+    assert "not used as tangent" not in (call.notes or "")
+    assert verify_closure(_calls(course)).is_fully_verified()
+
+
+def test_a_curve_s_own_compass_word_outranks_a_neighbour_bearing():
+    call = _calls(
+        "southwesterly " + CURVE + ", to a point on the line of lands bearing N 10°00' E"
+    )[0]
+    assert call.direction_text == "southwesterly"
+    assert call.bearing_azimuth_deg_from_north is None
+    assert "not used as tangent" not in (call.notes or "")
