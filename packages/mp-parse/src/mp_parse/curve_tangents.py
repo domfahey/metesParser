@@ -17,7 +17,7 @@ from .dms_forms import (
     _course_bearing_spans,
     _ends_with,
 )
-from .record_calls import _ROLE_WINDOW, _is_tie_or_adjoiner
+from .record_calls import _ROLE_WINDOW, _TANGENT_LABEL_BEFORE, _is_tie_or_adjoiner
 
 # Any stated angle: a number with a degree mark or word, with the cardinals and
 # minutes around it when stated, or an azimuth. Minute marks are deliberately open
@@ -38,11 +38,6 @@ _CURVE_ANGLE_BEFORE = re.compile(
     re.IGNORECASE,
 )
 _TURNED_ANGLE_BEFORE = re.compile(r"\bangle\s*(?:of|is|being|[:=])?\s*$", re.IGNORECASE)
-_TANGENT_LABEL_BEFORE = re.compile(
-    r"\btangent(?:\s+(?:of\s+which|to\s+which|line|bearing|bears?|direction|azimuth|course))*"
-    r"\s*(?:of|is|being|[:=])?\s*$",
-    re.IGNORECASE,
-)
 _QUADRANT_SHAPED = re.compile(rf"{_N}(?![A-Za-z]).*{_EW}", re.DOTALL)
 # "a 5\u00b0 curve" names the curve by its degree of curvature.
 _CURVE_NAME_AFTER = re.compile(
