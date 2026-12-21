@@ -197,3 +197,155 @@ def test_structured_unread_tangent_blocks_a_chord_placed_curve(quadrant):
     calls = _calls(CURVE)
     calls[0] = calls[0].model_copy(update={"bearing_quadrant": quadrant})
     assert not verify_closure(calls).is_fully_verified()
+
+
+# ADR 0010: a curve whose direction would come from a tie or adjoining line's bearing
+# is given no direction and blocks verification until an azimuth is supplied.
+_NEIGHBOURS = [
+    ", to a point on the line of lands bearing {}",
+    ", to a point in the line of Smith, which line runs {}",
+    ", to a point being {} of a monument",
+    ", tangent to the preceding course, to a point on the line of lands bearing {}",
+    ", tangent to the line of lands of Smith, which line bears {}",
+    ", tangent to the line of Main Street (50 feet wide), which line bears {}",
+    ", to a point on the line of lands bearing {}, to which line the curve is tangent",
+    ", to a point on the line of lands bearing {}, tangent to said line",
+    ", not being tangent to the line of lands bearing {}",
+]
+
+
+@pytest.mark.parametrize("neighbour", ["N 45°40' E", "N 10°00' E", "S 20°00'00\" W"])
+@pytest.mark.parametrize("tail", _NEIGHBOURS)
+def test_a_neighbour_bearing_is_never_the_curve_tangent_and_blocks(tmp_path, neighbour, tail):
+    calls = _calls(CURVE + tail.format(neighbour))
+    assert calls[0].bearing_azimuth_deg_from_north is None
+    assert "tie or adjoiner bearing not used as tangent: " in (calls[0].notes or "")
+    result = verify_closure(calls)
+    assert not result.is_fully_verified()
+    with pytest.raises(ValueError):
+        export_verified_csv(calls, result, str(tmp_path / "parcel.csv"))
+
+
+@pytest.mark.parametrize("neighbour", ["N 45°40' E", "N 10°00' E"])
+def test_a_supplied_azimuth_resolves_a_neighbour_bearing(neighbour):
+    calls = _calls(CURVE + f", to a point on the line of lands bearing {neighbour}")
+    azimuth = 60 - math.degrees(50 / 100) / 2
+    calls[0] = calls[0].model_copy(update={"bearing_azimuth_deg_from_north": azimuth})
+    warnings = verify_closure(calls).warnings
+    assert not any("not used as tangent" in w for w in warnings)
+
+
+@pytest.mark.parametrize(
+    "course",
+    [
+        "N 45°40' E " + CURVE,
+        CURVE + ", the tangent of which bears N 45°40' E",
+        CURVE + ", tangent bearing N 45°40' E",
+        "along a curve to the right, tangent bearing N 45°40' E, an arc length of 50 feet of "
+        "the curve having a radius of 100 feet, chord bearing N 60°00'00\" E, "
+        "chord distance 49.48 feet",
+        "N 45°40' E along a curve to the right with a radius of 100 feet from the radius point, "
+        "an arc length of 50 feet, chord bearing N 60°00'00\" E, chord distance 49.48 feet",
+    ],
+)
+def test_a_curve_s_own_tangent_is_still_read_and_checked(course):
+    calls = _calls(course)
+    assert calls[0].bearing_azimuth_deg_from_north == pytest.approx(45 + 40 / 60)
+    assert "not read" not in (calls[0].notes or "")
+    assert verify_closure(calls).is_fully_verified()
+
+
+def test_a_curve_s_own_tangent_that_disagrees_with_the_chord_still_blocks():
+    calls = _calls(
+        "N 10°00' E along a curve to the right with a radius of 100 feet from the radius "
+        "point, an arc length of 50 feet, chord bearing N 60°00'00\" E, chord distance 49.48 feet"
+    )
+    assert calls[0].bearing_azimuth_deg_from_north == pytest.approx(10.0)
+    assert not verify_closure(calls).is_fully_verified()
+
+
+@pytest.mark.parametrize(
+    ("text", "azimuth"),
+    [
+        ("THENCE N 45° E of and along the line of Smith 100 feet to a stone", 45.0),
+        ("THENCE N 45° E, of record, 100 feet to a stone", 45.0),
+        ("THENCE due North of 100 feet to a stone", 0.0),
+        ("THENCE 100 feet along the line of Smith which line bears N 45° E to a stone", 45.0),
+        ("THENCE 100 feet along said line, which line runs N 45° E, to a stone", 45.0),
+        ("THENCE 100 feet from said point N 45° E of and along the line of Smith to a stone", 45.0),
+        ("THENCE N 10° E 100 feet to a point due North of a stone", 10.0),
+    ],
+)
+def test_straight_courses_read_as_before(text, azimuth):
+    calls, _ = extract_calls(text, strict=False, skipped_courses=[])
+    assert calls[0].bearing_azimuth_deg_from_north == pytest.approx(azimuth)
+
+
+@pytest.mark.parametrize(
+    ("course", "direction"),
+    [
+        ("N 46.1631° E " + CURVE, "N 46.1631° E"),
+        ("S 10.5° W " + CURVE, "S 10.5° W"),
+        ("northeasterly " + CURVE + ", tangent bearing N 10.5° E", "N 10.5° E"),
+    ],
+)
+def test_an_ambiguous_stated_tangent_keeps_its_wording_and_note(course, direction):
+    call = _calls(course)[0]
+    assert call.direction_text == direction
+    assert call.bearing_azimuth_deg_from_north is None
+    assert "incomplete bearing - ambiguous decimal degrees" in (call.notes or "")
+    assert "not read" not in (call.notes or "")
+    assert not verify_closure(_calls(course)).is_fully_verified()
+
+
+def test_a_neighbour_bearing_is_named_as_such_not_as_the_curve_tangent():
+    call = _calls(CURVE + ", to a point on the line of lands bearing N 45°40' E")[0]
+    notes = call.notes or ""
+    assert 'tie or adjoiner bearing not used as tangent: "N 45°40\' E"' in notes
+    assert "tangent bearing not read" not in notes
+
+
+def test_a_neighbour_bearing_note_still_blocks_after_a_csv_round_trip(tmp_path):
+    path = tmp_path / "calls.csv"
+    calls_to_csv(_calls(CURVE + ", to a point on the line of lands bearing N 10°00' E"), str(path))
+    assert not verify_closure(csv_to_calls(str(path))).is_fully_verified()
+
+
+@pytest.mark.parametrize(
+    "course",
+    [
+        "along a curve to the right, to a point on the line of lands bearing N 10°00' E, "
+        "tangent bearing N 45°40' E, with a radius of 100 feet, an arc length of 50 feet, "
+        "chord bearing N 60°00'00\" E, chord distance 49.48 feet",
+        CURVE + ", to a point on the line of lands bearing N 10°00' E, "
+        "the tangent of which bears N 45°40' E",
+    ],
+)
+def test_a_curve_s_own_tangent_after_a_neighbour_bearing_is_read(course):
+    call = _calls(course)[0]
+    assert call.bearing_azimuth_deg_from_north == pytest.approx(45 + 40 / 60)
+    assert call.direction_text == "N 45°40' E"
+    assert "not used as tangent" not in (call.notes or "")
+    assert verify_closure(_calls(course)).is_fully_verified()
+
+
+@pytest.mark.parametrize(
+    "course",
+    [
+        CURVE
+        + ", to the northeasterly corner of lands of Smith, on the line of lands bearing N 10°00' E",
+        CURVE + ", to a point on the northerly line of lands of Smith, which line bears N 10°00' E",
+        CURVE
+        + ", to a point on the line of lands bearing N 10°00' E, said point being northeasterly of a stone",
+        "along the easterly line of Main Street, which line bears N 10°00' E, on a curve to the right "
+        "with a radius of 100 feet, an arc length of 50 feet, chord bearing N 60°00'00\" E, "
+        "chord distance 49.48 feet",
+        CURVE + ", to a point due North of a stone, and on the line of lands bearing N 10°00' E",
+        "southwesterly " + CURVE + ", to a point on the line of lands bearing N 10°00' E",
+    ],
+)
+def test_a_compass_word_or_point_location_does_not_replace_a_neighbour_bearing(course):
+    calls = _calls(course)
+    assert calls[0].bearing_azimuth_deg_from_north is None
+    assert "tie or adjoiner bearing not used as tangent: " in (calls[0].notes or "")
+    assert not verify_closure(calls).is_fully_verified()

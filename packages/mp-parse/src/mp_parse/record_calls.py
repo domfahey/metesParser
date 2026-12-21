@@ -126,6 +126,13 @@ def _course_bearing(
         text = _without_pairs(text, others)
     # Concavity wording names the side of the curve's centre, never the travel direction.
     direction = extract_direction(_CONCAVITY_CLAUSE.sub(" ", text))
+    if not courses and others and _describes_curve(curve_info):
+        # A curve's own quadrant bearing outranks a tie or adjoiner bearing (ADR 0010).
+        # A compass word or "due North" phrase left behind may describe the adjoiner
+        # or a point, so the neighbour bearing is kept and the curve blocks instead.
+        own = extract_direction(_CONCAVITY_CLAUSE.sub(" ", _without_pairs(text, others)))
+        if parse_quadrant_bearing(own) is not None:
+            direction = own
     return _CourseBearing(
         direction,
         _verbatim_course_direction(direction, prepared.candidates, prepared.normalized_candidates),

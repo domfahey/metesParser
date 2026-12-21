@@ -15,7 +15,6 @@ from mp_models import (
     PASSING_CALL_NOTE_PREFIX,
     RECORD_CALL_NOTE_PREFIX,
     UNREAD_CHORD_BEARING_NOTE_PREFIX,
-    UNREAD_TANGENT_BEARING_NOTE_PREFIX,
     Decision,
     DeedCall,
     Transformation,
@@ -357,7 +356,7 @@ def _assemble_call_notes(
     if unread_tangent and AMBIGUOUS_DECIMAL_DEGREES_NOTE not in note_parts:
         # A chord can still place the curve, so verification must see that its tangent
         # was stated but not checked.
-        note_parts.append(f"{UNREAD_TANGENT_BEARING_NOTE_PREFIX}{unread_tangent!r}")
+        note_parts.append(unread_tangent)
     unread_chord = curve_info.get("chord_bearing_unread") if is_curve else None
     if isinstance(unread_chord, str):
         note_parts.append(f"{UNREAD_CHORD_BEARING_NOTE_PREFIX}{unread_chord!r}")

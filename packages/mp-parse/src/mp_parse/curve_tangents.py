@@ -6,6 +6,7 @@ import re
 from typing import NamedTuple
 
 from mp_bearing import due_cardinal_to_azimuth, parse_quadrant_bearing
+from mp_models import NEIGHBOUR_BEARING_NOT_TANGENT_NOTE_PREFIX, UNREAD_TANGENT_BEARING_NOTE_PREFIX
 
 from .curve_extract import CURVE_KEYWORD_PATTERN, CURVE_WORD
 from .dms_forms import (
@@ -16,8 +17,9 @@ from .dms_forms import (
     _N,
     _course_bearing_spans,
     _ends_with,
+    extract_direction,
 )
-from .record_calls import _ROLE_WINDOW, _is_tie_or_adjoiner
+from .record_calls import _CONCAVITY_CLAUSE, _ROLE_WINDOW, _is_tie_or_adjoiner
 
 # Any stated angle: a number with a degree mark or word, with the cardinals and
 # minutes around it when stated, or an azimuth. Minute marks are deliberately open
@@ -121,14 +123,26 @@ def _states_azimuth(direction: str) -> bool:
 
 
 def _resolve_curve_tangent(direction: str, text: str) -> tuple[str, str | None]:
-    """Return a curve's course direction and its stated tangent wording, if unread.
+    """Return a curve's course direction and a blocking tangent note, if any.
 
     The direction is dropped when the deed states a tangent that was not read: the
-    bearing found instead belongs to something else, such as an adjoining line.
+    bearing found instead belongs to something else, such as an adjoining line. It is
+    also dropped when it would come from a tie or adjoining line's bearing (ADR 0010),
+    and the note names that bearing as the neighbour's, never as the curve's tangent.
+    Either note blocks verification until an azimuth is supplied. ``text`` is the
+    course text without its tie and adjoiner pairs.
     """
     unread = _find_unread_tangent(text)
-    if unread is None:
-        return direction, None
-    if not _states_azimuth(direction):
-        return direction, unread.text
-    return ("", unread.text) if unread.states_tangent else (direction, None)
+    if unread is not None:
+        if not _states_azimuth(direction):
+            return direction, f"{UNREAD_TANGENT_BEARING_NOTE_PREFIX}{unread.text!r}"
+        if unread.states_tangent:
+            return "", f"{UNREAD_TANGENT_BEARING_NOTE_PREFIX}{unread.text!r}"
+    if _states_azimuth(direction) and _read_from_tie_or_adjoiner(direction, text):
+        return "", f"{NEIGHBOUR_BEARING_NOT_TANGENT_NOTE_PREFIX}{direction!r}"
+    return direction, None
+
+
+def _read_from_tie_or_adjoiner(direction: str, text: str) -> bool:
+    """Return True when ``direction`` is not read once tie and adjoiner pairs are removed."""
+    return extract_direction(_CONCAVITY_CLAUSE.sub(" ", text)) != direction
