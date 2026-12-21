@@ -311,22 +311,26 @@ def test_a_neighbour_bearing_note_still_blocks_after_a_csv_round_trip(tmp_path):
     assert not verify_closure(csv_to_calls(str(path))).is_fully_verified()
 
 
-@pytest.mark.parametrize(
-    "course",
-    [
+def test_a_labelled_tangent_with_a_length_after_a_neighbour_bearing_is_read_as_on_main():
+    """A bearing followed by a length is the course, so ties are removed before reading."""
+    call = _calls(
         "along a curve to the right, to a point on the line of lands bearing N 10°00' E, "
         "tangent bearing N 45°40' E, with a radius of 100 feet, an arc length of 50 feet, "
-        "chord bearing N 60°00'00\" E, chord distance 49.48 feet",
-        CURVE + ", to a point on the line of lands bearing N 10°00' E, "
-        "the tangent of which bears N 45°40' E",
-    ],
-)
-def test_a_curve_s_own_tangent_after_a_neighbour_bearing_is_read(course):
-    call = _calls(course)[0]
+        "chord bearing N 60°00'00\" E, chord distance 49.48 feet"
+    )[0]
     assert call.bearing_azimuth_deg_from_north == pytest.approx(45 + 40 / 60)
-    assert call.direction_text == "N 45°40' E"
     assert "not used as tangent" not in (call.notes or "")
-    assert verify_closure(_calls(course)).is_fully_verified()
+
+
+def test_a_curve_s_own_tangent_after_a_neighbour_bearing_blocks():
+    """ADR 0010: the neighbour bearing comes first, so the curve waits for a reviewer."""
+    calls = _calls(
+        CURVE + ", to a point on the line of lands bearing N 10°00' E, "
+        "the tangent of which bears N 45°40' E"
+    )
+    assert calls[0].bearing_azimuth_deg_from_north is None
+    assert "tie or adjoiner bearing not used as tangent: " in (calls[0].notes or "")
+    assert not verify_closure(calls).is_fully_verified()
 
 
 @pytest.mark.parametrize(
@@ -348,4 +352,16 @@ def test_a_compass_word_or_point_location_does_not_replace_a_neighbour_bearing(c
     calls = _calls(course)
     assert calls[0].bearing_azimuth_deg_from_north is None
     assert "tie or adjoiner bearing not used as tangent: " in (calls[0].notes or "")
+    assert not verify_closure(calls).is_fully_verified()
+
+
+@pytest.mark.parametrize("tie", ["N 45°40' E", "N 30°00' E"])
+@pytest.mark.parametrize("lead", ["", "northeasterly "])
+def test_an_unrecognised_monument_tie_never_replaces_a_neighbour_bearing(tie, lead):
+    course = (
+        f"{lead}{CURVE}, to a point on the line of lands bearing N 10°00' E, "
+        f"said point lying 20 feet {tie} of a monument"
+    )
+    calls = _calls(course)
+    assert calls[0].bearing_azimuth_deg_from_north is None
     assert not verify_closure(calls).is_fully_verified()
