@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import NamedTuple
 
-from mp_bearing import due_cardinal_to_azimuth, parse_quadrant_bearing
+from mp_bearing import due_cardinal_to_azimuth, parse_quadrant_bearing, quadrant_to_azimuth
 from mp_models import NEIGHBOUR_BEARING_NOT_TANGENT_NOTE_PREFIX, UNREAD_TANGENT_BEARING_NOTE_PREFIX
 
 from .curve_extract import CURVE_KEYWORD_PATTERN, CURVE_WORD
@@ -142,10 +142,36 @@ def _resolve_curve_tangent(
         if unread.states_tangent:
             return "", f"{UNREAD_TANGENT_BEARING_NOTE_PREFIX}{unread.text!r}"
     if _states_azimuth(direction) and (
-        direction in tie_directions or _read_from_tie_or_adjoiner(direction, text)
+        _matches_any(direction, tie_directions) or _read_from_tie_or_adjoiner(direction, text)
     ):
         return "", f"{NEIGHBOUR_BEARING_NOT_TANGENT_NOTE_PREFIX}{direction!r}"
     return direction, None
+
+
+def _azimuth_of(direction: str) -> float | None:
+    """Return the azimuth a complete quadrant or due bearing states, else None."""
+    quadrant = parse_quadrant_bearing(direction) if direction else None
+    if quadrant is not None:
+        return quadrant_to_azimuth(*quadrant)
+    return due_cardinal_to_azimuth(direction) if direction else None
+
+
+def _matches_any(direction: str, others: tuple[str, ...]) -> bool:
+    """Return True when ``direction`` states the same azimuth as one of ``others``.
+
+    Bearings are compared by value within one arcsecond, so "N 45°40'00\" E" and
+    "N 45°40' E" are the same bearing.
+    """
+    azimuth = _azimuth_of(direction)
+    if azimuth is None:
+        return False
+    for other in others:
+        other_azimuth = _azimuth_of(other)
+        if other_azimuth is not None:
+            difference = abs(azimuth - other_azimuth) % 360
+            if min(difference, 360 - difference) <= 1 / 3600:
+                return True
+    return False
 
 
 def _read_from_tie_or_adjoiner(direction: str, text: str) -> bool:
