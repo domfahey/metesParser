@@ -157,8 +157,10 @@ GitHub Actions (`.github/workflows/ci.yml`) runs five parallel jobs on pushes to
 
 ```sh
 uv export --frozen --no-emit-workspace --no-hashes --all-extras --dev -o /tmp/req.txt
-uvx pip-audit -r /tmp/req.txt --no-deps --disable-pip
+uvx pip-audit -r /tmp/req.txt --no-deps --disable-pip --ignore-vuln GHSA-rr9w-vmjp-9cg9
 ```
+
+The one ignored advisory, [GHSA-rr9w-vmjp-9cg9](https://github.com/python-pillow/Pillow/security/advisories/GHSA-rr9w-vmjp-9cg9) (CVE-2026-137940), affects Pillow's `ImageMath`, which neither this project nor its Pillow-using dependencies call, and had no fixed release when it was added (2026-12-26). Remove the ignore, and raise the `pillow` minimum, once a fixed Pillow is released.
 
 ## Skill and provider acceptance
 

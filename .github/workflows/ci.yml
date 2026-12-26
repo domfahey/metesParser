@@ -142,4 +142,8 @@ jobs:
       - name: Audit locked dependencies for known vulnerabilities
         run: |
           uv export --frozen --no-emit-workspace --no-hashes --all-extras --dev -o /tmp/req.txt
-          uvx pip-audit -r /tmp/req.txt --no-deps --disable-pip
+          # GHSA-rr9w-vmjp-9cg9 (CVE-2026-137940): Pillow ImageMath integer divide/modulo can
+          # crash on a crafted mode-I image. No release fixes it yet (13.0.0 is the latest),
+          # and neither this project nor reportlab, ezdxf, rasterio or pyproj uses ImageMath.
+          # Remove this ignore when a fixed Pillow is released, and raise the pillow minimum.
+          uvx pip-audit -r /tmp/req.txt --no-deps --disable-pip --ignore-vuln GHSA-rr9w-vmjp-9cg9
