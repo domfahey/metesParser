@@ -365,3 +365,15 @@ def test_an_unrecognised_monument_tie_never_replaces_a_neighbour_bearing(tie, le
     calls = _calls(course)
     assert calls[0].bearing_azimuth_deg_from_north is None
     assert not verify_closure(calls).is_fully_verified()
+
+
+@pytest.mark.parametrize("bearing", ["N 45°40' E", "N 10°00' E"])
+def test_a_neighbour_bearing_repeated_in_an_unrecognised_tie_still_blocks(bearing):
+    course = (
+        f"{CURVE}, to a point on the line of lands bearing {bearing}, "
+        f"said point lying 20 feet {bearing} of a monument"
+    )
+    calls = _calls(course)
+    assert calls[0].bearing_azimuth_deg_from_north is None
+    assert "tie or adjoiner bearing not used as tangent: " in (calls[0].notes or "")
+    assert not verify_closure(calls).is_fully_verified()

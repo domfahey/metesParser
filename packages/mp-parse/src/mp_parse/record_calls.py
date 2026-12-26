@@ -54,6 +54,8 @@ class _CourseBearing(NamedTuple):
     # The normalized course text without tie/adjoiner pairs, read for a straight
     # course's length (``read_course_length``).
     distance_text: str = ""
+    # The directions those tie/adjoiner pairs state, never a curve's tangent (ADR 0010).
+    tie_directions: tuple[str, ...] = ()
 
 
 class _PreparedCourse(NamedTuple):
@@ -133,6 +135,7 @@ def _course_bearing(
         # Read with bearings normalized (a bearing's "30m" minutes is never a
         # length), without tie/adjoiner pairs, whose lengths are never course lengths.
         _without_pairs(prepared.normalized, others),
+        tuple(extract_direction(prepared.normalized[pair.start : pair.end]) for pair in others),
     )
 
 

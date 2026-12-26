@@ -122,7 +122,9 @@ def _states_azimuth(direction: str) -> bool:
     )
 
 
-def _resolve_curve_tangent(direction: str, text: str) -> tuple[str, str | None]:
+def _resolve_curve_tangent(
+    direction: str, text: str, tie_directions: tuple[str, ...] = ()
+) -> tuple[str, str | None]:
     """Return a curve's course direction and a blocking tangent note, if any.
 
     The direction is dropped when the deed states a tangent that was not read: the
@@ -130,7 +132,8 @@ def _resolve_curve_tangent(direction: str, text: str) -> tuple[str, str | None]:
     also dropped when it would come from a tie or adjoining line's bearing (ADR 0010),
     and the note names that bearing as the neighbour's, never as the curve's tangent.
     Either note blocks verification until an azimuth is supplied. ``text`` is the
-    course text without its tie and adjoiner pairs.
+    course text without its tie and adjoiner pairs; ``tie_directions`` are the
+    directions those pairs state.
     """
     unread = _find_unread_tangent(text)
     if unread is not None:
@@ -138,7 +141,9 @@ def _resolve_curve_tangent(direction: str, text: str) -> tuple[str, str | None]:
             return direction, f"{UNREAD_TANGENT_BEARING_NOTE_PREFIX}{unread.text!r}"
         if unread.states_tangent:
             return "", f"{UNREAD_TANGENT_BEARING_NOTE_PREFIX}{unread.text!r}"
-    if _states_azimuth(direction) and _read_from_tie_or_adjoiner(direction, text):
+    if _states_azimuth(direction) and (
+        direction in tie_directions or _read_from_tie_or_adjoiner(direction, text)
+    ):
         return "", f"{NEIGHBOUR_BEARING_NOT_TANGENT_NOTE_PREFIX}{direction!r}"
     return direction, None
 
