@@ -54,6 +54,18 @@ def _assert_blocked(elements: str, field: str) -> None:
         "delta of 90°00'-70\"",
         "delta of 90°00' (70\")",
         "delta of 90°00' and also 70\"",
+        # Abbreviated or oddly marked seconds are seconds too.
+        "delta: 90°00' and 70 secs.",
+        "delta: 90°00', 70 secs",
+        "delta: 90 degs. 00 mins. 70 secs.",
+        "delta: 90 degs., 70 mins.",
+        "delta: 90°00' and 70 s.",
+        "delta: 90°00' and 70“",
+        "delta: 90°00' and 70´´",
+        "delta: 90°00' and seventy secs.",
+        # Neither a complete second nor a plain monument size: never guessed.
+        "delta of 90°00', 70\" iron pipe",
+        "delta of 90°00', 6\" offset",
         # Minutes or a length, seconds or inches: never guessed.
         'delta of 90°, 6" iron pin',
         "delta of 90°, 70'",
@@ -83,6 +95,10 @@ def test_malformed_central_angle_component_blocks_the_course(angle):
         "45 degrees 30 minutes 15 seconds",
         "45 degrees, 30 minutes and 15 seconds",
         "45 deg. 30 min. 15 sec.",
+        "45 degs. 30 mins. 15 secs.",
+        "45°30' and 15 secs.",
+        "45°30', 15\" to an iron pin",
+        "45°30', 15\" and an arc length of 50 feet",
     ],
 )
 def test_every_spelling_of_a_complete_central_angle_is_read_whole(angle):
@@ -105,6 +121,27 @@ def test_length_after_an_angle_is_not_an_angle_component(length):
     assert info["delta_deg"] == pytest.approx(45.5)
 
 
+@pytest.mark.parametrize(
+    "size",
+    [
+        '6" iron pipe',
+        "6″ iron pipe",
+        '12" oak tree',
+        '5/8" rebar',
+        '1 1/2" iron pipe',
+        '4" x 4" concrete monument',
+        '2" diameter pin',
+    ],
+)
+@pytest.mark.parametrize("joiner", [", ", " and ", ", and "])
+def test_monument_size_after_the_minutes_is_not_seconds(joiner, size):
+    info = extract_curve_info(
+        CURVE.format(elements=f"having a radius of 100 feet, delta of 90°00′{joiner}{size}")
+    )
+    assert "malformed_element_error" not in info
+    assert info["delta_deg"] == 90.0
+
+
 @pytest.mark.parametrize("angle", ["45°30'", "45°  30 '", "45 degrees 30'", "45°-30'", "45˚ 30′"])
 def test_central_angle_minutes_are_never_the_course_length(angle):
     course = f"thence along a curve to the right, radius of 100 feet, central angle of {angle}"
@@ -123,6 +160,8 @@ def test_central_angle_minutes_are_never_the_course_length(angle):
     [
         "-" * 3000,
         "a-" * 1500,
+        "00', 6\" " + "a " * 1500,
+        "00', 6\"" + "x " * 1500,
         "a" * 3000,
         " " * 3000 + "x",
         "1" * 3000,
@@ -150,6 +189,7 @@ def test_text_after_a_central_angle_is_scanned_in_bounded_time(tail):
         # Marked seconds after a comma or "and".
         "degree of curvature: 2°00', 70″",
         "degree of curvature of 2°00' and 70″",
+        "degree of curvature: 2°00' and 70 secs.",
         "degree of curvature of 2°, degree of curvature of 3°",
     ],
 )
