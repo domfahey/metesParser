@@ -41,6 +41,7 @@ EXTRACTED_SUBMODULES = (
     # From calls.py
     "dms_forms",
     "curve_angles",
+    "curve_clauses",
     "curve_extract",
     "record_calls",
     "tie_ins",
