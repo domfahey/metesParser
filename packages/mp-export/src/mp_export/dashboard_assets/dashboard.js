@@ -165,7 +165,7 @@ function resolveCircularArc(call) {
   }
   if (!call.non_tangent && courseAz !== null && radialImplied !== null) {
     const errRad = angleHalfUnitRad(radialImplied) + angleHalfUnitRad(courseAz);
-    if (residual(radialImplied, courseAz) > tangentChordToleranceDeg(deltaErrorRad, errRad)) throw Error("Inconsistent curve tangent and radial bearings.");
+    if (residual(radialImplied, courseAz) > tangentChordToleranceDeg(0, errRad)) throw Error("Inconsistent curve tangent and radial bearings.");
   }
   let startTangent, chordMoveAz;
   if (chordAz !== null) {

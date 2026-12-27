@@ -1776,3 +1776,25 @@ def test_parse_quadrant_bearing_and_calculate_scenario_parity() -> None:
             ],
         }
         assert _run_js_throws("math.calculateScenario(input.calculation, input.calls)", bad_payload)
+
+
+@pytest.mark.parametrize(
+    ("radial", "rejected"), [("N 89°55'00\" E", True), ("N 90°00'00\" E", False)]
+)
+def test_sweep_uncertainty_does_not_widen_browser_tangent_radial_tolerance(
+    radial: str, rejected: bool
+) -> None:
+    # A 10 ft arc on a 5 ft radius: the sweep uncertainty must not admit a 5' radial error.
+    curve = {
+        "course": 1,
+        "direction_text": "curve",
+        "distance_ft": 10.0,
+        "curve_dir": "right",
+        "radius_ft": 5.0,
+        "arc_length_ft": 10.0,
+        "radial_bearing": radial,
+        "bearing_azimuth_deg_from_north": 0.0,
+    }
+    payload = {"calculation": _canonical_calculation(), "calls": [{"id": "c1", "call": curve}]}
+    throws = _run_js_throws("math.calculateScenario(input.calculation, input.calls)", payload)
+    assert throws is rejected

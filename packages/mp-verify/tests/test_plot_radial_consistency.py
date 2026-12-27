@@ -202,3 +202,33 @@ def test_spiral_chord_skips_circular_orientation_checks():
     assert geometry.unresolved[0].positioned is True
     assert "spiral" in geometry.unresolved[0].reason
     assert len(geometry.primitives) == 1
+
+
+def _short_radius_tangent_curve(radial_bearing: str) -> DeedCall:
+    # A 10 ft arc on a 5 ft radius has a large sweep uncertainty; that must not
+    # widen the tangent/radial orthogonality tolerance.
+    return DeedCall(
+        course=1,
+        direction_text="recorded",
+        bearing_azimuth_deg_from_north=0.0,
+        distance_ft=10.0,
+        curve_dir="right",
+        radius_ft=5.0,
+        arc_length_ft=10.0,
+        radial_bearing=radial_bearing,
+        is_indefinite=False,
+    )
+
+
+def test_sweep_uncertainty_does_not_widen_tangent_radial_tolerance():
+    call = _short_radius_tangent_curve("N 89°55'00\" E")
+    assert check_curve_consistency([call])[0] is False
+    geometry = _two_call_plot(call)
+    assert geometry.primitives == ()
+    assert "inconsistent" in geometry.unresolved[0].reason
+
+
+def test_orthogonal_radial_on_short_radius_curve_is_accepted():
+    call = _short_radius_tangent_curve("N 90°00'00\" E")
+    assert check_curve_consistency([call])[0] is True
+    assert [p.call_id for p in _two_call_plot(call).primitives] == ["c1", "c2"]
