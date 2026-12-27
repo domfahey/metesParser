@@ -568,6 +568,79 @@ def test_leading_tie_in_does_not_block_later_tangent_inheritance(bundle):
     assert inserted.call.bearing_azimuth_deg_from_north == 0
 
 
+def _structured_edit(call_id, raw, **extra):
+    return {
+        "call_id": call_id,
+        "occurrence_id": "occ-one",
+        "tract_id": "parcel-one",
+        "document_id": "doc-one",
+        "structured_input": raw,
+        **extra,
+    }
+
+
+def _tie_in_line():
+    return structured_line(bearing="45", distance="17", role="tie_in")
+
+
+def _inherited_arc():
+    raw = structured_line(
+        bearing="",
+        orientation="inherited_tangent",
+        geometry_type="circular_arc",
+        radius_value="20",
+        delta_format="decimal_degrees",
+        delta_value="45",
+        curve_dir="right",
+    )
+    del raw["distance_value"]
+    return raw
+
+
+def _source_edits(bundle, *edits):
+    data = revision_template(bundle, revision_id="tie-between").model_dump(mode="json")
+    data["schema_version"] = "1.1"
+    data["edits"] = list(edits)
+    return data
+
+
+def test_source_call_cannot_inherit_a_tangent_across_an_intervening_tie_in(bundle):
+    data = _source_edits(
+        bundle,
+        _structured_edit("call-two", _tie_in_line()),
+        _structured_edit("call-three", _inherited_arc()),
+    )
+    prepared = import_revision(bundle, data)
+    assert prepared.state == "draft"
+    assert [error.call_id for error in prepared.errors] == ["call-three"]
+    assert "Inherited tangent" in prepared.errors[0].message
+    assert next(c for c in prepared.prepared_calls if c.id == "call-three").call is None
+
+
+def test_added_call_cannot_inherit_a_tangent_across_an_intervening_tie_in(bundle):
+    data = added(bundle)
+    data["edits"][1]["structured_input"].update(orientation="inherited_tangent", bearing_value="")
+    order = data["tracts"][0]["call_order"]
+    order.insert(order.index("inserted-east"), "tie")
+    data["edits"].append(_structured_edit("tie", _tie_in_line(), action="add"))
+    prepared = import_revision(bundle, data)
+    assert prepared.state == "draft"
+    assert "inserted-east" in {error.call_id for error in prepared.errors}
+
+
+def test_tangent_inheritance_resumes_from_a_boundary_course_after_a_tie_in(bundle):
+    data = _source_edits(
+        bundle,
+        _structured_edit("call-two", _tie_in_line()),
+        _structured_edit("call-three", structured_line(bearing="90")),
+        _structured_edit("call-four", _inherited_arc()),
+    )
+    prepared = import_revision(bundle, data)
+    assert prepared.state == "parsed", prepared.errors
+    inherited = next(c for c in prepared.prepared_calls if c.id == "call-four")
+    assert inherited.call.bearing_azimuth_deg_from_north == pytest.approx(90)
+
+
 def test_selector_flags_and_unsupported_inputs_remain_exact_drafts(bundle, tmp_path):
     data = added(bundle)
     raw = data["edits"][1]["structured_input"]
