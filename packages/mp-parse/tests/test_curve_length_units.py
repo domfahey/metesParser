@@ -190,3 +190,53 @@ def test_unlabelled_unitless_number_is_not_a_length():
     assert call is not None
     assert call.arc_length_ft is None
     assert ARC_COMPUTED_NOTE in (call.notes or "")
+
+
+INVALID_CURVE_ANGLES = [
+    # The combined curve grammar ("radius of ..., a central angle of ...").
+    "thence along a curve to the right having a radius of 100.00 feet, a central angle "
+    "of 45°70' to a point",
+    "thence along a curve to the right having a radius of 100.00 feet, a central angle "
+    "of 45°30'70\" to a point",
+    # The separately labelled delta grammar.
+    "thence along a curve to the right, a central angle of 45°70', an arc length of "
+    "50.00 feet to a point",
+    # Degree of curvature: never a radius from an impossible minute value.
+    "thence along a curve to the right, degree of curvature of 2°70', delta of 20 degrees "
+    "to a point",
+]
+
+
+@pytest.mark.parametrize("text", INVALID_CURVE_ANGLES)
+def test_curve_angle_minutes_or_seconds_of_sixty_or_more_fail_closed(text):
+    with pytest.raises(ValueError, match="Malformed curve element"):
+        extract_single_call(text, 1)
+
+    skipped = []
+    calls, _ = extract_calls(
+        f"BEGINNING at a pin; thence N 0° E 100 feet; {text}; "
+        "thence S 0° W 100 feet to the point of beginning.",
+        strict=False,
+        skipped_courses=skipped,
+    )
+    assert [call.course for call in calls] == [1, 3]
+    assert [skip.course for skip in skipped] == [2]
+    assert "Malformed curve element" in skipped[0].error
+
+
+def test_valid_curve_angle_minutes_and_seconds_still_parse():
+    call = extract_single_call(
+        "thence along a curve to the right having a radius of 100.00 feet, a central angle "
+        "of 45°59'59\" to a point",
+        1,
+    )
+    assert call is not None
+    assert call.delta_deg == pytest.approx(45 + 59 / 60 + 59 / 3600)
+
+    call = extract_single_call(
+        "thence along a curve to the right, degree of curvature of 2°30', delta of 20 degrees "
+        "to a point",
+        1,
+    )
+    assert call is not None
+    assert call.radius_ft == pytest.approx(5729.578 / 2.5, rel=1e-4)

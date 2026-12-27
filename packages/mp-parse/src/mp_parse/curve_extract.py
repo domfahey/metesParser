@@ -226,6 +226,24 @@ _SCI_DEGREE_ANGLE = re.compile(
 )
 
 
+def _curve_angle_deg(
+    field: str,
+    degrees: str,
+    minutes: str | None,
+    seconds: str | None,
+    parse: Callable[[str], float],
+) -> tuple[float | None, str | None]:
+    """Return a stated curve angle in decimal degrees, or an error for minutes/seconds >= 60."""
+    value = parse(degrees)
+    for part, divisor in ((minutes, 60.0), (seconds, 3600.0)):
+        if part:
+            component = parse(part)
+            if not 0 <= component < 60:
+                return None, f"Malformed curve element ({field}): {part!r} is not below 60"
+            value += component / divisor
+    return value, None
+
+
 def _curve_bearing_spans(text: str) -> list[tuple[int, int]]:
     return [
         (m.start(), m.end())
@@ -596,6 +614,7 @@ def extract_curve_info(text: str, distance_unit: str = "feet") -> dict[str, floa
         Dict with curve properties (empty if no curve)
     """
     curve_info: dict[str, float | str | None] = {}
+    angle_error: str | None = None
     text = _expand_curve_labels(_ENDPOINT_ON_CURVE.sub("", text))
 
     if not CURVE_KEYWORD_PATTERN.search(text):
@@ -620,12 +639,9 @@ def extract_curve_info(text: str, distance_unit: str = "feet") -> dict[str, floa
         radius_raw = parse_number(match.group(2))
         radius_unit = normalize_unit_token(match.group(3), distance_unit)
         radius = ConversionFactors.convert_to_feet(radius_raw, radius_unit)
-        delta_deg = parse_comma_number(match.group(4))
-
-        if match.group(5):
-            delta_deg += parse_comma_number(match.group(5)) / 60.0
-        if match.group(6):
-            delta_deg += parse_comma_number(match.group(6)) / 3600.0
+        delta_deg, angle_error = _curve_angle_deg(
+            "delta_deg", match.group(4), match.group(5), match.group(6), parse_comma_number
+        )
 
         # Only stated elements are stored; an unstated arc or chord stays None.
         curve_info = {
@@ -660,13 +676,11 @@ def extract_curve_info(text: str, distance_unit: str = "feet") -> dict[str, floa
             re.IGNORECASE,
         )
         if delta_match and not _is_malformed_length_prefix(text, delta_match.start(1)):
-            delta = parse_comma_number(delta_match.group(1))
-            if delta_match.group(2):
-                delta += parse_comma_number(delta_match.group(2)) / 60.0
-            if delta_match.group(3):
-                delta += parse_comma_number(delta_match.group(3)) / 3600.0
-
-            curve_info["delta_deg"] = delta
+            delta, angle_error = _curve_angle_deg(
+                "delta_deg", *delta_match.group(1, 2, 3), parse_comma_number
+            )
+            if delta is not None:
+                curve_info["delta_deg"] = delta
 
         # Degree of curvature -> radius conversion
         doc_match = re.search(
@@ -682,12 +696,11 @@ def extract_curve_info(text: str, distance_unit: str = "feet") -> dict[str, floa
             and curve_info.get("radius_ft") is None
             and not _is_malformed_length_prefix(text, doc_match.start(1))
         ):
-            doc_deg = float(doc_match.group(1))
-            if doc_match.group(2):
-                doc_deg += float(doc_match.group(2)) / 60.0
-            if doc_match.group(3):
-                doc_deg += float(doc_match.group(3)) / 3600.0
-            if doc_deg > 0:
+            doc_deg, doc_error = _curve_angle_deg(
+                "degree_of_curvature", *doc_match.group(1, 2, 3), float
+            )
+            angle_error = angle_error or doc_error
+            if doc_deg is not None and doc_deg > 0:
                 curve_info["radius_ft"] = degree_of_curvature_to_radius(doc_deg)
 
     chord_match = _CHORD_PREFIX_PATTERN.search(text)
@@ -724,7 +737,9 @@ def extract_curve_info(text: str, distance_unit: str = "feet") -> dict[str, floa
         if labelled is not None and curve_info.get(key) is None:
             curve_info[key] = labelled.feet
 
-    malformed_error = _malformed_curve_element_error(course_text, _curve_bearing_spans(course_text))
+    malformed_error = angle_error or _malformed_curve_element_error(
+        course_text, _curve_bearing_spans(course_text)
+    )
     if malformed_error is not None:
         curve_info["malformed_element_error"] = malformed_error
 
