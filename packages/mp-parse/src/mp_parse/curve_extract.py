@@ -99,8 +99,12 @@ _LENGTH_TOKEN = re.compile(
     re.IGNORECASE,
 )
 # A number without a unit is a length only when it is neither part of a longer number
-# nor an angle ("radius is 90\u00b0").
-_UNITLESS_END = rf"(?![\d\u00b0\u00ba]|[.,]\d|\s*(?:{LENGTH_UNIT}|[\u00b0\u00ba]|deg))"
+# ("90 and one-half") nor an angle ("radius is 90\u00b0").
+_AND_FRACTION = (
+    rf"\s+and\s+(?:\d+\s*[/\u2044]|[{VULGAR_FRACTIONS}]"
+    r"|(?:an?|one|two|three|five|seven)[-\s]+(?:half|halves|thirds?|quarters?|fourths?|eighths?)\b)"
+)
+_UNITLESS_END = rf"(?!\d|[.,]\d|\s*(?:{LENGTH_UNIT}|[\u00b0\u00ba\u02da]|deg)|{_AND_FRACTION})"
 # A unitless number directly after an explicit curve-element label is that element
 # in the deed's distance unit; an unlabelled unitless number is never a length.
 _UNITLESS_LABELLED_LENGTH = re.compile(
