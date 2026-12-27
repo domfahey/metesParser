@@ -10,41 +10,14 @@ from .units import LENGTH_UNIT, VULGAR_FRACTIONS
 # Between a curve-element label and its value: "of", "is", "equal to", ":" or "=".
 ELEMENT_LINK = r"(?:\s+(?:of|is|equal\s+to))?(?:\s*[:=]\s*|\s+)"
 
-# An angle's label may repeat its name in parentheses ("central angle (delta) of") and
-# join its value in more words ("which measures", "is equal to", "being").
-_ANGLE_NAME = r"(?<!\w)(?:delta(?:\s+angle)?|[\u0394\u2206]|central[\s-]+angle)"
-_ANGLE_ALIAS = rf"(?:\s*\(\s*{_ANGLE_NAME}\s*\))?"
-_ANGLE_LINK_WORD = (
-    r"(?:\s+(?:which|that|of|is|was|being|equal(?:s|l?ing)?|to|measur(?:es|ed|ing))\b)"
-)
-ANGLE_LINK = rf"{_ANGLE_ALIAS}{_ANGLE_LINK_WORD}{{0,4}}(?:\s*[:=]\s*|\s+)"
-
 _ANGLE_START = rf"({COMMA_NUMBER})\s*(?:[\u00b0\u00ba\u02da]|degrees?\b|deg\b\.?)"
 # A label directly followed by an angle; the match ends where the angle starts.
-DELTA_LABEL = re.compile(rf"{_ANGLE_NAME}{ANGLE_LINK}(?={_ANGLE_START})", re.IGNORECASE)
+DELTA_LABEL = re.compile(
+    rf"\b(?:delta(?:\s+angle)?|central\s+angle){ELEMENT_LINK}(?={_ANGLE_START})", re.IGNORECASE
+)
 DEGREE_OF_CURVATURE_LABEL = re.compile(
-    rf"\bdegree\s+of\s+(?:curve|curvature){ANGLE_LINK}(?={_ANGLE_START})", re.IGNORECASE
+    rf"\bdegree\s+of\s+(?:curve|curvature){ELEMENT_LINK}(?={_ANGLE_START})", re.IGNORECASE
 )
-# A central angle that is stated but not in a readable form: a number joined to its
-# label, or a degree value in words or symbols later in the clause. A bare "delta" (a
-# place name) counts only when joined to its value. A bearing or a degree of curvature
-# is never the central angle.
-_OTHER_ANGLE = r"(?<!\w)(?:(?:North|South)\b|[NS]\.?\s*\d|bear(?:s|ing)\b|degree\s+of\s+curv|D\s*=)"
-_UNREAD_CENTRAL_ANGLE = re.compile(
-    rf"{_ANGLE_NAME}{_ANGLE_ALIAS}(?:{_ANGLE_LINK_WORD}{{1,4}}\s*[:=]?|\s*[:=])\s*\d[\d.,]*"
-    rf"|(?:(?<!\w)(?:central[\s-]+angle|delta\s+angle)\b"
-    rf"|{_ANGLE_NAME}{_ANGLE_ALIAS}(?:{_ANGLE_LINK_WORD}|\s*[:=]))"
-    rf"(?:(?!{_OTHER_ANGLE})[^;]){{0,80}}?"
-    r"(?:[\u00b0\u00ba\u02da]|(?<![A-Za-z])degrees?\b(?!\s+of\s+curv)|(?<![A-Za-z])deg\b)",
-    re.IGNORECASE,
-)
-
-
-def unread_central_angle(text: str) -> str | None:
-    """Return the wording of a stated central angle ``DELTA_LABEL`` does not read."""
-    match = _UNREAD_CENTRAL_ANGLE.search(text)
-    return match.group(0) if match else None
-
 
 # One curve angle: degrees, then optional minutes and seconds in marks or words, with
 # or without space before a mark. Only word components may follow a comma or "and"

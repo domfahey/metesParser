@@ -22,7 +22,6 @@ from .curve_angles import (
     ELEMENT_LINK,
     curve_angle_deg,
     tighten_labelled_angles,
-    unread_central_angle,
 )
 from .dms_forms import (
     _CARDINAL_ONLY_PATTERN,
@@ -688,10 +687,6 @@ def extract_curve_info(text: str, distance_unit: str = "feet") -> dict[str, floa
     malformed_error = angle_error or _malformed_curve_element_error(
         course_text, _curve_bearing_spans(course_text)
     )
-    if malformed_error is None and curve_info.get("delta_deg") is None:
-        unread_angle = unread_central_angle(text)
-        if unread_angle is not None:
-            malformed_error = f"Malformed curve element (delta_deg): cannot read {unread_angle!r}"
     if malformed_error is not None:
         curve_info["malformed_element_error"] = malformed_error
 
