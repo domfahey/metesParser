@@ -10,6 +10,9 @@ from typing import Any
 from mp_models.comparison import ComparisonManifest, ComparisonRequest
 from mp_verify.comparison import compare_descriptions
 
+from .json_input import InvalidInputJson, parse_json
+from .source_handoff import _json_object
+
 
 def _json_bytes(value: Any) -> bytes:
     return (json.dumps(value, sort_keys=True, indent=2, allow_nan=False) + "\n").encode()
@@ -32,7 +35,11 @@ def compare_descriptions_file(input: Path | str, output_dir: Path | str) -> dict
         if output.exists() or output.is_symlink():
             raise ValueError("output must be a new directory")
         raw = source.read_bytes()
-        request = ComparisonRequest.model_validate_json(raw)
+        # Decode exactly as artifact inspection does (no duplicate keys), so a
+        # published request always replays.
+        request = ComparisonRequest.model_validate(
+            parse_json(raw.decode("utf-8-sig"), object_pairs_hook=_json_object)
+        )
         result = compare_descriptions(request)
         result_bytes = _json_bytes(result.model_dump(mode="json"))
         manifest = ComparisonManifest(
@@ -53,7 +60,7 @@ def compare_descriptions_file(input: Path | str, output_dir: Path | str) -> dict
                 stream.write(data)
             response["artifacts"][name] = str(output / name)
         response["input_hash"] = result.input_hash
-    except (OSError, ValueError, TypeError, ArithmeticError):
+    except (OSError, ValueError, TypeError, ArithmeticError, InvalidInputJson):
         response["status"] = "error"
         response["errors"] = [
             {
