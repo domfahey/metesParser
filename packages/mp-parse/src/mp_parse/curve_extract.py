@@ -98,45 +98,42 @@ _LENGTH_TOKEN = re.compile(
     rf"({LENGTH_NUMBER})\s*({LENGTH_UNIT})",
     re.IGNORECASE,
 )
+# A number without a unit is a length only when it is neither part of a longer number
+# nor an angle ("radius is 90\u00b0").
+_UNITLESS_END = rf"(?![\d\u00b0\u00ba]|[.,]\d|\s*(?:{LENGTH_UNIT}|[\u00b0\u00ba]|deg))"
 # A unitless number directly after an explicit curve-element label is that element
 # in the deed's distance unit; an unlabelled unitless number is never a length.
 _UNITLESS_LABELLED_LENGTH = re.compile(
     r"\b(?:(?P<arc>arc\s+(?:length|distance)|length\s+of\s+(?:(?:the|said)\s+)?arc)"
     r"|(?P<chord>chord\s+(?:length|distance))|(?P<radius>radius))"
     rf"(?:\s+(?:of|is|equal\s+to))?\s*[:=]?\s*(?P<value>{LENGTH_NUMBER})"
-    rf"(?![\d\u00b0\u00ba]|[.,]\d|\s*(?:{LENGTH_UNIT}|[\u00b0\u00ba]|deg))",
+    rf"{_UNITLESS_END}",
     re.IGNORECASE,
 )
 _LABEL_WINDOW = 64
+# What may stand between a curve-element label and its length.
+_LABEL_END = r"(?:\s+(?:of|is|equal\s+to))?\s*[:=]?\s*$"
 _LENGTH_LABELS = (
     (
         "arc",
         re.compile(
             r"\b(?:arc(?:\s+(?:length|distance))?|length\s+of\s+(?:(?:the|said)\s+)?(?:arc|curve)"
             r"|distance\s+along\s+(?:(?:the|said)\s+)?(?:arc|curve)|curve\s+length)"
-            r"(?:\s+(?:of|is))?\s*=?\s*$",
+            rf"{_LABEL_END}",
             re.IGNORECASE,
         ),
     ),
     (
         "chord",
-        re.compile(
-            r"\b(?:long\s+)?chord(?:\s+(?:length|distance))?(?:\s+(?:of|is))?\s*=?\s*$",
-            re.IGNORECASE,
-        ),
+        re.compile(rf"\b(?:long\s+)?chord(?:\s+(?:length|distance))?{_LABEL_END}", re.IGNORECASE),
     ),
     (
         "tangent",
-        re.compile(
-            r"\btangent(?:\s+(?:length|distance))?(?:\s+(?:of|is))?\s*=?\s*$", re.IGNORECASE
-        ),
+        re.compile(rf"\btangent(?:\s+(?:length|distance))?{_LABEL_END}", re.IGNORECASE),
     ),
     (
         "radius",
-        re.compile(
-            r"\bradius(?:\s+(?:length|distance))?(?:\s+(?:of|is|equal\s+to))?\s*=?\s*$",
-            re.IGNORECASE,
-        ),
+        re.compile(rf"\bradius(?:\s+(?:length|distance))?{_LABEL_END}", re.IGNORECASE),
     ),
     ("course", re.compile(r"\b(?:distance|length)(?:\s+(?:of|is))?\s*$", re.IGNORECASE)),
 )
@@ -638,7 +635,8 @@ def extract_curve_info(text: str, distance_unit: str = "feet") -> dict[str, floa
 
     # "radius of", "radius is", "radius equal to", "radius = " and "radius: ".
     radius_match = re.search(
-        rf"radius(?:\s+(?:of|is|equal\s+to))?\s*[:=]?\s*({LENGTH_NUMBER})\s*({LENGTH_UNIT})?",
+        rf"radius(?:\s+(?:of|is|equal\s+to))?\s*[:=]?\s*({LENGTH_NUMBER})"
+        rf"(?:\s*({LENGTH_UNIT})|{_UNITLESS_END})",
         text,
         re.IGNORECASE,
     )
