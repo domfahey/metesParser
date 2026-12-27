@@ -31,6 +31,19 @@ _AMBIGUOUS = [
         "thence N 10°00' E 2 chains and 3 chains to a stake",
         "course length ambiguous: 2 chains, 3 chains",
     ),
+    # feet and foot are one unit: two such lengths are never summed.
+    (
+        "thence N 10°00' E 100.00 foot and 50.00 feet to a pin",
+        "course length ambiguous: 100.00 foot, 50.00 feet",
+    ),
+]
+
+# "ft" is the same unit as feet/foot. Description-level extraction normalizes "ft"
+# to "feet" first, so only the ambiguity (not its exact wording) is asserted here.
+_FOOT_SPELLING_PAIRS = [
+    "thence N 10°00' E 100.00 feet and 50.00 ft to a pin",
+    "thence N 10°00' E 100.00 ft and 50.00 feet to a pin",
+    "thence N 10°00' E 100.00 ft and 50.00 foot to a pin",
 ]
 
 _RESOLVED = [
@@ -74,6 +87,7 @@ _RESOLVED = [
     ("thence N 10°00' E 2 chains 20 links to a stake", 145.2),
     ("thence N 10°00' E 1 chain and 25 links and 10 links to a stake", 89.1),
     ("thence N 10°00' E 2 rods and 3 links to a stake", 34.98),
+    ("thence N 10°00' E 100 feet and 6 inches to a stake", 100.5),
 ]
 
 _CLOSE = (
@@ -110,6 +124,20 @@ def test_non_strict_extraction_skips_an_ambiguous_course_length(text, note):
 @pytest.mark.parametrize(("text", "note"), _AMBIGUOUS)
 def test_extract_distance_never_chooses_one_of_several_course_lengths(text, note):
     assert extract_distance(text) == (0.0, "feet")
+
+
+@pytest.mark.parametrize("text", _FOOT_SPELLING_PAIRS)
+def test_equivalent_foot_spellings_are_two_course_lengths_never_a_sum(text):
+    with pytest.raises(ValueError, match="course length ambiguous"):
+        extract_single_call(text, 1)
+    assert extract_distance(text) == (0.0, "feet")
+    with pytest.raises(ValueError, match="course length ambiguous"):
+        extract_calls(_description(text), strict=True)
+    skipped: list = []
+    calls, _ = extract_calls(_description(text), strict=False, skipped_courses=skipped)
+    assert [skip.course for skip in skipped] == [1]
+    assert "course length ambiguous" in skipped[0].error
+    assert [call.course for call in calls] == [2, 3, 4]
 
 
 @pytest.mark.parametrize(("text", "expected_ft"), _RESOLVED)
