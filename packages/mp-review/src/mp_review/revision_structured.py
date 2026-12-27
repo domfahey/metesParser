@@ -533,7 +533,8 @@ def _prepare_calls(
             output.append(prepared)
             if not prepared.removed:
                 previous.append(prepared)
-                if chain_valid:
+                # A tie-in is off the boundary chain: skipped, not a break.
+                if chain_valid and prepared.role != "tie_in":
                     if prepared.role != "boundary" or prepared.call is None:
                         chain_valid = False
                         running_tangent = None

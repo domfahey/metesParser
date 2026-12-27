@@ -546,6 +546,28 @@ def test_inherited_orientation_requires_adjacent_supported_call(bundle):
     assert import_revision(bundle, data).state == "draft"
 
 
+def test_leading_tie_in_does_not_block_later_tangent_inheritance(bundle):
+    data = added(bundle)
+    data["edits"][1]["structured_input"].update(orientation="inherited_tangent", bearing_value="")
+    tie = structured_line(bearing="45", distance="17")
+    tie["role"] = "tie_in"
+    data["tracts"][0]["call_order"].insert(0, "tie")
+    data["edits"].append(
+        {
+            "call_id": "tie",
+            "occurrence_id": "occ-one",
+            "tract_id": "parcel-one",
+            "document_id": "doc-one",
+            "action": "add",
+            "structured_input": tie,
+        }
+    )
+    prepared = import_revision(bundle, data)
+    assert prepared.state == "parsed", prepared.errors
+    inserted = next(c for c in prepared.prepared_calls if c.id == "inserted-east")
+    assert inserted.call.bearing_azimuth_deg_from_north == 0
+
+
 def test_selector_flags_and_unsupported_inputs_remain_exact_drafts(bundle, tmp_path):
     data = added(bundle)
     raw = data["edits"][1]["structured_input"]
