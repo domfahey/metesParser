@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from typing import NamedTuple
 
+from mp_bearing import QUADRANT_PATTERN
+
+from .dms_forms import _BEARING_SHAPE, PACKED_DMS_PATTERN
 from .numbers import COMMA_NUMBER, parse_comma_number
 from .units import LENGTH_UNIT, NUMERIC_DASHES, VULGAR_FRACTIONS
 
@@ -98,11 +102,35 @@ def _read_angle(text: str, start: int) -> _Angle | None:
 
 
 # --- Labels ------------------------------------------------------------------------
-_DELTA_NAME = r"(?<!\w)(?:delta(?!\w)(?:\s+angle\b)?|central\s+angle\b)"
-_LINK = r"(?:\s*+(?:of|is|equal\s+to)\b)?\s*+(?:[:=]\s*+)?"
-_DELTA_LABEL = re.compile(rf"{_DELTA_NAME}{_LINK}", re.IGNORECASE)
+# The label may repeat its name in parentheses ("central angle (delta) of") and join its
+# value in words ("which measures", "is equal to"), with ":" or "=", or with nothing.
+_DELTA_NAME = (
+    r"(?<!\w)(?:deltas?(?!\w)(?:[\s-]+angles?\b)?|[\u0394\u2206](?![A-Za-z])(?:[\s-]*angles?\b)?"
+    r"|(?:central|included)[\s-]+angles?\b|angle\s+at\s+(?:(?:the|its)\s+)?cent(?:er|re)\b)"
+)
+_LINK = (
+    r"(?:[\s,]*+(?:of\s+(?:the|said)\s+curve|thereof|which|that|of|is|was|being"
+    r"|equal(?:s|l?ing)?|to|measur(?:es|ed|ing))\b){0,5}\s*+(?:[:=]\s*+)?(?:\(\s*+)?"
+)
+_DELTA_LABEL = re.compile(
+    rf"{_DELTA_NAME}(?:\s*\(\s*(?:{_DELTA_NAME}|[DI])\s*\))?{_LINK}", re.IGNORECASE
+)
 _CURVATURE_LABEL = re.compile(
     rf"(?<!\w)degree\s+of\s+(?:curve|curvature)\b(?:\s*\(\s*D\s*\))?{_LINK}", re.IGNORECASE
+)
+
+# "Delta Township", "DELTA ROAD": a place, not the central angle.
+_PLACE_NAME = re.compile(
+    r"delta\s+(?:(?-i:[A-Z][a-z])|(?:township|twp|county|city|village|road|rd|street|st|avenue"
+    r"|ave|lane|ln|drive|dr|boulevard|blvd|court|ct|subdivision|addition|parcel|tract)\b)",
+    re.IGNORECASE,
+)
+_ANY_DEGREE = re.compile(
+    r"[\u00b0\u00ba\u02da]|(?<![A-Za-z])(?:degrees?\b(?!\s+of\s+curv)|deg\b)", re.IGNORECASE
+)
+# Values that belong to an azimuth or to "D=", never to the central angle.
+_OTHER_VALUE = re.compile(
+    rf"(?<![\w.])(?:azimuth\s+(?:of\s+|is\s+)?|D\s*=\s*){COMMA_NUMBER}\s*{_DEGREE}", re.IGNORECASE
 )
 
 # Two statements of one angle may differ by the rounding of their last written second.
@@ -123,26 +151,55 @@ def _agreed(field: str, value: float | None, angle: _Angle) -> tuple[float | Non
     return value, None
 
 
+def _unread_central_angle(text: str, label: re.Match[str], end: int) -> str | None:
+    """Return the wording of an angle stated after ``label`` but not joined to it.
+
+    Bearings, azimuths and degrees of curvature between ``label`` and ``end`` are not
+    the central angle; any other degree value may be, so it is reported, never read.
+    """
+    if _PLACE_NAME.match(text, label.start()):
+        return None
+    if text[label.end() : label.end() + 1].isdigit():
+        return text[label.start() : label.end() + 12].strip()
+    clause_end = text.find(";", label.end(), end)
+    end = end if clause_end < 0 else clause_end
+    others = [
+        match.span()
+        for pattern in (QUADRANT_PATTERN, PACKED_DMS_PATTERN, _BEARING_SHAPE, _OTHER_VALUE)
+        for match in pattern.finditer(text, label.end(), end)
+    ]
+    for degree in _ANY_DEGREE.finditer(text, label.end(), end):
+        if not any(start <= degree.start() < stop for start, stop in others):
+            return text[label.start() : degree.end()].strip()
+    return None
+
+
 def read_central_angle(text: str) -> tuple[float | None, str | None]:
     """Return the central angle in degrees and an error, at most one of them set.
 
-    Both are None when no central angle is stated.
+    Every labelled central angle is read. One that is malformed, unreadable or in
+    conflict with another is an error; both are None when no central angle is stated.
     """
-    for label in _DELTA_LABEL.finditer(text):
+    labels = list(_DELTA_LABEL.finditer(text))
+    label_starts = sorted(match.start() for match in (*labels, *_CURVATURE_LABEL.finditer(text)))
+    value: float | None = None
+    for label in labels:
         angle = _read_angle(text, label.end())
         if angle is None:
+            following = bisect_left(label_starts, label.end())
+            end = label_starts[following] if following < len(label_starts) else len(text)
+            unread = _unread_central_angle(text, label, end)
+            if unread is not None:
+                return None, f"Malformed curve element (delta_deg): cannot read {unread!r}"
             continue
-        if angle.error is not None:
-            return None, f"Malformed curve element (delta_deg): {angle.error}"
-        return angle.degrees, None
-    return None, None
+        value, error = _agreed("delta_deg", value, angle)
+        if error is not None:
+            return None, error
+    return value, None
 
 
 def read_degree_of_curvature(text: str) -> tuple[float | None, str | None]:
-    """Return the degree of curvature in degrees and an error, as ``read_central_angle``.
-
-    Every labelled value is read; a malformed or conflicting one is an error.
-    """
+    """Return the degree of curvature in degrees and an error, as ``read_central_angle``."""
     value: float | None = None
     for label in _CURVATURE_LABEL.finditer(text):
         angle = _read_angle(text, label.end())
