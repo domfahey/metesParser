@@ -16,7 +16,11 @@ from mp_bearing import (
 )
 from mp_models import RADIUS_CONFLICT_NOTE_PREFIX, ConversionFactors
 
-from .curve_angles import read_central_angle, tighten_labelled_angles
+from .curve_angles import (
+    read_central_angle,
+    read_degree_of_curvature,
+    tighten_labelled_angles,
+)
 from .dms_forms import (
     _CARDINAL_ONLY_PATTERN,
     PACKED_DMS_PATTERN,
@@ -657,27 +661,10 @@ def extract_curve_info(text: str, distance_unit: str = "feet") -> dict[str, floa
         if delta_deg is not None:
             curve_info["delta_deg"] = delta_deg
 
-        # Degree of curvature -> radius conversion
-        doc_match = re.search(
-            r"degree\s+of\s+(?:curve|curvature)\s+(?:of\s+)?"
-            r"(\d+(?:\.\d+)?)(?:\u00b0|(?:\s+)?degrees?)"
-            r"(?:\s*(\d+(?:\.\d+)?)(?:'|\s+minutes?))?"
-            r'(?:\s*(\d+(?:\.\d+)?)(?:"|\s+seconds?))?',
-            text,
-            re.IGNORECASE,
-        )
-        if (
-            doc_match
-            and curve_info.get("radius_ft") is None
-            and not _is_malformed_length_prefix(text, doc_match.start(1))
-        ):
-            doc_deg = float(doc_match.group(1))
-            if doc_match.group(2):
-                doc_deg += float(doc_match.group(2)) / 60.0
-            if doc_match.group(3):
-                doc_deg += float(doc_match.group(3)) / 3600.0
-            if doc_deg > 0:
-                curve_info["radius_ft"] = degree_of_curvature_to_radius(doc_deg)
+    # Always validated, but it gives the radius only when none is stated.
+    curvature_deg, curvature_error = read_degree_of_curvature(text)
+    if curve_info.get("radius_ft") is None and curvature_deg:
+        curve_info["radius_ft"] = degree_of_curvature_to_radius(curvature_deg)
 
     chord_match = _CHORD_PREFIX_PATTERN.search(text)
     if chord_match:
@@ -716,6 +703,7 @@ def extract_curve_info(text: str, distance_unit: str = "feet") -> dict[str, floa
     malformed_error = (
         _malformed_curve_element_error(course_text, _curve_bearing_spans(course_text))
         or delta_error
+        or curvature_error
     )
     if malformed_error is not None:
         curve_info["malformed_element_error"] = malformed_error

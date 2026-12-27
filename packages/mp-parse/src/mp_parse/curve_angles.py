@@ -101,6 +101,26 @@ def _read_angle(text: str, start: int) -> _Angle | None:
 _DELTA_NAME = r"(?<!\w)(?:delta(?!\w)(?:\s+angle\b)?|central\s+angle\b)"
 _LINK = r"(?:\s*+(?:of|is|equal\s+to)\b)?\s*+(?:[:=]\s*+)?"
 _DELTA_LABEL = re.compile(rf"{_DELTA_NAME}{_LINK}", re.IGNORECASE)
+_CURVATURE_LABEL = re.compile(
+    rf"(?<!\w)degree\s+of\s+(?:curve|curvature)\b(?:\s*\(\s*D\s*\))?{_LINK}", re.IGNORECASE
+)
+
+# Two statements of one angle may differ by the rounding of their last written second.
+_SAME_ANGLE_DEG = 1.0 / 3600.0
+
+
+def _agreed(field: str, value: float | None, angle: _Angle) -> tuple[float | None, str | None]:
+    """Return the value ``angle`` shares with an earlier ``value``, or an error."""
+    if angle.error is not None:
+        return None, f"Malformed curve element ({field}): {angle.error}"
+    if value is None:
+        return angle.degrees, None
+    if abs(value - angle.degrees) > _SAME_ANGLE_DEG:
+        return None, (
+            f"Malformed curve element ({field}): conflicting values "
+            f"{value:g}\u00b0 and {angle.degrees:g}\u00b0"
+        )
+    return value, None
 
 
 def read_central_angle(text: str) -> tuple[float | None, str | None]:
@@ -118,11 +138,27 @@ def read_central_angle(text: str) -> tuple[float | None, str | None]:
     return None, None
 
 
+def read_degree_of_curvature(text: str) -> tuple[float | None, str | None]:
+    """Return the degree of curvature in degrees and an error, as ``read_central_angle``.
+
+    Every labelled value is read; a malformed or conflicting one is an error.
+    """
+    value: float | None = None
+    for label in _CURVATURE_LABEL.finditer(text):
+        angle = _read_angle(text, label.end())
+        if angle is not None:
+            value, error = _agreed("degree_of_curvature", value, angle)
+            if error is not None:
+                return None, error
+    return value, None
+
+
 def tighten_labelled_angles(text: str) -> str:
     """Rewrite labelled curve angles as D\u00b0M'S" so no component reads as a length."""
     pieces: list[str] = []
     position = 0
-    for start in sorted(match.end() for match in _DELTA_LABEL.finditer(text)):
+    labels = [m.end() for p in (_DELTA_LABEL, _CURVATURE_LABEL) for m in p.finditer(text)]
+    for start in sorted(labels):
         angle = _read_angle(text, start)
         if angle is None:
             continue

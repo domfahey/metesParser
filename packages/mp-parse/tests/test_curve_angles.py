@@ -133,3 +133,34 @@ def test_text_after_a_central_angle_is_scanned_in_bounded_time(tail):
     started = time.perf_counter()
     extract_curve_info(f"curve to the right, radius of 100 feet, central angle of 45° {tail}")
     assert time.perf_counter() - started < 1.0
+
+
+# --- Degree of curvature -------------------------------------------------------------
+
+
+@pytest.mark.parametrize("radius", ["", "having a radius of 100 feet, "])
+@pytest.mark.parametrize(
+    "curvature",
+    [
+        "degree of curvature of 2°70'",
+        "degree of curvature of 2°30'70\"",
+        "degree of curve 2°70 '",
+        "degree of curvature = 2°70'",
+        # Marked seconds after a comma or "and".
+        "degree of curvature: 2°00', 70″",
+        "degree of curvature of 2°00' and 70″",
+        "degree of curvature of 2°, degree of curvature of 3°",
+    ],
+)
+def test_malformed_degree_of_curvature_blocks_the_course(radius, curvature):
+    _assert_blocked(f"{radius}{curvature}, delta of 20°", "degree_of_curvature")
+
+
+@pytest.mark.parametrize("curvature", ["of 2°30'", ": 2°30'", "= 2 degrees 30 minutes"])
+def test_degree_of_curvature_gives_the_radius_only_when_none_is_stated(curvature):
+    elements = f"degree of curvature {curvature}, delta of 20 degrees"
+    derived = extract_curve_info(CURVE.format(elements=elements))
+    assert derived["radius_ft"] == pytest.approx(5729.578 / 2.5, rel=1e-4)
+    stated = extract_curve_info(CURVE.format(elements=f"radius of 100 feet, {elements}"))
+    assert stated["radius_ft"] == pytest.approx(100.0)
+    assert derived["delta_deg"] == stated["delta_deg"] == pytest.approx(20.0)
