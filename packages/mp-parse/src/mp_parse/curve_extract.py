@@ -59,11 +59,30 @@ LENGTH_NOT_DETERMINED_RULE = (
 CURVE_WORD = r"curv(?:e|ed|ing)"
 CURVE_KEYWORD_PATTERN = re.compile(rf"\b(?:{CURVE_WORD}|spiral|transition)\b", re.IGNORECASE)
 
-CURVE_PATTERN = re.compile(
-    rf"{CURVE_WORD}\s+to\s+the\s+(left|right).*?radius\s+of\s+({LENGTH_NUMBER})\s*({LENGTH_UNIT})?.*?"
-    rf"(?:delta\s+(?:angle\s+)?of\s+)?({COMMA_NUMBER})(?:\u00b0|\s+degrees?)(?:\s*({COMMA_NUMBER})(?:'|\s+minutes?))?(?:\s*({COMMA_NUMBER})(?:\"|\s+seconds?))?",
-    re.IGNORECASE | re.DOTALL,
+_CURVE_TURN = rf"{CURVE_WORD}\s+to\s+the\s+(left|right)"
+_CURVE_RADIUS_AND_ANGLE = (
+    rf"radius\s+of\s+({LENGTH_NUMBER})\s*({LENGTH_UNIT})?.*?"
+    rf"(?:delta\s+(?:angle\s+)?of\s+)?({COMMA_NUMBER})(?:\u00b0|\s+degrees?)(?:\s*({COMMA_NUMBER})(?:'|\s+minutes?))?(?:\s*({COMMA_NUMBER})(?:\"|\s+seconds?))?"
 )
+# Kept for importers only: searching with it backtracks cubically on repeated curve
+# clauses. ``_match_curve_elements`` reads the same elements.
+CURVE_PATTERN = re.compile(rf"{_CURVE_TURN}.*?{_CURVE_RADIUS_AND_ANGLE}", re.IGNORECASE | re.DOTALL)
+_CURVE_TURN_PATTERN = re.compile(_CURVE_TURN, re.IGNORECASE)
+_CURVE_RADIUS_START = re.compile(rf"radius\s+of\s+{LENGTH_NUMBER}", re.IGNORECASE)
+_CURVE_RADIUS_AND_ANGLE_PATTERN = re.compile(_CURVE_RADIUS_AND_ANGLE, re.IGNORECASE | re.DOTALL)
+
+
+def _match_curve_elements(text: str) -> tuple[re.Match[str], re.Match[str]] | None:
+    """Return the direction match and the radius-and-angle match of ``CURVE_PATTERN``.
+
+    The radius must follow the curve's own direction, so an element stated earlier for
+    another curve is never taken. Only the first direction and the first radius after it
+    are tried: if no angle follows that radius, none follows a later one.
+    """
+    turn = _CURVE_TURN_PATTERN.search(text)
+    radius = _CURVE_RADIUS_START.search(text, turn.end()) if turn else None
+    elements = _CURVE_RADIUS_AND_ANGLE_PATTERN.match(text, radius.start()) if radius else None
+    return (turn, elements) if turn and elements else None
 
 
 def _boundary_course_text(call_text: str) -> str:
@@ -605,27 +624,28 @@ def extract_curve_info(text: str, distance_unit: str = "feet") -> dict[str, floa
         if _has_unresolved_decimal_wrap(text):
             return {"malformed_element_error": AMBIGUOUS_DECIMAL_WRAP_ERROR}
 
-    match = CURVE_PATTERN.search(text)
-    if match and (
-        _is_bearing_degree(text, match.start(4))
-        or _is_degree_of_curve(text, match.start(4))
-        or _is_malformed_length_prefix(text, match.start(2))
-        or _is_malformed_length_prefix(text, match.start(4))
+    matched = _match_curve_elements(text)
+    if matched and (
+        _is_bearing_degree(text, matched[1].start(3))
+        or _is_degree_of_curve(text, matched[1].start(3))
+        or _is_malformed_length_prefix(text, matched[1].start(1))
+        or _is_malformed_length_prefix(text, matched[1].start(3))
     ):
         # The first degree value belongs to a bearing (e.g. the chord's), not
         # the central angle; only an explicitly labelled delta may be used.
-        match = None
-    if match:
-        direction = match.group(1).lower()
-        radius_raw = parse_number(match.group(2))
-        radius_unit = normalize_unit_token(match.group(3), distance_unit)
+        matched = None
+    if matched:
+        turn, elements = matched
+        direction = turn.group(1).lower()
+        radius_raw = parse_number(elements.group(1))
+        radius_unit = normalize_unit_token(elements.group(2), distance_unit)
         radius = ConversionFactors.convert_to_feet(radius_raw, radius_unit)
-        delta_deg = parse_comma_number(match.group(4))
+        delta_deg = parse_comma_number(elements.group(3))
 
-        if match.group(5):
-            delta_deg += parse_comma_number(match.group(5)) / 60.0
-        if match.group(6):
-            delta_deg += parse_comma_number(match.group(6)) / 3600.0
+        if elements.group(4):
+            delta_deg += parse_comma_number(elements.group(4)) / 60.0
+        if elements.group(5):
+            delta_deg += parse_comma_number(elements.group(5)) / 3600.0
 
         # Only stated elements are stored; an unstated arc or chord stays None.
         curve_info = {
