@@ -653,7 +653,11 @@ def extract_curve_info(text: str, distance_unit: str = "feet") -> dict[str, floa
     )
     if delta_match and not _is_malformed_length_prefix(text, delta_match.start(1)):
         delta, angle_error = _curve_angle_deg(
-            "delta_deg", *delta_match.group(1, 2, 3), parse_comma_number
+            "delta_deg",
+            delta_match.group(1),
+            delta_match.group(2),
+            delta_match.group(3),
+            parse_comma_number,
         )
         if delta is not None:
             curve_info["delta_deg"] = delta
@@ -673,7 +677,11 @@ def extract_curve_info(text: str, distance_unit: str = "feet") -> dict[str, floa
         and not _is_malformed_length_prefix(text, doc_match.start(1))
     ):
         doc_deg, doc_error = _curve_angle_deg(
-            "degree_of_curvature", *doc_match.group(1, 2, 3), float
+            "degree_of_curvature",
+            doc_match.group(1),
+            doc_match.group(2),
+            doc_match.group(3),
+            float,
         )
         angle_error = angle_error or doc_error
         if doc_deg is not None and doc_deg > 0:
