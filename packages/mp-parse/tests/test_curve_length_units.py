@@ -317,3 +317,36 @@ def test_valid_degree_of_curvature_never_overrides_a_stated_radius():
     assert call is not None
     assert call.radius_ft == pytest.approx(100.0)
     assert call.delta_deg == pytest.approx(20.0)
+
+
+EXPLICIT_CENTRAL_ANGLES = [
+    "central angle: 90°",
+    "central angle = 90°",
+    "central angle is 90°",
+    "central angle equal to 90°",
+    "delta = 90°",
+    "delta: 90°",
+    "delta is 90°",
+    "delta angle = 90°",
+    "delta angle of 90 degrees",
+]
+
+
+@pytest.mark.parametrize("angle", EXPLICIT_CENTRAL_ANGLES)
+def test_labelled_central_angle_contradicting_radius_and_arc_fails_consistency(angle):
+    call = extract_single_call(
+        "thence N 0°00'00\" E along a curve to the right having a radius of 100 feet, "
+        f"{angle}, an arc length of 50 feet to a point",
+        1,
+    )
+    assert call is not None
+    assert call.delta_deg == pytest.approx(90.0)
+    assert not verify_closure([call]).curve_consistency_passed
+
+
+@pytest.mark.parametrize("angle", ["central angle: 45°70'", "delta = 45°30'70\""])
+def test_malformed_labelled_central_angle_variants_fail_closed(angle):
+    with pytest.raises(ValueError, match=r"Malformed curve element \(delta_deg\)"):
+        extract_single_call(
+            f"thence along a curve to the right having a radius of 100 feet, {angle} to a point", 1
+        )
