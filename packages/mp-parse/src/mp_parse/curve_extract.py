@@ -648,7 +648,7 @@ def extract_curve_info(text: str, distance_unit: str = "feet") -> dict[str, floa
         curve_info["radius_ft"] = ConversionFactors.convert_to_feet(radius_raw, radius_unit)
 
     delta_match = re.search(
-        rf"\b(?:delta(?:\s+angle)?|central\s+angle){_ELEMENT_LINK}({COMMA_NUMBER})(?:\u00b0|(?:\s+)?degrees?)"
+        rf"(?:delta|central\s+angle)\s+(?:angle\s+)?(?:of\s+)?({COMMA_NUMBER})(?:\u00b0|(?:\s+)?degrees?)"
         rf"(?:\s*({COMMA_NUMBER})(?:'|\s+minutes?))?"
         rf"(?:\s*({COMMA_NUMBER})(?:\"|\s+seconds?))?",
         text,
