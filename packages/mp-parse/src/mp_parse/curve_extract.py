@@ -39,7 +39,7 @@ from .normalizer import (
     _has_unresolved_decimal_wrap,
     _join_decimal_wraps,
 )
-from .numbers import COMMA_NUMBER
+from .numbers import COMMA_NUMBER, parse_comma_number
 from .units import (
     LENGTH_NUMBER,
     LENGTH_UNIT,
@@ -611,16 +611,32 @@ def extract_curve_info(text: str, distance_unit: str = "feet") -> dict[str, floa
             return {"malformed_element_error": AMBIGUOUS_DECIMAL_WRAP_ERROR}
 
     delta_deg, delta_error = read_central_angle(text)
-    # An unlabelled degree value ("forming a 90\u00b0 angle with ...") is never the
-    # central angle.
     match = CURVE_PATTERN.search(text)
-    if match and not _is_malformed_length_prefix(text, match.start(2)):
+    if match and (
+        _is_bearing_degree(text, match.start(4))
+        or _is_degree_of_curve(text, match.start(4))
+        or _is_malformed_length_prefix(text, match.start(2))
+        or _is_malformed_length_prefix(text, match.start(4))
+    ):
+        # The first degree value belongs to a bearing (e.g. the chord's), not
+        # the central angle; only an explicitly labelled delta may be used.
+        match = None
+    if match:
+        direction = match.group(1).lower()
         radius_raw = parse_number(match.group(2))
         radius_unit = normalize_unit_token(match.group(3), distance_unit)
+        radius = ConversionFactors.convert_to_feet(radius_raw, radius_unit)
+        if delta_deg is None and delta_error is None:
+            delta_deg = parse_comma_number(match.group(4))
+            if match.group(5):
+                delta_deg += parse_comma_number(match.group(5)) / 60.0
+            if match.group(6):
+                delta_deg += parse_comma_number(match.group(6)) / 3600.0
+
         # Only stated elements are stored; an unstated arc or chord stays None.
         curve_info = {
-            "direction": match.group(1).lower(),
-            "radius_ft": ConversionFactors.convert_to_feet(radius_raw, radius_unit),
+            "direction": direction,
+            "radius_ft": radius,
             "delta_deg": delta_deg,
         }
 
