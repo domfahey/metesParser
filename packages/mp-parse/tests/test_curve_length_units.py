@@ -7,6 +7,7 @@ explicit curve-element label is that element in the deed's distance unit; an
 unlabelled unitless number is never read as a length.
 """
 
+import math
 import time
 
 import pytest
@@ -435,3 +436,92 @@ def test_spaced_unicode_fraction_radius_is_read_whole(value):
         f"thence along a curve to the right, radius is {value}, arc length of 50 feet to a point"
     )
     assert info["radius_ft"] == pytest.approx(100.5)
+
+
+SPACED_INVALID_ANGLES = [
+    "having a radius of 100 feet, delta of 90°70 '",
+    "having a radius of 100 feet, central angle of 45°30'70 \"",
+    "having a radius of 100 feet, central angle of 45 ° 30 ' 70 \"",
+    "having a radius of 100 feet, central angle of 45°70′",
+    "having a radius of 100 feet, central angle of 45 degrees, 70 minutes",
+    "having a radius of 100 feet, central angle of 45 degrees and 70 minutes",
+    "having a radius of 100 feet, central angle of 45 degrees 30 minutes, and 70 seconds",
+    "radius is 90 feet, delta: 90°70 '",
+    "degree of curvature: 2°70 ', delta of 20°",
+    "degree of curvature of 2°30'70 \", delta of 20°",
+    # A component with no mark is neither dropped nor guessed.
+    "having a radius of 100 feet, central angle of 45°30",
+    "having a radius of 100 feet, central angle of 45° 30' 15",
+]
+
+
+@pytest.mark.parametrize("elements", SPACED_INVALID_ANGLES)
+def test_unreadable_angle_component_is_never_dropped(elements):
+    course = f"thence along a curve to the right, {elements}, to a point"
+    with pytest.raises(ValueError, match="Malformed curve element"):
+        extract_single_call(course, 1)
+
+    skipped = []
+    calls, _ = extract_calls(
+        f"BEGINNING at a pin; thence N 0° E 100 feet; {course}; "
+        "thence S 0° W 100 feet to the point of beginning.",
+        strict=False,
+        skipped_courses=skipped,
+    )
+    assert [call.course for call in calls] == [1, 3]
+    assert [skip.course for skip in skipped] == [2]
+    assert "Malformed curve element" in skipped[0].error
+
+
+@pytest.mark.parametrize(
+    "angle",
+    [
+        "45°30'15\"",
+        "45 ° 30 ' 15 \"",
+        "45º30′15″",
+        "45°30’15”",
+        "45 degrees 30 minutes 15 seconds",
+        "45 degrees, 30 minutes, 15 seconds",
+        "45 degrees, 30 minutes and 15 seconds",
+        "45 deg. 30 min. 15 sec.",
+    ],
+)
+def test_every_spelling_of_a_complete_central_angle_is_read_whole(angle):
+    info = extract_curve_info(
+        f"thence along a curve to the right having a radius of 100 feet, central angle of {angle}, "
+        "to a point"
+    )
+    assert "malformed_element_error" not in info
+    assert info["delta_deg"] == pytest.approx(45 + 30 / 60 + 15 / 3600)
+
+
+@pytest.mark.parametrize("length", ["100 feet", "100.50 feet", "100 1/2 feet", "2 chains"])
+def test_length_after_an_angle_is_not_an_angle_component(length):
+    info = extract_curve_info(
+        f"thence along a curve to the right having a radius of 100 feet, delta of 45°30' {length} "
+        "to a point"
+    )
+    assert "malformed_element_error" not in info
+    assert info["delta_deg"] == pytest.approx(45.5)
+
+
+@pytest.mark.parametrize(
+    "angle", ["45°30'", "45°  30 '", "45 degrees 30'", "45 deg. 30 '", "45º30'", "45˚ 30′"]
+)
+def test_central_angle_minutes_are_never_the_course_length(angle):
+    course = f"thence along a curve to the right, radius of 100 feet, central angle of {angle}"
+    stated = extract_single_call(f"{course}, a distance of 50 feet to a point", 1)
+    assert stated is not None
+    assert stated.delta_deg == pytest.approx(45.5)
+    assert stated.distance_ft == pytest.approx(50.0)
+    computed = extract_single_call(f"{course} to a point", 1)
+    assert computed is not None
+    assert computed.distance_ft == pytest.approx(100 * math.radians(45.5))
+    assert ARC_COMPUTED_NOTE in (computed.notes or "")
+
+
+@pytest.mark.parametrize("tail", ["-" * 3000, "a-" * 1500, "a" * 3000, " " * 3000 + "x"])
+def test_text_after_a_central_angle_is_scanned_in_bounded_time(tail):
+    started = time.perf_counter()
+    extract_curve_info(f"curve to the right, radius of 100 feet, central angle of 45° {tail}")
+    assert time.perf_counter() - started < 1.0

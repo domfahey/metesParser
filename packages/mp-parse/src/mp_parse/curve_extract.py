@@ -16,6 +16,13 @@ from mp_bearing import (
 )
 from mp_models import RADIUS_CONFLICT_NOTE_PREFIX, ConversionFactors
 
+from .curve_angles import (
+    DEGREE_OF_CURVATURE_LABEL,
+    DELTA_LABEL,
+    ELEMENT_LINK,
+    curve_angle_deg,
+    tighten_labelled_angles,
+)
 from .dms_forms import (
     _CARDINAL_ONLY_PATTERN,
     PACKED_DMS_PATTERN,
@@ -34,7 +41,7 @@ from .normalizer import (
     _has_unresolved_decimal_wrap,
     _join_decimal_wraps,
 )
-from .numbers import COMMA_NUMBER, parse_comma_number
+from .numbers import COMMA_NUMBER
 from .units import (
     LENGTH_NUMBER,
     LENGTH_UNIT,
@@ -199,8 +206,6 @@ _MALFORMED_CURVE_NUMBER = (
     rf"(?:[-\u2212][ \t]*(?:\d+(?:,\d{{3}})*(?:\.\d+)?|\.\d+|[{VULGAR_FRACTIONS}])"
     rf"|(?:[-\u2212][ \t]*)?(?:\d+(?:\.\d+)?|\.\d+)[eE][+\-\u2212]?\d+)"
 )
-# Between a curve-element label and its value: "of", "is", "equal to", ":" or "=".
-_ELEMENT_LINK = r"(?:\s+(?:of|is|equal\s+to))?(?:\s*[:=]\s*|\s+)"
 _MALFORMED_LABELLED_CURVE_LENGTH = re.compile(
     r"\b(?:"
     r"(?P<arc_length_ft>arc(?:\s+(?:length|distance))?|length\s+of\s+(?:(?:the|said)\s+)?(?:arc|curve)|distance\s+along\s+(?:(?:the|said)\s+)?(?:arc|curve)|curve\s+length)"
@@ -208,7 +213,7 @@ _MALFORMED_LABELLED_CURVE_LENGTH = re.compile(
     r"|(?P<radius_ft>radius(?:\s+(?:length|distance))?)"
     r"|(?P<tangent_length_ft>tangent(?:\s+(?:length|distance))?)"
     r")"
-    rf"{_ELEMENT_LINK}(?P<value>{_MALFORMED_CURVE_NUMBER})(?![A-Za-z0-9])",
+    rf"{ELEMENT_LINK}(?P<value>{_MALFORMED_CURVE_NUMBER})(?![A-Za-z0-9])",
     re.IGNORECASE,
 )
 _MALFORMED_CURVE_ANGLE = re.compile(
@@ -216,7 +221,7 @@ _MALFORMED_CURVE_ANGLE = re.compile(
     r"(?P<delta_deg>delta(?:\s+angle)?|central\s+angle)"
     r"|(?P<degree_of_curvature>degree\s+of\s+(?:curve|curvature))"
     r")"
-    rf"{_ELEMENT_LINK}(?P<value>{_MALFORMED_CURVE_NUMBER})"
+    rf"{ELEMENT_LINK}(?P<value>{_MALFORMED_CURVE_NUMBER})"
     r"(?=\s*(?:[\u00b0\u00ba]|degrees?\b|deg\b\.?)|(?![A-Za-z0-9]))",
     re.IGNORECASE,
 )
@@ -225,24 +230,6 @@ _SCI_DEGREE_ANGLE = re.compile(
     r"\s*(?:[\u00b0\u00ba]|degrees?\b)",
     re.IGNORECASE,
 )
-
-
-def _curve_angle_deg(
-    field: str,
-    degrees: str,
-    minutes: str | None,
-    seconds: str | None,
-    parse: Callable[[str], float],
-) -> tuple[float | None, str | None]:
-    """Return a stated curve angle in decimal degrees, or an error for minutes/seconds >= 60."""
-    value = parse(degrees)
-    for part, divisor in ((minutes, 60.0), (seconds, 3600.0)):
-        if part:
-            component = parse(part)
-            if not 0 <= component < 60:
-                return None, f"Malformed curve element ({field}): {part!r} is not below 60"
-            value += component / divisor
-    return value, None
 
 
 def _curve_bearing_spans(text: str) -> list[tuple[int, int]]:
@@ -307,7 +294,7 @@ def _curve_lengths(call_text: str, distance_unit: str = "feet") -> tuple[str, li
     radius label (``_UNITLESS_LABELLED_LENGTH``) is that element in
     ``distance_unit``.
     """
-    text = _normalize_bearing_forms(_boundary_course_text(call_text))
+    text = tighten_labelled_angles(_normalize_bearing_forms(_boundary_course_text(call_text)))
     bearings = _curve_bearing_spans(text)
     clause_roles = _clause_roles(text)
     element_starts = set()
@@ -649,41 +636,16 @@ def extract_curve_info(text: str, distance_unit: str = "feet") -> dict[str, floa
         radius_unit = normalize_unit_token(radius_match.group(2), distance_unit)
         curve_info["radius_ft"] = ConversionFactors.convert_to_feet(radius_raw, radius_unit)
 
-    delta_match = re.search(
-        rf"\b(?:delta(?:\s+angle)?|central\s+angle){_ELEMENT_LINK}({COMMA_NUMBER})(?:\u00b0|(?:\s+)?degrees?)"
-        rf"(?:\s*({COMMA_NUMBER})(?:'|\s+minutes?))?"
-        rf"(?:\s*({COMMA_NUMBER})(?:\"|\s+seconds?))?",
-        text,
-        re.IGNORECASE,
-    )
-    if delta_match and not _is_malformed_length_prefix(text, delta_match.start(1)):
-        delta, angle_error = _curve_angle_deg(
-            "delta_deg",
-            delta_match.group(1),
-            delta_match.group(2),
-            delta_match.group(3),
-            parse_comma_number,
-        )
+    delta_match = DELTA_LABEL.search(text)
+    if delta_match and not _is_malformed_length_prefix(text, delta_match.end()):
+        delta, angle_error = curve_angle_deg("delta_deg", text, delta_match.end())
         if delta is not None:
             curve_info["delta_deg"] = delta
 
     # Degree of curvature: always validated; converted only when no radius is stated.
-    doc_match = re.search(
-        rf"\bdegree\s+of\s+(?:curve|curvature){_ELEMENT_LINK}"
-        r"(\d+(?:\.\d+)?)(?:\u00b0|(?:\s+)?degrees?)"
-        r"(?:\s*(\d+(?:\.\d+)?)(?:'|\s+minutes?))?"
-        r'(?:\s*(\d+(?:\.\d+)?)(?:"|\s+seconds?))?',
-        text,
-        re.IGNORECASE,
-    )
-    if doc_match and not _is_malformed_length_prefix(text, doc_match.start(1)):
-        doc_deg, doc_error = _curve_angle_deg(
-            "degree_of_curvature",
-            doc_match.group(1),
-            doc_match.group(2),
-            doc_match.group(3),
-            float,
-        )
+    doc_match = DEGREE_OF_CURVATURE_LABEL.search(text)
+    if doc_match and not _is_malformed_length_prefix(text, doc_match.end()):
+        doc_deg, doc_error = curve_angle_deg("degree_of_curvature", text, doc_match.end())
         angle_error = angle_error or doc_error
         if curve_info.get("radius_ft") is None and doc_deg is not None and doc_deg > 0:
             curve_info["radius_ft"] = degree_of_curvature_to_radius(doc_deg)
