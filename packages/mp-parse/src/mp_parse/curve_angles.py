@@ -1,0 +1,132 @@
+"""Stated curve angles: every one is read whole or reported as an error."""
+
+from __future__ import annotations
+
+import re
+from typing import NamedTuple
+
+from .numbers import COMMA_NUMBER, parse_comma_number
+from .units import LENGTH_UNIT, NUMERIC_DASHES, VULGAR_FRACTIONS
+
+# --- One angle: degrees, then optional minutes and seconds in marks or words ---------
+_DEGREE = r"(?:[\u00b0\u00ba\u02da]|degrees?\b|deg\b\.?)"
+_MINUTE_MARK = r"(?:'(?!')|\u2019(?!\u2019)|\u2032(?!\u2032))"
+_MINUTE_WORD = r"(?:minutes?\b|min\b\.?)"
+_SECOND = r"(?:\"|\u201d|\u2033|''|\u2019\u2019|\u2032\u2032|seconds?\b|sec\b\.?)"
+_COMPONENT = r"(\d+(?:,\d+)*(?:\.\d+)?)(?![\d.,]*\d)"
+_DASH = rf"[{NUMERIC_DASHES}\u2212]"
+_JOINER = rf"\s*+(?:(?:,|{_DASH})\s*+)?(?:(?:and\b|&)\s*+)?"
+
+_ANGLE_DEGREES = re.compile(rf"({COMMA_NUMBER})\s*+{_DEGREE}", re.IGNORECASE)
+# A foot mark after a comma or "and" may be a length ("45\u00b0, 100' to a pin"), so
+# marked minutes follow the degrees directly or after a dash.
+_ANGLE_MINUTES = re.compile(
+    rf"\s*+(?:{_DASH}\s*+)?{_COMPONENT}\s*+{_MINUTE_MARK}|{_JOINER}{_COMPONENT}\s*+{_MINUTE_WORD}",
+    re.IGNORECASE,
+)
+_ANGLE_SECONDS = re.compile(rf"{_JOINER}{_COMPONENT}\s*+{_SECOND}", re.IGNORECASE)
+# With no minutes, seconds must follow directly: '90\u00b0, 6" pipe' may be inches.
+_ADJACENT_SECONDS = re.compile(rf"\s*+{_COMPONENT}\s*+{_SECOND}", re.IGNORECASE)
+
+# What follows a read angle is never another part of it: a component behind any other
+# punctuation, a number that is no length, worded minutes or seconds, or a second angle.
+_SEPARATOR = r"[^\w;]{0,8}(?:(?:and|also|or|plus|with)\b[^\w;]{0,8}){0,2}"
+_ANY_NUMBER = rf"\d[\d.,/\u2044\s{VULGAR_FRACTIONS}]{{0,12}}"
+_SECOND_ANGLE = rf"{_SEPARATOR}{_ANY_NUMBER}{_DEGREE}"
+_REST_NUMBER = rf"\d[\d.,]*+(?:(?:\s*-\s*|\s+)\d+[/\u2044]\d+|\s*[{VULGAR_FRACTIONS}])?+\s*"
+_WORDED_PART = (
+    rf"{_JOINER}[^\s,;-]{{1,20}}(?:[\s-]{{1,3}}[^\s,;-]{{1,20}})?"
+    r"\s{0,3}(?:minutes?|min|seconds)\b"
+)
+_UNREAD_SECONDS = rf"{_SEPARATOR}{_ANY_NUMBER}{_SECOND}"
+# Before any minutes are read, a foot mark is a minute mark: only a unit word makes a
+# length, and one or two whole digits after punctuation may be either, so they block.
+_UNREAD_AFTER_DEGREES = re.compile(
+    rf"\d|\s+(?!{_REST_NUMBER}(?!['\u2032]){LENGTH_UNIT})\d|{_WORDED_PART}|{_UNREAD_SECONDS}"
+    rf"|{_SEPARATOR}\d{{1,2}}\s*(?:{_MINUTE_MARK}|{_MINUTE_WORD})|{_SECOND_ANGLE}",
+    re.IGNORECASE,
+)
+_UNREAD_AFTER_MINUTES = re.compile(
+    rf"\d|\s+(?!{_REST_NUMBER}{LENGTH_UNIT})\d|{_WORDED_PART}|{_UNREAD_SECONDS}|{_SECOND_ANGLE}",
+    re.IGNORECASE,
+)
+_UNREAD_AFTER_SECONDS = re.compile(_SECOND_ANGLE, re.IGNORECASE)
+
+
+class _Angle(NamedTuple):
+    """One angle as written: its components, where it ends, and why it is unusable."""
+
+    parts: tuple[str, str | None, str | None]
+    end: int
+    error: str | None
+
+    @property
+    def degrees(self) -> float:
+        return sum(
+            parse_comma_number(part) / divisor
+            for part, divisor in zip(self.parts, (1.0, 60.0, 3600.0), strict=True)
+            if part
+        )
+
+
+def _read_angle(text: str, start: int) -> _Angle | None:
+    """Read the angle that starts exactly at ``start``, or None when none does."""
+    degrees = _ANGLE_DEGREES.match(text, start)
+    if degrees is None:
+        return None
+    end = degrees.end()
+    unread = _UNREAD_AFTER_DEGREES
+    minutes = seconds = None
+    match = _ANGLE_MINUTES.match(text, end)
+    if match:
+        minutes, end, unread = match.group(1) or match.group(2), match.end(), _UNREAD_AFTER_MINUTES
+    match = (_ANGLE_SECONDS if minutes else _ADJACENT_SECONDS).match(text, end)
+    if match:
+        seconds, end, unread = match.group(1), match.end(), _UNREAD_AFTER_SECONDS
+    error = next(
+        (
+            f"{part!r} is not below 60"
+            for part in (minutes, seconds)
+            if part and parse_comma_number(part) >= 60
+        ),
+        None,
+    )
+    rest = unread.match(text, end)
+    if error is None and rest:
+        error = f"cannot read all of {text[start : rest.end()].strip()!r}"
+    return _Angle((degrees.group(1), minutes, seconds), end, error)
+
+
+# --- Labels ------------------------------------------------------------------------
+_DELTA_NAME = r"(?<!\w)(?:delta(?!\w)(?:\s+angle\b)?|central\s+angle\b)"
+_LINK = r"(?:\s*+(?:of|is|equal\s+to)\b)?\s*+(?:[:=]\s*+)?"
+_DELTA_LABEL = re.compile(rf"{_DELTA_NAME}{_LINK}", re.IGNORECASE)
+
+
+def read_central_angle(text: str) -> tuple[float | None, str | None]:
+    """Return the central angle in degrees and an error, at most one of them set.
+
+    Both are None when no central angle is stated.
+    """
+    for label in _DELTA_LABEL.finditer(text):
+        angle = _read_angle(text, label.end())
+        if angle is None:
+            continue
+        if angle.error is not None:
+            return None, f"Malformed curve element (delta_deg): {angle.error}"
+        return angle.degrees, None
+    return None, None
+
+
+def tighten_labelled_angles(text: str) -> str:
+    """Rewrite labelled curve angles as D\u00b0M'S" so no component reads as a length."""
+    pieces: list[str] = []
+    position = 0
+    for start in sorted(match.end() for match in _DELTA_LABEL.finditer(text)):
+        angle = _read_angle(text, start)
+        if angle is None:
+            continue
+        marks = zip(angle.parts, "\u00b0'\"", strict=True)
+        pieces += [text[position:start], *(f"{part}{mark}" for part, mark in marks if part)]
+        position = angle.end
+    return "".join(pieces) + text[position:]
