@@ -18,6 +18,7 @@ from urllib.parse import urlencode
 from urllib.request import urlopen
 
 from .overlays import MAX_IMPORT_BYTES, import_overlay
+from .source_handoff import _json_object
 
 SERVICE = "https://services2.arcgis.com/XVOqAjTOJ5P6ngMu/arcgis/rest/services/Parcels_Composite_NJ_WM/FeatureServer/0"
 FIELDS = ("OBJECTID", "PAMS_PIN", "PCL_MUN", "PCLBLOCK", "PCLLOT", "PCLQCODE", "PCLLASTUPD")
@@ -71,7 +72,8 @@ def fetch_njgin(
             retained_size += len(raw)
             if retained_size > MAX_IMPORT_BYTES:
                 raise ValueError("Provider response exceeds import limit")
-            value = json.loads(raw)
+            # Duplicate keys are refused: the retained bytes must mean one thing.
+            value = json.loads(raw, object_pairs_hook=_json_object)
             if not isinstance(value, dict) or "error" in value:
                 raise ValueError("Provider returned an error or malformed response")
         except (OSError, ValueError, TimeoutError) as exc:
@@ -162,7 +164,10 @@ def fetch_njgin(
             if (
                 type(object_id) is not int
                 or object_id not in chunk
-                or any(str(properties.get(key)) != value for key, value in selectors.items())
+                or any(
+                    type(properties.get(key)) is not str or properties.get(key) != value
+                    for key, value in selectors.items()
+                )
             ):
                 raise ValueError("Provider returned a different parcel identifier/municipality")
             seen.append(object_id)
@@ -204,11 +209,14 @@ def fetch_njgin(
             raw, input_format="geojson", target_crs=target_crs, filename="njgin-selected.geojson"
         )
         date = selected["properties"].get("PCLLASTUPD")
-        source_date = (
-            datetime.fromtimestamp(date / 1000, UTC).isoformat()
-            if isinstance(date, (int, float))
-            else None
-        )
+        source_date = None
+        if date is not None:
+            try:
+                if type(date) not in (int, float):
+                    raise TypeError
+                source_date = datetime.fromtimestamp(date / 1000, UTC).isoformat()
+            except (TypeError, ValueError, OverflowError, OSError):
+                raise ValueError("Provider returned an invalid PCLLASTUPD timestamp") from None
         source = imported.source.model_copy(
             update={
                 "url": SERVICE,
