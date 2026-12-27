@@ -183,6 +183,8 @@ function resolveCircularArc(call) {
     if (radialImplied === null) throw Error("Non-tangent curve requires chord_bearing or radial_bearing.");
     startTangent = radialImplied;
     chordMoveAz = mod(startTangent + sign * sweepDeg / 2.0);
+    // As in mp_verify.traverse._direction_conflict, a radial-derived chord is checked too.
+    if (courseAz === null && call.direction_text && cardinalConflictsBearing(call.direction_text, chordMoveAz)) throw Error("Incomplete or conflicting curve cardinal direction.");
   } else {
     if (courseAz === null) throw Error("Complete finite bearings and positive distances are required.");
     startTangent = mod(courseAz);

@@ -1818,3 +1818,27 @@ def test_sweep_uncertainty_does_not_widen_browser_tangent_radial_tolerance(
     payload = {"calculation": _canonical_calculation(), "calls": [{"id": "c1", "call": curve}]}
     throws = _run_js_throws("math.calculateScenario(input.calculation, input.calls)", payload)
     assert throws is rejected
+
+
+@pytest.mark.parametrize(
+    ("direction", "rejected"), [("southwesterly", True), ("northeasterly", False)]
+)
+def test_browser_checks_cardinal_direction_against_a_radial_derived_chord(
+    direction: str, rejected: bool
+) -> None:
+    # Non-tangent right curve, radial east, 90 degree sweep: the chord runs northeast.
+    call = DeedCall(
+        course=1,
+        direction_text=direction,
+        distance_ft=50.0 * math.pi / 2.0,
+        curve_dir="right",
+        radius_ft=50.0,
+        delta_deg=90.0,
+        non_tangent=True,
+        radial_bearing="N 90°00'00\" E",
+    )
+    python_rejects = any("indefinite" in w for w in verify_closure([call]).warnings)
+    assert python_rejects is rejected
+    payload = {"calculation": _canonical_calculation(), "calls": _wrap_calls([call])}
+    throws = _run_js_throws("math.calculateScenario(input.calculation, input.calls)", payload)
+    assert throws is rejected
