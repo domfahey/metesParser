@@ -196,6 +196,7 @@ def test_text_after_a_central_angle_is_scanned_in_bounded_time(tail):
         "degree of curvature per schedule 2°00'",
         "degree of curve, as shown on said plat, of 2°",
         "degree of curvature of 2",
+        "degree\u2011of\u2011curvature of 2°70'",
     ],
 )
 def test_malformed_degree_of_curvature_blocks_the_course(radius, curvature):
@@ -258,6 +259,13 @@ PARCEL = (
     "angle",
     [
         "delta-angle of 45°",
+        "central\u2011angle of 45°",
+        "delta\u2011angle of 45°",
+        "included\u2010angle of 45°",
+        "central\u2013angle of 45°",
+        "central\u00ad angle of 45°",
+        "central\u00a0angle of 45°",
+        "angle\u2011at\u2011the\u2011center of 45°",
         "∆45°",
         "Δ 45°",
         "Δ: 45°",
@@ -289,6 +297,11 @@ def test_explicit_central_angle_is_read_and_its_contradiction_fails(angle):
         "central angle per bearing schedule 45°",
         "delta per bearing schedule 45°",
         "DELTA PER SCHEDULE 45°",
+        "Delta Per Bearing Schedule 45°",
+        "Delta Per Plat Tract Table 45°",
+        "Delta As Shown On County Road Plat 45°",
+        "Delta Shown 45°",
+        "central\u2011angle per bearing schedule 45°",
         "central angle, as shown on said plat, of 45°",
         "central angle of 45 ½°",
         "central angle of forty-five degrees",
@@ -339,6 +352,8 @@ def test_consistent_central_angle_verifies(angle):
         "a central angle as shown on said plat; forming a 90° angle with Main Street",
         "through Delta Township, forming a 90° angle with Main Street",
         "along DELTA ROAD, forming a 90° angle with Main Street",
+        "along Delta Ridge Road, forming a 90° angle with Main Street",
+        "through the City of Delta, County of Delta, forming a 90° angle with Main Street",
     ],
 )
 def test_other_angles_are_not_an_unread_central_angle(clause):
