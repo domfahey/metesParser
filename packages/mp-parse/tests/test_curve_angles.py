@@ -364,12 +364,121 @@ def test_other_angles_are_not_an_unread_central_angle(clause):
     assert "malformed_element_error" not in info
 
 
+# --- Which curve the direction and radius belong to -----------------------------------
+
+
+@pytest.mark.parametrize(
+    "wording",
+    [
+        "turning to the right, along a curve to the left having a radius of 90 feet",
+        "leaving a curve having a radius of 45 feet, along a curve to the left having a radius "
+        "of 90 feet",
+        "along a curve to the right having a radius of 45 feet",
+        "leaving a curve having a radius of 90 feet, along a curve to the right having a radius "
+        "of 45 feet",
+        "leaving a curve to the right having a radius of 90 feet, along a curve to the left",
+        "from a curve having a radius of 90 feet, along a curve to the right having a radius of "
+        "45 feet",
+        "departing from said curve having a radius of 90 feet and running along a curve to the "
+        "right having a radius of 45 feet",
+    ],
+)
+def test_wrong_curve_is_never_replaced_by_an_unrelated_element(wording):
+    parcel = PARCEL.format(angle="central angle of 90°").replace(
+        "along a curve to the right having a radius of 90 feet", wording
+    )
+    assert wording in parcel
+    calls, _ = extract_calls(parcel, strict=False, skipped_courses=[])
+    assert not verify_closure(calls).is_fully_verified()
+
+
+@pytest.mark.parametrize(
+    ("wording", "direction", "radius"),
+    [
+        ("turning to the right, along a curve to the left, radius of 45 feet", "left", 45.0),
+        (
+            "leaving a curve having a radius of 90 feet, along a curve to the right having a "
+            "radius of 45 feet",
+            "right",
+            45.0,
+        ),
+        (
+            "leaving a curve to the left having a radius of 90 feet, along a curve to the right "
+            "having a radius of 45 feet",
+            "right",
+            45.0,
+        ),
+        (
+            "from a curve to the left having a radius of 90 feet, curving to the right with a "
+            "radius of 45 feet",
+            "right",
+            45.0,
+        ),
+        # The curve left behind lends the course nothing.
+        ("leaving a curve having a radius of 90 feet, along a curve to the right", "right", None),
+        ("leaving a curve having a radius of 90 feet, along the curve to the right", "right", None),
+        # "the curve" after "from" is the curve already described.
+        (
+            "from the beginning of a curve to the right having a radius of 45 feet, along the "
+            "curve to the right",
+            "right",
+            45.0,
+        ),
+        # The radius may come before the direction.
+        ("having a radius of 45 feet, along a curve to the right", "right", 45.0),
+        ("leaving said road, along a curve to the right, radius of 45 feet", "right", 45.0),
+        # The curve the course ends on is the next course's.
+        (
+            "along a curve to the right having a radius of 45 feet to the beginning of a curve "
+            "to the left having a radius of 90 feet",
+            "right",
+            45.0,
+        ),
+        (
+            "with a radius of 45 feet along a curve to the right to the beginning of a curve "
+            "to the left having a radius of 90 feet",
+            "right",
+            45.0,
+        ),
+        (
+            "along a curve turning to the left with a radius of 45 feet to the point of a curve "
+            "to the right",
+            "left",
+            45.0,
+        ),
+        # The only stated direction or radius is still read.
+        ("from the beginning of a curve to the right, radius of 45 feet", "right", 45.0),
+        ("along a curve, turning towards the left, radius of 45 feet", "left", 45.0),
+    ],
+)
+def test_direction_and_radius_come_from_the_curve_being_run(wording, direction, radius):
+    info = extract_curve_info(f"thence {wording}, an arc length of 50 feet to a point")
+    assert info["direction"] == direction
+    assert info.get("radius_ft") == (None if radius is None else pytest.approx(radius))
+    assert info["arc_length_ft"] == pytest.approx(50.0)
+
+
+def test_central_angle_of_the_curve_left_behind_is_not_a_conflict():
+    info = extract_curve_info(
+        "thence leaving a curve having a central angle of 45°, along a curve to the right having "
+        "a radius of 90 feet, a central angle of 90°"
+    )
+    assert "malformed_element_error" not in info
+    assert info["delta_deg"] == pytest.approx(90.0)
+
+
 # --- Repeated curve clauses ----------------------------------------------------------
 
 
 @pytest.mark.parametrize(
     "clause",
-    ["curve to the right radius of 1 feet ", "curve to the right, central angle as shown, "],
+    [
+        "curve to the right radius of 1 feet ",
+        "curve to the right, central angle as shown, ",
+        "leaving a curve ",
+        "leaving a curve radius of 1 feet along a curve to the right ",
+        "to the beginning of a curve to the right ",
+    ],
 )
 def test_repeated_incomplete_curve_clauses_are_read_in_bounded_time(clause):
     started = time.perf_counter()
