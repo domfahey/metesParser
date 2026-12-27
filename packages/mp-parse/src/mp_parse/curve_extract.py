@@ -613,37 +613,26 @@ def extract_curve_info(text: str, distance_unit: str = "feet") -> dict[str, floa
     delta_deg, delta_error = read_central_angle(text)
     # An unlabelled degree value ("forming a 90\u00b0 angle with ...") is never the
     # central angle.
-    match = CURVE_PATTERN.search(text)
-    if match and not _is_malformed_length_prefix(text, match.start(2)):
-        radius_raw = parse_number(match.group(2))
-        radius_unit = normalize_unit_token(match.group(3), distance_unit)
-        # Only stated elements are stored; an unstated arc or chord stays None.
-        curve_info = {
-            "direction": match.group(1).lower(),
-            "radius_ft": ConversionFactors.convert_to_feet(radius_raw, radius_unit),
-            "delta_deg": delta_deg,
-        }
+    if delta_deg is not None:
+        curve_info["delta_deg"] = delta_deg
 
-    else:
-        # "curve to the left", "curving to the right", "turning towards the left"
-        dir_match = re.search(
-            rf"\b(?:{CURVE_WORD}|turning)\s+(?:to|towards?)\s+the\s+(left|right)\b",
-            text,
-            re.IGNORECASE,
-        )
-        if dir_match:
-            curve_info["direction"] = dir_match.group(1).lower()
+    # Each element is searched alone: one pattern spanning them backtracks cubically.
+    # "curve to the left", "curving to the right", "turning towards the left"
+    dir_match = re.search(
+        rf"\b(?:{CURVE_WORD}|turning)\s+(?:to|towards?)\s+the\s+(left|right)\b",
+        text,
+        re.IGNORECASE,
+    )
+    if dir_match:
+        curve_info["direction"] = dir_match.group(1).lower()
 
-        radius_match = re.search(
-            rf"radius\s+(?:of\s+)?({LENGTH_NUMBER})\s*({LENGTH_UNIT})?", text, re.IGNORECASE
-        )
-        if radius_match and not _is_malformed_length_prefix(text, radius_match.start(1)):
-            radius_raw = parse_number(radius_match.group(1))
-            radius_unit = normalize_unit_token(radius_match.group(2), distance_unit)
-            curve_info["radius_ft"] = ConversionFactors.convert_to_feet(radius_raw, radius_unit)
-
-        if delta_deg is not None:
-            curve_info["delta_deg"] = delta_deg
+    radius_match = re.search(
+        rf"radius\s+(?:of\s+)?({LENGTH_NUMBER})\s*({LENGTH_UNIT})?", text, re.IGNORECASE
+    )
+    if radius_match and not _is_malformed_length_prefix(text, radius_match.start(1)):
+        radius_raw = parse_number(radius_match.group(1))
+        radius_unit = normalize_unit_token(radius_match.group(2), distance_unit)
+        curve_info["radius_ft"] = ConversionFactors.convert_to_feet(radius_raw, radius_unit)
 
     # Always validated, but it gives the radius only when none is stated.
     curvature_deg, curvature_error = read_degree_of_curvature(text)

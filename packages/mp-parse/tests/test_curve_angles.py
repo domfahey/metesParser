@@ -288,3 +288,16 @@ def test_other_angles_are_not_an_unread_central_angle(clause):
     )
     assert info.get("delta_deg") is None
     assert "malformed_element_error" not in info
+
+
+# --- Repeated curve clauses ----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "clause",
+    ["curve to the right radius of 1 feet ", "curve to the right, central angle as shown, "],
+)
+def test_repeated_incomplete_curve_clauses_are_read_in_bounded_time(clause):
+    started = time.perf_counter()
+    extract_curve_info(clause * 200 + "x")
+    assert time.perf_counter() - started < 1.0
