@@ -11,7 +11,7 @@ from typing import Any
 from mp_models import DeedCall
 
 from .json_input import parse_json
-from .path_safety import require_safe_file, require_safe_output_dir
+from .path_safety import read_safe_bytes, require_safe_output_dir
 
 _EXPECTATION_KEYS = {
     "status",
@@ -36,13 +36,14 @@ def _read_case(case: dict[str, Any], base: Path) -> dict[str, Any]:
     path = base / spec["path"]
     if not path.exists() and not path.is_symlink():
         raise FileNotFoundError(f"input file not found: {spec['path']}")
-    # Checked before resolving: inputs stay within the manifest directory, without symlinks.
-    require_safe_file(path, "Corpus input", root=base)
     if path.suffix.lower() not in expected_suffix:
         raise ValueError(f"input kind {kind!r} requires one of {sorted(expected_suffix)}")
-    from .api import review_file
+    # Inputs stay within the manifest directory, without symlinks. The checked read's own
+    # bytes are reviewed, so the path is never reopened after validation.
+    source = read_safe_bytes(path, "Corpus input", root=base)
+    from .api import _run
 
-    return review_file(path, stated_area_sq_ft=case.get("stated_area_sq_ft"))
+    return _run(source, path.name, kind, None, case.get("stated_area_sq_ft"))
 
 
 def _assertions(result: dict[str, Any], expected: dict[str, Any]) -> list[dict[str, Any]]:

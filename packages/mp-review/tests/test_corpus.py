@@ -3,6 +3,7 @@ import math
 from pathlib import Path
 
 import pytest
+from mp_review import corpus, path_safety
 from mp_review.cli import main
 from mp_review.corpus import run_corpus
 
@@ -350,3 +351,23 @@ def test_corpus_report_refuses_a_symlinked_ancestor(tmp_path):
     with pytest.raises(ValueError, match="symlink"):
         run_corpus(FIXTURES / "corpus.json", tmp_path / "alias" / "report.json")
     assert list(real.iterdir()) == []
+
+
+def test_corpus_input_swapped_for_a_symlink_after_validation_is_not_read(tmp_path, monkeypatch):
+    manifest = _square_manifest(tmp_path, "square.txt")
+    target = manifest.parent / "square.txt"
+    real_require = path_safety.require_safe_file
+
+    def swap_after_validation(path, *args, **kwargs):
+        validated = real_require(path, *args, **kwargs)
+        target.unlink()
+        target.symlink_to(tmp_path / "outside.txt")
+        return validated
+
+    monkeypatch.setattr(path_safety, "require_safe_file", swap_after_validation)
+    monkeypatch.setattr(corpus, "require_safe_file", swap_after_validation, raising=False)
+    first = run_corpus(manifest)["cases"][0]
+    assert target.is_symlink()
+    assert first["status"] == "failed"
+    assert "result" not in first
+    assert "symlink refused" in first["error"]["message"]
