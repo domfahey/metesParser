@@ -150,7 +150,11 @@ def inspect_dashboard(inspector: _InspectorBase, directory: Path) -> None:
 
             scenes = {scene.id: scene for scene in bundle.scenes}
             for raster in bundle.raster_layers:
-                validate_raster_layer(raster, scenes[raster.scene_id])
+                # Same rule as dashboard rendering: a legacy rotated raster is
+                # disclosed as omitted, not an invalid map stage.
+                validate_raster_layer(
+                    raster, scenes[raster.scene_id], allow_legacy_orientation=True
+                )
         state["bundle"] = bundle
         expected = map_stage(bundle)
         if inspector.load(

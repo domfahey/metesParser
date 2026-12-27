@@ -51,6 +51,20 @@ def test_dashboard_omits_legacy_oriented_raster(tmp_path):
     assert "data:image/jpeg;base64," not in page
 
 
+def test_inspection_accepts_a_dashboard_that_omitted_a_legacy_oriented_raster(tmp_path):
+    from mp_review.artifact_inspect import inspect_artifacts
+    from test_dashboard_plot_stages import raster_bundle
+
+    value, _ = raster_bundle()
+    _rotate(value["raster_layers"][0], value["map_sources"][-1])
+    path = tmp_path / "input.json"
+    path.write_text(json.dumps(value))
+    assert dashboard_file(path, tmp_path / "delivery")["status"] == "needs_review"
+    result = inspect_artifacts(tmp_path, requested_stage="dashboard")
+    prepared_map = [a for a in result["artifacts"] if a["kind"] == "prepared_map"]
+    assert [node["status"] for node in prepared_map] == ["present_valid"], prepared_map
+
+
 def test_render_map_omits_legacy_oriented_raster(tmp_path):
     from mp_models.plot import MapSource, PlotScene
     from mp_review.raster_registration import image_layer, supplied_affine
