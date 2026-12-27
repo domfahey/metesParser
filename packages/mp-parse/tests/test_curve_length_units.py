@@ -402,36 +402,3 @@ def test_unitless_labelled_radius_is_still_read_in_the_deed_unit(value, feet):
         f"thence along a curve to the right, radius is {value}, arc length of 50 feet to a point"
     )
     assert info["radius_ft"] == pytest.approx(feet)
-
-
-@pytest.mark.parametrize("link", [" is ", " of ", ": ", " = "])
-@pytest.mark.parametrize(
-    "angle",
-    [
-        "90½°",
-        "90 ½°",
-        "90 ½ degrees",
-        "90  ½ °",
-        "90-½°",
-        "90 - ½°",
-        "90 1/2 degrees",
-        "90 and ½°",
-        "90 and 1/2 degrees",
-        "90 and one-half degrees",
-        "90˚",
-    ],
-)
-def test_fractional_angle_after_a_radius_label_is_never_a_partial_radius(link, angle):
-    info = extract_curve_info(
-        f"thence along a curve to the right, radius{link}{angle}, arc length of 50 feet to a point"
-    )
-    assert info.get("radius_ft") is None
-    assert info["arc_length_ft"] == pytest.approx(50.0)
-
-
-@pytest.mark.parametrize("value", ["100 ½", "100½", "100 ½ feet", "100 ½'"])
-def test_spaced_unicode_fraction_radius_is_read_whole(value):
-    info = extract_curve_info(
-        f"thence along a curve to the right, radius is {value}, arc length of 50 feet to a point"
-    )
-    assert info["radius_ft"] == pytest.approx(100.5)

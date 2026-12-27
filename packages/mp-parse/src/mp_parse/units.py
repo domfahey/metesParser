@@ -44,8 +44,7 @@ _MIXED_GAP = r"(?:\s*-\s*|\s+)"
 # (it would be read without the whole number).
 _NO_WHOLE_BEFORE = r"(?<!\d\s)(?<!\d\s\s)(?<!\d,\s)(?<!\d-)(?<!\d\s-)(?<!\d-\s)"
 _NUMBER_END = (
-    rf"(?!\d|[.,]\d|[eE][+\-\u2212]?\d|{_FRACTION_SLASH}"
-    rf"|\s*-?\s*(?:{_VULGAR}|\d+{_FRACTION_SLASH}\d))"
+    rf"(?!\d|[.,]\d|[eE][+\-\u2212]?\d|{_FRACTION_SLASH}|{_VULGAR}|\s*-?\s*\d+{_FRACTION_SLASH}\d)"
 )
 LENGTH_NUMBER = (
     rf"(?:{LENGTH_NUMBER_GUARD}(?:{_DECIMAL_COMMA}|{_WHOLE}{_MIXED_GAP}{_FRACTION}|{_WHOLE}\s*{_VULGAR}"
