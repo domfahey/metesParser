@@ -16,7 +16,6 @@ from mp_bearing import (
 )
 from mp_models import RADIUS_CONFLICT_NOTE_PREFIX, ConversionFactors
 
-from .curve_angles import read_central_angle, tighten_labelled_angles
 from .dms_forms import (
     _CARDINAL_ONLY_PATTERN,
     PACKED_DMS_PATTERN,
@@ -289,7 +288,7 @@ def _curve_lengths(call_text: str, distance_unit: str = "feet") -> tuple[str, li
     radius label (``_UNITLESS_LABELLED_LENGTH``) is that element in
     ``distance_unit``.
     """
-    text = tighten_labelled_angles(_normalize_bearing_forms(_boundary_course_text(call_text)))
+    text = _normalize_bearing_forms(_boundary_course_text(call_text))
     bearings = _curve_bearing_spans(text)
     clause_roles = _clause_roles(text)
     element_starts = set()
@@ -606,7 +605,6 @@ def extract_curve_info(text: str, distance_unit: str = "feet") -> dict[str, floa
         if _has_unresolved_decimal_wrap(text):
             return {"malformed_element_error": AMBIGUOUS_DECIMAL_WRAP_ERROR}
 
-    delta_deg, delta_error = read_central_angle(text)
     match = CURVE_PATTERN.search(text)
     if match and (
         _is_bearing_degree(text, match.start(4))
@@ -622,12 +620,12 @@ def extract_curve_info(text: str, distance_unit: str = "feet") -> dict[str, floa
         radius_raw = parse_number(match.group(2))
         radius_unit = normalize_unit_token(match.group(3), distance_unit)
         radius = ConversionFactors.convert_to_feet(radius_raw, radius_unit)
-        if delta_deg is None and delta_error is None:
-            delta_deg = parse_comma_number(match.group(4))
-            if match.group(5):
-                delta_deg += parse_comma_number(match.group(5)) / 60.0
-            if match.group(6):
-                delta_deg += parse_comma_number(match.group(6)) / 3600.0
+        delta_deg = parse_comma_number(match.group(4))
+
+        if match.group(5):
+            delta_deg += parse_comma_number(match.group(5)) / 60.0
+        if match.group(6):
+            delta_deg += parse_comma_number(match.group(6)) / 3600.0
 
         # Only stated elements are stored; an unstated arc or chord stays None.
         curve_info = {
@@ -654,8 +652,21 @@ def extract_curve_info(text: str, distance_unit: str = "feet") -> dict[str, floa
             radius_unit = normalize_unit_token(radius_match.group(2), distance_unit)
             curve_info["radius_ft"] = ConversionFactors.convert_to_feet(radius_raw, radius_unit)
 
-        if delta_deg is not None:
-            curve_info["delta_deg"] = delta_deg
+        delta_match = re.search(
+            rf"(?:delta|central\s+angle)\s+(?:angle\s+)?(?:of\s+)?({COMMA_NUMBER})(?:\u00b0|(?:\s+)?degrees?)"
+            rf"(?:\s*({COMMA_NUMBER})(?:'|\s+minutes?))?"
+            rf"(?:\s*({COMMA_NUMBER})(?:\"|\s+seconds?))?",
+            text,
+            re.IGNORECASE,
+        )
+        if delta_match and not _is_malformed_length_prefix(text, delta_match.start(1)):
+            delta = parse_comma_number(delta_match.group(1))
+            if delta_match.group(2):
+                delta += parse_comma_number(delta_match.group(2)) / 60.0
+            if delta_match.group(3):
+                delta += parse_comma_number(delta_match.group(3)) / 3600.0
+
+            curve_info["delta_deg"] = delta
 
         # Degree of curvature -> radius conversion
         doc_match = re.search(
@@ -713,10 +724,7 @@ def extract_curve_info(text: str, distance_unit: str = "feet") -> dict[str, floa
         if labelled is not None and curve_info.get(key) is None:
             curve_info[key] = labelled.feet
 
-    malformed_error = (
-        _malformed_curve_element_error(course_text, _curve_bearing_spans(course_text))
-        or delta_error
-    )
+    malformed_error = _malformed_curve_element_error(course_text, _curve_bearing_spans(course_text))
     if malformed_error is not None:
         curve_info["malformed_element_error"] = malformed_error
 

@@ -40,7 +40,6 @@ EXTRACTED_SUBMODULES = (
     "role_basis",
     # From calls.py
     "dms_forms",
-    "curve_angles",
     "curve_extract",
     "record_calls",
     "tie_ins",
