@@ -13,12 +13,10 @@ from .numbers import COMMA_NUMBER, parse_comma_number
 from .units import LENGTH_UNIT, NUMERIC_DASHES, VULGAR_FRACTIONS
 
 # --- One angle: degrees, then optional minutes and seconds in marks or words ---------
-_DEGREE = r"(?:[\u00b0\u00ba\u02da]|degrees?\b|degs?\b\.?)"
+_DEGREE = r"(?:[\u00b0\u00ba\u02da]|degrees?\b|deg\b\.?)"
 _MINUTE_MARK = r"(?:'(?!')|\u2019(?!\u2019)|\u2032(?!\u2032))"
-_MINUTE_WORD = r"(?:minutes?\b|mins?\b\.?)"
-_SECOND_MARK = r"(?:\"|\u201d|\u2033|''|\u2019\u2019|\u2032\u2032)"
-_SECOND_WORD = r"(?:seconds?\b|secs?\b\.?)"
-_SECOND = rf"(?:{_SECOND_MARK}|{_SECOND_WORD})"
+_MINUTE_WORD = r"(?:minutes?\b|min\b\.?)"
+_SECOND = r"(?:\"|\u201d|\u2033|''|\u2019\u2019|\u2032\u2032|seconds?\b|sec\b\.?)"
 _COMPONENT = r"(\d+(?:,\d+)*(?:\.\d+)?)(?![\d.,]*\d)"
 _DASH = rf"[{NUMERIC_DASHES}\u2212]"
 _JOINER = rf"\s*+(?:(?:,|{_DASH})\s*+)?(?:(?:and\b|&)\s*+)?"
@@ -30,31 +28,7 @@ _ANGLE_MINUTES = re.compile(
     rf"\s*+(?:{_DASH}\s*+)?{_COMPONENT}\s*+{_MINUTE_MARK}|{_JOINER}{_COMPONENT}\s*+{_MINUTE_WORD}",
     re.IGNORECASE,
 )
-# Behind a comma or "and" a double mark may be inches: '90\u00b000', 6" iron pipe'. It is
-# seconds only when the clause ends or moves on after it, inches only when it sizes a
-# monument, and anything else is unread.
-_CLAUSE_WORD = (
-    r"(?:to|and|or|an?|the|said|with|having|for|along|on|in|at|by|from|of|as|per|through|being"
-    r"|whose|which|thence|concave|curving|turning|bearing|radius|arc|chord|tangent|delta|central"
-    r"|distance|length|left|right|north\w*|south\w*|east\w*|west\w*|[nsew])\b"
-)
-_MONUMENT_WORD = (
-    r"(?:iron|steel|concrete|brass|copper|alumini?um|metal|wood(?:en)?|pvc|plastic|galvanized"
-    r"|capped|square|round|dia(?:meter)?|pipes?|pins?|rods?|rebars?|bars?|stakes?|nails?|spikes?"
-    r"|bolts?|posts?|caps?|monuments?|stones?|trees?|oak|maple|pine|elm|ash|hickory|cedar|walnut"
-    r"|poplar|birch|beech|gum|cypress|locust|cherry|sycamore|spruce|fir|hemlock|chestnut|willow)\b"
-)
-_INCHES = (
-    rf"(?:\d{{1,2}}[\s-]{{1,3}})?(?:[1-5]?\d(?:\.\d+)?|\d{{1,2}}[/\u2044]\d{{1,2}})"
-    rf"\s*[{VULGAR_FRACTIONS}]?\s*{_SECOND_MARK}[\s-]{{0,3}}"
-    rf"(?:(?!{_CLAUSE_WORD})[^\s,;]{{1,20}}\s{{1,3}}){{0,3}}{_MONUMENT_WORD}"
-)
-_ANGLE_SECONDS = re.compile(
-    rf"(?:\s*+(?:{_DASH}\s*+)?{_COMPONENT}\s*+{_SECOND_MARK}"
-    rf"|{_JOINER}{_COMPONENT}\s*+{_SECOND_WORD}"
-    rf"|{_JOINER}{_COMPONENT}\s*+{_SECOND_MARK}(?=\s*+(?:$|[^\w\s]|{_CLAUSE_WORD})))",
-    re.IGNORECASE,
-)
+_ANGLE_SECONDS = re.compile(rf"{_JOINER}{_COMPONENT}\s*+{_SECOND}", re.IGNORECASE)
 # With no minutes, seconds must follow directly: '90\u00b0, 6" pipe' may be inches.
 _ADJACENT_SECONDS = re.compile(rf"\s*+{_COMPONENT}\s*+{_SECOND}", re.IGNORECASE)
 
@@ -66,19 +40,14 @@ _SECOND_ANGLE = rf"{_SEPARATOR}{_ANY_NUMBER}{_DEGREE}"
 _REST_NUMBER = rf"\d[\d.,]*+(?:(?:\s*-\s*|\s+)\d+[/\u2044]\d+|\s*[{VULGAR_FRACTIONS}])?+\s*"
 _WORDED_PART = (
     rf"{_JOINER}[^\s,;-]{{1,20}}(?:[\s-]{{1,3}}[^\s,;-]{{1,20}})?"
-    r"\s{0,3}(?:minutes?|mins?|seconds|secs?(?!\.?\s*\d))\b"
+    r"\s{0,3}(?:minutes?|min|seconds)\b"
 )
-# Scanned or abbreviated seconds are recognised here even where they are not read.
-_SECOND_LIKE = (
-    r"(?:[\"\u201c\u201d\u201f\u2033\u02ba\u02dd\u2036]|['\u2018\u2019\u201b\u2032\u00b4`]{2}"
-    r"|sec(?!tion)\w*|s\b)"
-)
-_UNREAD_SECONDS = rf"{_SEPARATOR}(?!{_INCHES}){_ANY_NUMBER}{_SECOND_LIKE}"
+_UNREAD_SECONDS = rf"{_SEPARATOR}{_ANY_NUMBER}{_SECOND}"
 # Before any minutes are read, a foot mark is a minute mark: only a unit word makes a
 # length, and one or two whole digits after punctuation may be either, so they block.
 _UNREAD_AFTER_DEGREES = re.compile(
-    rf"\d|\s+(?!{_REST_NUMBER}(?!['\u2032]){LENGTH_UNIT})\d|{_WORDED_PART}"
-    rf"|{_SEPARATOR}{_ANY_NUMBER}{_SECOND_LIKE}|{_SEPARATOR}\d{{1,2}}\s*(?:{_MINUTE_MARK}|{_MINUTE_WORD})|{_SECOND_ANGLE}",
+    rf"\d|\s+(?!{_REST_NUMBER}(?!['\u2032]){LENGTH_UNIT})\d|{_WORDED_PART}|{_UNREAD_SECONDS}"
+    rf"|{_SEPARATOR}\d{{1,2}}\s*(?:{_MINUTE_MARK}|{_MINUTE_WORD})|{_SECOND_ANGLE}",
     re.IGNORECASE,
 )
 _UNREAD_AFTER_MINUTES = re.compile(
@@ -117,8 +86,7 @@ def _read_angle(text: str, start: int) -> _Angle | None:
         minutes, end, unread = match.group(1) or match.group(2), match.end(), _UNREAD_AFTER_MINUTES
     match = (_ANGLE_SECONDS if minutes else _ADJACENT_SECONDS).match(text, end)
     if match:
-        seconds, end = match.group(match.lastindex or 1), match.end()
-        unread = _UNREAD_AFTER_SECONDS
+        seconds, end, unread = match.group(1), match.end(), _UNREAD_AFTER_SECONDS
     error = next(
         (
             f"{part!r} is not below 60"
@@ -158,7 +126,7 @@ _PLACE_NAME = re.compile(
     re.IGNORECASE,
 )
 _ANY_DEGREE = re.compile(
-    r"[\u00b0\u00ba\u02da]|(?<![A-Za-z])(?:degrees?\b(?!\s+of\s+curv)|degs?\b)", re.IGNORECASE
+    r"[\u00b0\u00ba\u02da]|(?<![A-Za-z])(?:degrees?\b(?!\s+of\s+curv)|deg\b)", re.IGNORECASE
 )
 # Values that belong to an azimuth or to "D=", never to the central angle.
 _OTHER_VALUE = re.compile(
