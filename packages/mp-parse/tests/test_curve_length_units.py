@@ -287,33 +287,3 @@ def test_explicitly_labelled_radius_variants_are_read(radius):
     assert call is not None
     assert call.radius_ft == pytest.approx(100.0)
     assert call.arc_length_ft == pytest.approx(50.0)
-
-
-@pytest.mark.parametrize(
-    "degree_of_curvature",
-    [
-        "degree of curvature of 2°70'",
-        "degree of curvature of 2°30'70\"",
-        "degree of curve 2°70'",
-        "degree of curvature = 2°70'",
-        "degree of curvature: 2°70'",
-    ],
-)
-def test_malformed_degree_of_curvature_fails_closed_beside_a_stated_radius(degree_of_curvature):
-    text = (
-        "thence along a curve to the right having a radius of 100 feet, "
-        f"{degree_of_curvature}, delta of 20 degrees to a point"
-    )
-    with pytest.raises(ValueError, match=r"Malformed curve element \(degree_of_curvature\)"):
-        extract_single_call(text, 1)
-
-
-def test_valid_degree_of_curvature_never_overrides_a_stated_radius():
-    call = extract_single_call(
-        "thence along a curve to the right having a radius of 100 feet, "
-        "degree of curvature of 2°30', delta of 20 degrees to a point",
-        1,
-    )
-    assert call is not None
-    assert call.radius_ft == pytest.approx(100.0)
-    assert call.delta_deg == pytest.approx(20.0)

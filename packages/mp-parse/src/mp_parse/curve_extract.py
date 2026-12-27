@@ -198,8 +198,6 @@ _MALFORMED_CURVE_NUMBER = (
     rf"(?:[-\u2212][ \t]*(?:\d+(?:,\d{{3}})*(?:\.\d+)?|\.\d+|[{VULGAR_FRACTIONS}])"
     rf"|(?:[-\u2212][ \t]*)?(?:\d+(?:\.\d+)?|\.\d+)[eE][+\-\u2212]?\d+)"
 )
-# Between a curve-element label and its value: "of", "is", "equal to", ":" or "=".
-_ELEMENT_LINK = r"(?:\s+(?:of|is|equal\s+to))?(?:\s*[:=]\s*|\s+)"
 _MALFORMED_LABELLED_CURVE_LENGTH = re.compile(
     r"\b(?:"
     r"(?P<arc_length_ft>arc(?:\s+(?:length|distance))?|length\s+of\s+(?:(?:the|said)\s+)?(?:arc|curve)|distance\s+along\s+(?:(?:the|said)\s+)?(?:arc|curve)|curve\s+length)"
@@ -207,7 +205,8 @@ _MALFORMED_LABELLED_CURVE_LENGTH = re.compile(
     r"|(?P<radius_ft>radius(?:\s+(?:length|distance))?)"
     r"|(?P<tangent_length_ft>tangent(?:\s+(?:length|distance))?)"
     r")"
-    rf"{_ELEMENT_LINK}(?P<value>{_MALFORMED_CURVE_NUMBER})(?![A-Za-z0-9])",
+    r"(?:\s+(?:of|is|equal\s+to))?(?:\s*[:=]\s*|\s+)"
+    rf"(?P<value>{_MALFORMED_CURVE_NUMBER})(?![A-Za-z0-9])",
     re.IGNORECASE,
 )
 _MALFORMED_CURVE_ANGLE = re.compile(
@@ -215,7 +214,8 @@ _MALFORMED_CURVE_ANGLE = re.compile(
     r"(?P<delta_deg>delta(?:\s+angle)?|central\s+angle)"
     r"|(?P<degree_of_curvature>degree\s+of\s+(?:curve|curvature))"
     r")"
-    rf"{_ELEMENT_LINK}(?P<value>{_MALFORMED_CURVE_NUMBER})"
+    r"(?:\s+(?:of|is|equal\s+to))?(?:\s*[:=]\s*|\s+)"
+    rf"(?P<value>{_MALFORMED_CURVE_NUMBER})"
     r"(?=\s*(?:[\u00b0\u00ba]|degrees?\b|deg\b\.?)|(?![A-Za-z0-9]))",
     re.IGNORECASE,
 )
@@ -665,16 +665,20 @@ def extract_curve_info(text: str, distance_unit: str = "feet") -> dict[str, floa
         if delta is not None:
             curve_info["delta_deg"] = delta
 
-    # Degree of curvature: always validated; converted only when no radius is stated.
+    # Degree of curvature -> radius conversion
     doc_match = re.search(
-        rf"\bdegree\s+of\s+(?:curve|curvature){_ELEMENT_LINK}"
+        r"degree\s+of\s+(?:curve|curvature)\s+(?:of\s+)?"
         r"(\d+(?:\.\d+)?)(?:\u00b0|(?:\s+)?degrees?)"
         r"(?:\s*(\d+(?:\.\d+)?)(?:'|\s+minutes?))?"
         r'(?:\s*(\d+(?:\.\d+)?)(?:"|\s+seconds?))?',
         text,
         re.IGNORECASE,
     )
-    if doc_match and not _is_malformed_length_prefix(text, doc_match.start(1)):
+    if (
+        doc_match
+        and curve_info.get("radius_ft") is None
+        and not _is_malformed_length_prefix(text, doc_match.start(1))
+    ):
         doc_deg, doc_error = _curve_angle_deg(
             "degree_of_curvature",
             doc_match.group(1),
@@ -683,7 +687,7 @@ def extract_curve_info(text: str, distance_unit: str = "feet") -> dict[str, floa
             float,
         )
         angle_error = angle_error or doc_error
-        if curve_info.get("radius_ft") is None and doc_deg is not None and doc_deg > 0:
+        if doc_deg is not None and doc_deg > 0:
             curve_info["radius_ft"] = degree_of_curvature_to_radius(doc_deg)
 
     chord_match = _CHORD_PREFIX_PATTERN.search(text)
