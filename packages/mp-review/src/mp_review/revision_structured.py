@@ -42,7 +42,8 @@ def _number(raw: str, field: str) -> float:
     ):
         # Full-string admission prevents a valid substring hiding unresolved text.
         if not re.fullmatch(
-            r"[NS]\s*\d+(?:\.\d+)?\s*(?:°|deg)?\s*(?:\d+(?:\.\d+)?\s*[\'′]\s*)?(?:\d+(?:\.\d+)?\s*[\"″]\s*)?[EW]",
+            r"(?:North|South|N|S)\s*\d+(?:\.\d+)?\s*(?:°|deg)?\s*(?:\d+(?:\.\d+)?\s*[\'′]\s*)?"
+            r"(?:\d+(?:\.\d+)?\s*[\"″]\s*)?(?:East|West|E|W)",
             text,
             re.I,
         ):
@@ -72,7 +73,7 @@ def _angle(raw: dict[str, str], prefix: str = "bearing") -> float:
     if format == "decimal_azimuth":
         return _number(value, "bearing_azimuth_deg_from_north")
     if format == "quadrant_dms":
-        if not re.fullmatch(r"[NS]\s*.+[EW]", value.strip(), re.I):
+        if not re.fullmatch(r"(?:North|South|N|S)\s*.+(?:East|West|E|W)", value.strip(), re.I):
             raise ValueError("Quadrant DMS requires N/S and E/W")
         return _number(value, "bearing_azimuth_deg_from_north")
     if format in ("packed_dms_azimuth", "quadrant_packed_dms"):
