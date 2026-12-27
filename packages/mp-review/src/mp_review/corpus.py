@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from pathlib import Path
 from typing import Any
 
 from mp_models import DeedCall
 
 from .json_input import parse_json
+from .path_safety import require_safe_file, require_safe_output_dir
 
 _EXPECTATION_KEYS = {
     "status",
@@ -31,9 +33,11 @@ def _read_case(case: dict[str, Any], base: Path) -> dict[str, Any]:
     expected_suffix = {"text": {".txt", ".md"}, "csv": {".csv"}, "json": {".json"}}.get(kind)
     if expected_suffix is None:
         raise ValueError(f"unsupported input kind: {kind}")
-    path = (base / spec["path"]).resolve()
-    if not path.is_file():
+    path = base / spec["path"]
+    if not path.exists() and not path.is_symlink():
         raise FileNotFoundError(f"input file not found: {spec['path']}")
+    # Checked before resolving: inputs stay within the manifest directory, without symlinks.
+    require_safe_file(path, "Corpus input", root=base)
     if path.suffix.lower() not in expected_suffix:
         raise ValueError(f"input kind {kind!r} requires one of {sorted(expected_suffix)}")
     from .api import review_file
@@ -211,7 +215,19 @@ def run_corpus(manifest_path: str | Path, output_path: str | Path | None = None)
         "cases": outcomes,
     }
     if output_path is not None:
-        dest = Path(output_path)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        _write_new_report(Path(output_path), report)
     return report
+
+
+def _write_new_report(dest: Path, report: dict[str, Any]) -> None:
+    """Create ``dest`` exclusively; an existing file or symlink is never overwritten."""
+    if dest.is_symlink() or dest.exists():
+        raise ValueError(f"Corpus report already exists: {dest}")
+    require_safe_output_dir(dest.parent, exist_ok=True)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(dest, flags, 0o644)
+    except FileExistsError:
+        raise ValueError(f"Corpus report already exists: {dest}") from None
+    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+        stream.write(json.dumps(report, indent=2, sort_keys=True) + "\n")
