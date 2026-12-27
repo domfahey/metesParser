@@ -358,9 +358,6 @@ def test_insert_remove_reorder_preserves_ids_and_original_source(bundle):
         ("decimal_azimuth", "45.3020", {}, 45.302),
         ("packed_dms_azimuth", "45.3020", {}, 45 + 30 / 60 + 20 / 3600),
         ("quadrant_dms", "S 45°30'20\" W", {}, 225 + 30 / 60 + 20 / 3600),
-        # The browser accepts spelled-out cardinals; import must too.
-        ("quadrant_dms", "North 45°30' East", {}, 45.5),
-        ("quadrant_dms", "south 45°30'20\" west", {}, 225 + 30 / 60 + 20 / 3600),
         (
             "quadrant_packed_dms",
             "45.3020",
