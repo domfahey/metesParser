@@ -136,12 +136,9 @@ def _read_angle(text: str, start: int) -> _Angle | None:
 # --- Labels ------------------------------------------------------------------------
 # The label may repeat its name in parentheses ("central angle (delta) of") and join its
 # value in words ("which measures", "is equal to"), with ":" or "=", or with nothing.
-# Words of a label may be joined by any hyphen, dash or (nonbreaking) space.
-_GAP = rf"[{NUMERIC_DASHES}\s\u00ad]"
 _DELTA_NAME = (
-    rf"(?<!\w)(?:deltas?(?!\w)(?:{_GAP}+angles?\b)?"
-    rf"|[\u0394\u2206](?![A-Za-z])(?:{_GAP}*angles?\b)?|(?:central|included){_GAP}+angles?\b"
-    rf"|angle{_GAP}+at{_GAP}+(?:(?:the|its){_GAP}+)?cent(?:er|re)\b)"
+    r"(?<!\w)(?:deltas?(?!\w)(?:[\s-]+angles?\b)?|[\u0394\u2206](?![A-Za-z])(?:[\s-]*angles?\b)?"
+    r"|(?:central|included)[\s-]+angles?\b|angle\s+at\s+(?:(?:the|its)\s+)?cent(?:er|re)\b)"
 )
 _LINK = (
     r"(?:[\s,]*+(?:of\s+(?:the|said)\s+curve|thereof|which|that|of|is|was|being"
@@ -151,21 +148,13 @@ _DELTA_LABEL = re.compile(
     rf"{_DELTA_NAME}(?:\s*\(\s*(?:{_DELTA_NAME}|[DI])\s*\))?{_LINK}", re.IGNORECASE
 )
 _CURVATURE_LABEL = re.compile(
-    rf"(?<!\w)degree{_GAP}+of{_GAP}+(?:curve|curvature)\b(?:\s*\(\s*D\s*\))?{_LINK}",
-    re.IGNORECASE,
+    rf"(?<!\w)degree\s+of\s+(?:curve|curvature)\b(?:\s*\(\s*D\s*\))?{_LINK}", re.IGNORECASE
 )
 
-# "Delta Township", "DELTA ROAD", "Delta Ridge Road", "City of Delta": a place, not the
-# central angle. Capitals alone do not make a place ("Delta Per Bearing Schedule 45\u00b0").
-_PLACE_KIND = (
-    r"(?:township|twp|county|city|village|borough|road|rd|street|st|avenue|ave|lane|ln|drive|dr"
-    r"|boulevard|blvd|court|ct|highway|hwy|subdivision|addition|parcel|tract|estates|heights"
-    r"|farms?|park)\b"
-)
+# "Delta Township", "DELTA ROAD": a place, not the central angle.
 _PLACE_NAME = re.compile(
-    rf"(?:(?<=city\sof\s)|(?<=county\sof\s)|(?<=township\sof\s)|(?<=village\sof\s))delta\b"
-    rf"|delta\s+(?:(?!(?:per|as|see|from|by|in|on|of|is|and|shown|stated|given|plat|bearing"
-    rf"|schedule|table|curve|chart)\b)(?-i:[A-Z])[a-z]+\s+){{0,2}}{_PLACE_KIND}",
+    r"delta\s+(?:(?-i:[A-Z][a-z])|(?:township|twp|county|city|village|road|rd|street|st|avenue"
+    r"|ave|lane|ln|drive|dr|boulevard|blvd|court|ct|subdivision|addition|parcel|tract)\b)",
     re.IGNORECASE,
 )
 _ANY_DEGREE = re.compile(
