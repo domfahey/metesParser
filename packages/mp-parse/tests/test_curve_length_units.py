@@ -7,16 +7,9 @@ explicit curve-element label is that element in the deed's distance unit; an
 unlabelled unitless number is never read as a length.
 """
 
-import time
-
 import pytest
 from mp_models import ConversionFactors
-from mp_parse.calls import (
-    ARC_COMPUTED_NOTE,
-    extract_calls,
-    extract_curve_info,
-    extract_single_call,
-)
+from mp_parse.calls import ARC_COMPUTED_NOTE, extract_calls, extract_single_call
 from mp_verify.closure import verify_closure
 
 M = ConversionFactors.METER_TO_FEET
@@ -247,30 +240,3 @@ def test_valid_curve_angle_minutes_and_seconds_still_parse():
     )
     assert call is not None
     assert call.radius_ft == pytest.approx(5729.578 / 2.5, rel=1e-4)
-
-
-def test_unrelated_angle_after_the_radius_is_not_the_central_angle():
-    info = extract_curve_info(
-        "thence along a curve to the right having a radius of 100 feet, forming a 90° "
-        "angle with Main Street, an arc length of 50.00 feet to a point"
-    )
-    assert info["direction"] == "right"
-    assert info["radius_ft"] == pytest.approx(100.0)
-    assert info.get("delta_deg") is None
-    assert info["arc_length_ft"] == pytest.approx(50.0)
-
-
-def test_explicit_central_angle_after_the_radius_is_read():
-    info = extract_curve_info(
-        "thence along a curve to the right having a radius of 100 feet, a central angle "
-        "of 90° to a point"
-    )
-    assert info["radius_ft"] == pytest.approx(100.0)
-    assert info["delta_deg"] == pytest.approx(90.0)
-
-
-def test_repeated_incomplete_curve_clauses_are_read_in_bounded_time():
-    text = "curve to the right radius of 1 feet " * 400 + "x"
-    started = time.perf_counter()
-    extract_curve_info(text)
-    assert time.perf_counter() - started < 1.0

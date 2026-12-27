@@ -624,68 +624,92 @@ def extract_curve_info(text: str, distance_unit: str = "feet") -> dict[str, floa
         if _has_unresolved_decimal_wrap(text):
             return {"malformed_element_error": AMBIGUOUS_DECIMAL_WRAP_ERROR}
 
-    # Direction, radius and an explicitly labelled central angle are read
-    # independently; an unlabelled degree value ("forming a 90° angle with ...")
-    # is never the delta.
-    # "curve to the left", "curving to the right", "turning towards the left"
-    dir_match = re.search(
-        rf"\b(?:{CURVE_WORD}|turning)\s+(?:to|towards?)\s+the\s+(left|right)\b",
-        text,
-        re.IGNORECASE,
-    )
-    if dir_match:
-        curve_info["direction"] = dir_match.group(1).lower()
-
-    radius_match = re.search(
-        rf"radius\s+(?:of\s+)?({LENGTH_NUMBER})\s*({LENGTH_UNIT})?", text, re.IGNORECASE
-    )
-    if radius_match and not _is_malformed_length_prefix(text, radius_match.start(1)):
-        radius_raw = parse_number(radius_match.group(1))
-        radius_unit = normalize_unit_token(radius_match.group(2), distance_unit)
-        curve_info["radius_ft"] = ConversionFactors.convert_to_feet(radius_raw, radius_unit)
-
-    delta_match = re.search(
-        rf"(?:delta|central\s+angle)\s+(?:angle\s+)?(?:of\s+)?({COMMA_NUMBER})(?:\u00b0|(?:\s+)?degrees?)"
-        rf"(?:\s*({COMMA_NUMBER})(?:'|\s+minutes?))?"
-        rf"(?:\s*({COMMA_NUMBER})(?:\"|\s+seconds?))?",
-        text,
-        re.IGNORECASE,
-    )
-    if delta_match and not _is_malformed_length_prefix(text, delta_match.start(1)):
-        delta, angle_error = _curve_angle_deg(
-            "delta_deg",
-            delta_match.group(1),
-            delta_match.group(2),
-            delta_match.group(3),
-            parse_comma_number,
-        )
-        if delta is not None:
-            curve_info["delta_deg"] = delta
-
-    # Degree of curvature -> radius conversion
-    doc_match = re.search(
-        r"degree\s+of\s+(?:curve|curvature)\s+(?:of\s+)?"
-        r"(\d+(?:\.\d+)?)(?:\u00b0|(?:\s+)?degrees?)"
-        r"(?:\s*(\d+(?:\.\d+)?)(?:'|\s+minutes?))?"
-        r'(?:\s*(\d+(?:\.\d+)?)(?:"|\s+seconds?))?',
-        text,
-        re.IGNORECASE,
-    )
-    if (
-        doc_match
-        and curve_info.get("radius_ft") is None
-        and not _is_malformed_length_prefix(text, doc_match.start(1))
+    match = CURVE_PATTERN.search(text)
+    if match and (
+        _is_bearing_degree(text, match.start(4))
+        or _is_degree_of_curve(text, match.start(4))
+        or _is_malformed_length_prefix(text, match.start(2))
+        or _is_malformed_length_prefix(text, match.start(4))
     ):
-        doc_deg, doc_error = _curve_angle_deg(
-            "degree_of_curvature",
-            doc_match.group(1),
-            doc_match.group(2),
-            doc_match.group(3),
-            float,
+        # The first degree value belongs to a bearing (e.g. the chord's), not
+        # the central angle; only an explicitly labelled delta may be used.
+        match = None
+    if match:
+        direction = match.group(1).lower()
+        radius_raw = parse_number(match.group(2))
+        radius_unit = normalize_unit_token(match.group(3), distance_unit)
+        radius = ConversionFactors.convert_to_feet(radius_raw, radius_unit)
+        delta_deg, angle_error = _curve_angle_deg(
+            "delta_deg", match.group(4), match.group(5), match.group(6), parse_comma_number
         )
-        angle_error = angle_error or doc_error
-        if doc_deg is not None and doc_deg > 0:
-            curve_info["radius_ft"] = degree_of_curvature_to_radius(doc_deg)
+
+        # Only stated elements are stored; an unstated arc or chord stays None.
+        curve_info = {
+            "direction": direction,
+            "radius_ft": radius,
+            "delta_deg": delta_deg,
+        }
+
+    else:
+        # "curve to the left", "curving to the right", "turning towards the left"
+        dir_match = re.search(
+            rf"\b(?:{CURVE_WORD}|turning)\s+(?:to|towards?)\s+the\s+(left|right)\b",
+            text,
+            re.IGNORECASE,
+        )
+        if dir_match:
+            curve_info["direction"] = dir_match.group(1).lower()
+
+        radius_match = re.search(
+            rf"radius\s+(?:of\s+)?({LENGTH_NUMBER})\s*({LENGTH_UNIT})?", text, re.IGNORECASE
+        )
+        if radius_match and not _is_malformed_length_prefix(text, radius_match.start(1)):
+            radius_raw = parse_number(radius_match.group(1))
+            radius_unit = normalize_unit_token(radius_match.group(2), distance_unit)
+            curve_info["radius_ft"] = ConversionFactors.convert_to_feet(radius_raw, radius_unit)
+
+        delta_match = re.search(
+            rf"(?:delta|central\s+angle)\s+(?:angle\s+)?(?:of\s+)?({COMMA_NUMBER})(?:\u00b0|(?:\s+)?degrees?)"
+            rf"(?:\s*({COMMA_NUMBER})(?:'|\s+minutes?))?"
+            rf"(?:\s*({COMMA_NUMBER})(?:\"|\s+seconds?))?",
+            text,
+            re.IGNORECASE,
+        )
+        if delta_match and not _is_malformed_length_prefix(text, delta_match.start(1)):
+            delta, angle_error = _curve_angle_deg(
+                "delta_deg",
+                delta_match.group(1),
+                delta_match.group(2),
+                delta_match.group(3),
+                parse_comma_number,
+            )
+            if delta is not None:
+                curve_info["delta_deg"] = delta
+
+        # Degree of curvature -> radius conversion
+        doc_match = re.search(
+            r"degree\s+of\s+(?:curve|curvature)\s+(?:of\s+)?"
+            r"(\d+(?:\.\d+)?)(?:\u00b0|(?:\s+)?degrees?)"
+            r"(?:\s*(\d+(?:\.\d+)?)(?:'|\s+minutes?))?"
+            r'(?:\s*(\d+(?:\.\d+)?)(?:"|\s+seconds?))?',
+            text,
+            re.IGNORECASE,
+        )
+        if (
+            doc_match
+            and curve_info.get("radius_ft") is None
+            and not _is_malformed_length_prefix(text, doc_match.start(1))
+        ):
+            doc_deg, doc_error = _curve_angle_deg(
+                "degree_of_curvature",
+                doc_match.group(1),
+                doc_match.group(2),
+                doc_match.group(3),
+                float,
+            )
+            angle_error = angle_error or doc_error
+            if doc_deg is not None and doc_deg > 0:
+                curve_info["radius_ft"] = degree_of_curvature_to_radius(doc_deg)
 
     chord_match = _CHORD_PREFIX_PATTERN.search(text)
     if chord_match:
