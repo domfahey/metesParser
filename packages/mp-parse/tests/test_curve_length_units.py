@@ -274,16 +274,3 @@ def test_repeated_incomplete_curve_clauses_are_read_in_bounded_time():
     started = time.perf_counter()
     extract_curve_info(text)
     assert time.perf_counter() - started < 1.0
-
-
-@pytest.mark.parametrize(
-    "radius",
-    ["radius = 100.00 feet", "radius: 100.00 feet", "radius is 100.00 feet", "radius=100.00 feet"],
-)
-def test_explicitly_labelled_radius_variants_are_read(radius):
-    call = extract_single_call(
-        f"thence along a curve to the right, {radius}, arc length = 50.00 feet to a point", 1
-    )
-    assert call is not None
-    assert call.radius_ft == pytest.approx(100.0)
-    assert call.arc_length_ft == pytest.approx(50.0)

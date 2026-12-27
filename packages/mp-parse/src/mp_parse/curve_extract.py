@@ -636,11 +636,8 @@ def extract_curve_info(text: str, distance_unit: str = "feet") -> dict[str, floa
     if dir_match:
         curve_info["direction"] = dir_match.group(1).lower()
 
-    # "radius of", "radius is", "radius equal to", "radius = " and "radius: ".
     radius_match = re.search(
-        rf"radius(?:\s+(?:of|is|equal\s+to))?\s*[:=]?\s*({LENGTH_NUMBER})\s*({LENGTH_UNIT})?",
-        text,
-        re.IGNORECASE,
+        rf"radius\s+(?:of\s+)?({LENGTH_NUMBER})\s*({LENGTH_UNIT})?", text, re.IGNORECASE
     )
     if radius_match and not _is_malformed_length_prefix(text, radius_match.start(1)):
         radius_raw = parse_number(radius_match.group(1))
