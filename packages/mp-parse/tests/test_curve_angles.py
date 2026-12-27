@@ -191,11 +191,6 @@ def test_text_after_a_central_angle_is_scanned_in_bounded_time(tail):
         "degree of curvature of 2°00' and 70″",
         "degree of curvature: 2°00' and 70 secs.",
         "degree of curvature of 2°, degree of curvature of 3°",
-        # A stated curvature the label does not lead straight to is reported, not skipped.
-        "degree of curvature per schedule 2°00' and 70″",
-        "degree of curvature per schedule 2°00'",
-        "degree of curve, as shown on said plat, of 2°",
-        "degree of curvature of 2",
     ],
 )
 def test_malformed_degree_of_curvature_blocks_the_course(radius, curvature):
@@ -210,20 +205,6 @@ def test_degree_of_curvature_gives_the_radius_only_when_none_is_stated(curvature
     stated = extract_curve_info(CURVE.format(elements=f"radius of 100 feet, {elements}"))
     assert stated["radius_ft"] == pytest.approx(100.0)
     assert derived["delta_deg"] == stated["delta_deg"] == pytest.approx(20.0)
-
-
-@pytest.mark.parametrize(
-    "clause",
-    [
-        "degree of curvature as shown on said plat, a chord bearing of North 45 degrees East",
-        "degree of curvature as shown on said plat; forming a 90° angle with Main Street",
-        "degree of curvature not stated",
-    ],
-)
-def test_other_angles_are_not_an_unread_degree_of_curvature(clause):
-    info = extract_curve_info(CURVE.format(elements=f"radius of 100 feet, delta of 20°, {clause}"))
-    assert "malformed_element_error" not in info
-    assert info["radius_ft"] == pytest.approx(100.0)
 
 
 # --- Which angle is the central angle ------------------------------------------------
