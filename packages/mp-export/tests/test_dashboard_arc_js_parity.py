@@ -1167,6 +1167,26 @@ def test_calculate_scenario_with_curves_does_not_mutate_inputs_and_diagnose_stay
     assert diag["availability"] == "unsupported"
 
 
+def test_browser_treats_a_persisted_indefinite_course_note_as_indefinite() -> None:
+    # verify_closure treats the CSV note as indefinite even when the flag is false.
+    square = [
+        DeedCall(
+            course=i + 1,
+            direction_text="recorded",
+            bearing_azimuth_deg_from_north=az,
+            distance_ft=100.0,
+        )
+        for i, az in enumerate((0.0, 90.0, 180.0, 270.0))
+    ]
+    square[1] = square[1].model_copy(update={"notes": "indefinite course - requires review"})
+    assert square[1].is_indefinite is False
+    assert any("indefinite" in warning for warning in verify_closure(square).warnings)
+    payload = {"calculation": _canonical_calculation(), "calls": _wrap_calls(square)}
+    assert _run_js_throws("math.calculateScenario(input.calculation, input.calls)", payload)
+    diag = _run_js("math.diagnoseScenario(input.calculation, input.calls)", payload)
+    assert diag["availability"] == "incomplete"
+
+
 def test_render_calls_dom_curve_guards_and_preset_guard() -> None:
     radius = 50.0
     arc_len = radius * math.pi / 2.0
