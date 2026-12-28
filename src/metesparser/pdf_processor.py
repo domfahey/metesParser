@@ -92,7 +92,10 @@ class PDFProcessor(PackagePDFProcessor):
             skip_llm_normalize=skip_llm_normalize,
             triage_primary_pages=triage_primary_pages,
         )
-        self.prompts_dir = Path(__file__).parent.parent.parent / "prompts"
+        # Keep mp_ocr's packaged prompt directory in wheel installations.
+        repository_prompts = Path(__file__).parent.parent.parent / "prompts"
+        if repository_prompts.is_dir():
+            self.prompts_dir = repository_prompts
 
     def _client_classes(self) -> tuple[Any, Any, Any]:
         """Resolve provider classes from module globals so monkeypatches remain effective."""
