@@ -707,3 +707,11 @@ class TestGenerateAllPackets:
         paths = generate_all_packets(src, out)
 
         assert paths == [out / "deed_a_review.html"]
+
+
+@pytest.mark.parametrize("field", ["distance_ft", "bearing_azimuth_deg_from_north"])
+def test_unrepresentable_line_measurement_reports_incomplete_plot(field):
+    call = {"course": 7, "distance_ft": 1, "bearing_azimuth_deg_from_north": 90, field: 10**400}
+    plot = generate_traverse_plot({"expected_calls": [call]})
+    assert "Incomplete traverse plot" in plot
+    assert "course(s) 7" in plot

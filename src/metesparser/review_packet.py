@@ -9,6 +9,7 @@ from __future__ import annotations
 import html as html_mod
 import json
 import math
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -483,12 +484,10 @@ def generate_traverse_plot(gt: GroundTruth) -> str:
         if (
             not isinstance(azimuth, (int, float))
             or isinstance(azimuth, bool)
-            or not math.isfinite(azimuth)
             or not (0 <= azimuth <= 360)
             or not isinstance(distance, (int, float))
             or isinstance(distance, bool)
-            or not math.isfinite(distance)
-            or distance < 0
+            or not (0 <= distance <= sys.float_info.max)
         ):
             invalid_courses.append(course_label)
             continue
