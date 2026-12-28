@@ -98,3 +98,17 @@ def test_malformed_overall_result_returns_errors_instead_of_raising(tmp_path, ou
     record["overall_result"] = outcome
     path.write_text(json.dumps(record))
     assert any("overall_result" in error for error in validate_run(path))
+
+
+@pytest.mark.parametrize("separator", ["\u0085", "\u2028", "\u2029"])
+def test_unicode_jsonl_evidence_survives_validation_and_summary(tmp_path, separator):
+    path = make_run(tmp_path)
+    text = f"north{separator}east"
+    events = [{"type": "system"}, {"role": "assistant", "text": text}]
+    transcript = "\r\n".join(json.dumps(event, ensure_ascii=False) for event in events)
+    record = replace_transcript(path, transcript.encode())
+    record["criteria"][0]["evidence"] = text
+    ledger = tmp_path / "runs.jsonl"
+    ledger.write_text(json.dumps(record, ensure_ascii=False) + "\n")
+    assert validate_run(path) == []
+    assert summarize([ledger])["groups"][0]["valid_runs"] == 1

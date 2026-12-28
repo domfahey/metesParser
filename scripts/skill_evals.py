@@ -977,7 +977,9 @@ def _transcript_observations(data: bytes) -> tuple[bool, bool]:
             value = json.loads(text)
             entries = value.get("turns", [value]) if isinstance(value, dict) else value
         except json.JSONDecodeError:
-            entries = [json.loads(line) for line in text.splitlines() if line.strip()]
+            entries = [
+                json.loads(line) for line in text.replace("\r", "\n").split("\n") if line.strip()
+            ]
     except (UnicodeDecodeError, json.JSONDecodeError):
         return False, False
     if not isinstance(entries, list):
@@ -1304,7 +1306,7 @@ def _load_runs(paths: list[Path]) -> list[dict[str, Any]]:
     runs: list[dict[str, Any]] = []
     for path in paths:
         if path.suffix == ".jsonl":
-            for line_number, line in enumerate(path.read_text().splitlines(), start=1):
+            for line_number, line in enumerate(path.read_text().split("\n"), start=1):
                 if line.strip():
                     record = json.loads(line)
                     if not isinstance(record, dict):
