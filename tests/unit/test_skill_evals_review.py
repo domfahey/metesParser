@@ -155,3 +155,10 @@ def test_nested_evidence_ledger_reports_the_bad_line(tmp_path):
     ledger.write_bytes(b"{}\n" + b"[" * 20000 + b"]" * 20000)
     with pytest.raises(ValueError, match="runs.jsonl:2"):
         summarize([ledger])
+
+
+def test_stream_run_ledger_stops_at_first_invalid_record(tmp_path):
+    ledger = tmp_path / "runs.jsonl"
+    ledger.write_bytes(b"[]\n" + b" " * 100_000 + b"\xff")
+    with pytest.raises(ValueError, match="Expected an object on .*runs.jsonl:1"):
+        summarize([ledger])

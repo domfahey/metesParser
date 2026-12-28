@@ -1317,19 +1317,20 @@ def _load_runs(paths: list[Path]) -> list[dict[str, Any]]:
     runs: list[dict[str, Any]] = []
     for path in paths:
         if path.suffix == ".jsonl":
-            for line_number, line in enumerate(path.read_text().split("\n"), start=1):
-                if line.strip():
-                    try:
-                        record = json.loads(line)
-                    except (ValueError, RecursionError) as exc:
-                        raise ValueError(
-                            f"Cannot read JSON record {path}:{line_number}: {exc}"
-                        ) from exc
-                    if not isinstance(record, dict):
-                        raise ValueError(f"Expected an object on {path}:{line_number}")
-                    record["_source_path"] = str(path)
-                    record["_line"] = line_number
-                    runs.append(record)
+            with path.open(encoding="utf-8") as stream:
+                for line_number, line in enumerate(stream, start=1):
+                    if line.strip():
+                        try:
+                            record = json.loads(line)
+                        except (ValueError, RecursionError) as exc:
+                            raise ValueError(
+                                f"Cannot read JSON record {path}:{line_number}: {exc}"
+                            ) from exc
+                        if not isinstance(record, dict):
+                            raise ValueError(f"Expected an object on {path}:{line_number}")
+                        record["_source_path"] = str(path)
+                        record["_line"] = line_number
+                        runs.append(record)
         else:
             record = _load_json(path)
             record["_source_path"] = str(path)
