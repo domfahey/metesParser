@@ -33,9 +33,9 @@ _SIGNED_AREA_NEG_BODY = (
 # compound fails closed rather than silently dropping the negative term.
 _SQ_PERCH_FEET = ConversionFactors.PERCH_TO_FEET**2
 _AREA_COMPONENT = re.compile(
-    rf"(?:\s*,?\s*and\s+(?:(?P<and_sign>[-\u2212])[ \t]*{_SIGNED_AREA_NUM_START}"
+    rf"(?:\s*(?:,\s*)?and\s+(?:(?P<and_sign>[-\u2212])[ \t]*{_SIGNED_AREA_NUM_START}"
     rf"(?P<and_neg>{_SIGNED_AREA_NEG_BODY})|(?P<and_pos>{LENGTH_NUMBER}))"
-    rf"|\s*(?:,\s*|\s+)(?:(?P<sign>[-\u2212])[ \t]*{_SIGNED_AREA_NUM_START}"
+    rf"|(?:\s*,\s*|\s+)(?:(?P<sign>[-\u2212])[ \t]*{_SIGNED_AREA_NUM_START}"
     rf"(?P<neg_value>{_SIGNED_AREA_NEG_BODY})|(?P<pos_value>{LENGTH_NUMBER})))"
     rf"\s*(?P<unit>{_AREA_COMPONENT_UNIT})(?![a-z])",
     re.IGNORECASE,
@@ -43,7 +43,7 @@ _AREA_COMPONENT = re.compile(
 # "2 acres and 50 feet": a further joined value that is not a read area unit. The
 # area is then unavailable, never reported without it.
 _UNREAD_AREA_COMPONENT = re.compile(
-    rf"\s*,?\s*and\s+(?:[-\u2212][ \t]*)?(?:{LENGTH_NUMBER}|(?:\d+(?:\.\d+)?|\.\d+)[eE][+\-\u2212]?\d+)\s*[a-z]",
+    rf"\s*(?:,\s*)?and\s+(?:[-\u2212][ \t]*)?(?:{LENGTH_NUMBER}|(?:\d+(?:\.\d+)?|\.\d+)[eE][+\-\u2212]?\d+)\s*[a-z]",
     re.IGNORECASE,
 )
 _SPACED_MINUS_TRIGGER = re.compile(
@@ -69,7 +69,7 @@ _STANDALONE_AREA_PATTERN = re.compile(
     rf"|(?<![\w])[-\u2212][ \t]*{_SIGNED_AREA_NUM_START}(?:{_SIGNED_AREA_NEG_BODY})"
     rf"|{_UNSIGNED_AREA_GUARD}{LENGTH_NUMBER})"
     rf"\s*{_AREA_LEAD_UNIT}"
-    r"(?:\s+more\s+or\s+less)?\s*[.]?\s*",
+    r"(?:\s+more\s+or\s+less)?\s*(?:[.]\s*)?",
     re.IGNORECASE,
 )
 _PARCEL_AREA_LEAD = re.compile(

@@ -464,3 +464,18 @@ def test_prior_conveyance_keeps_initials_and_book_abbreviations(lead: str) -> No
     assert extract_prior_conveyance(recital + ". SUBJECT TO taxes.") == recital
     assert extract_prior_conveyance(recital + "\nParcel two") == recital
     assert extract_prior_conveyance(lead + " to ABC Inc. SUBJECT TO taxes.") == lead + " to ABC Inc"
+
+
+def test_area_separator_does_not_backtrack_across_padding() -> None:
+    from time import process_time
+
+    from mp_parse.metadata import extract_area_statement
+
+    padding = " " * 3500
+    start = process_time()
+    result = extract_area_statement("Containing 2 acres" + padding + "of land")
+    assert result and result["value_sq_ft"] == 87120
+    assert process_time() - start < 0.5
+    for separator in (" ", ", ", " and ", " , and "):
+        result = extract_area_statement("Containing 2 acres" + separator + "1 rood")
+        assert result and result["value_sq_ft"] == 98010
