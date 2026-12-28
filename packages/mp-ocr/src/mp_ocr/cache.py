@@ -134,7 +134,7 @@ class CachedLLMClient:
             return None
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(data, dict):
+            if not isinstance(data, dict) or data.get("key", key) != key:
                 return None
             response: object = data.get("response")
             if not isinstance(response, str) or not response.strip():

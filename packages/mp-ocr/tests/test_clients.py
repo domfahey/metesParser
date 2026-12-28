@@ -1714,6 +1714,7 @@ def test_cached_client_model_name_unwrapping_and_cycle_guard(tmp_path: Path) -> 
         b'["not", "a", "dict"]',
         b"{invalid json",
         b"\xff\xfe\xfd",
+        b'{"key":"other-deed","response":"wrong parcel"}',
     ],
 )
 def test_cached_client_recovers_from_corrupt_or_non_dict_cache_entries(
