@@ -122,7 +122,10 @@ def create_extraction_report(
         f.write("CLOSURE VERIFICATION\n")
         f.write("=" * 80 + "\n\n")
 
-        if closure_result.misclosure_available:
+        if closure_result.misclosure_available and len(legal_desc.tracts) > 1:
+            # The aggregate retains the maximum distance, not a single vector.
+            f.write(f"Maximum Misclosure: {closure_result.misclosure_ft:10.4f} ft\n")
+        elif closure_result.misclosure_available:
             f.write(f"Misclosure (X):     {closure_result.misclosure_x_ft:10.4f} ft\n")
             f.write(f"Misclosure (Y):     {closure_result.misclosure_y_ft:10.4f} ft\n")
             f.write(f"Total Misclosure:   {closure_result.misclosure_ft:10.4f} ft\n")

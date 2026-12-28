@@ -259,3 +259,30 @@ def test_ground_truth_publication_never_overwrites_or_leaves_partial_json(
         assert output.read_text() == '{"reviewed":true}'
     else:
         assert not output.exists()
+
+
+def test_sample_report_does_not_present_aggregate_placeholder_components(tmp_path: Path) -> None:
+    from metesparser.models import Tract, TractType
+
+    module = _load_script_module("extract_sample_deeds.py")
+    tracts = [Tract(label=name, tract_type=TractType.MAIN) for name in ("A", "B")]
+    results = [
+        module.ClosureChecker.verify_closure(
+            [
+                DeedCall(
+                    course=1,
+                    direction_text="east",
+                    bearing_azimuth_deg_from_north=90,
+                    distance_ft=d,
+                )
+            ]
+        )
+        for d in (10, 20)
+    ]
+    aggregate = module.aggregate_tract_closure(list(zip(tracts, results, strict=True)))
+    output = tmp_path / "report.txt"
+    module.create_extraction_report(LegalDescription(tracts=tracts), aggregate, output)
+    report = output.read_text()
+    assert "Misclosure (X)" not in report
+    assert "Misclosure (Y)" not in report
+    assert "Maximum Misclosure:    20.0000 ft" in report
