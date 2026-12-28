@@ -332,24 +332,18 @@ def remove_strip_exceptions(text: str) -> str:
     if not text:
         return ""
 
-    strips = detect_strip_exceptions(text)
-    if not strips:
+    spans = strip_exception_spans(text)
+    if not spans:
         return text
 
-    result = text
-    for strip in strips:
-        original = strip["original_text"]
-        # Remove the matched text.  Also remove leading punctuation/whitespace
-        # (comma, semicolon, period) that attached to the strip.
-        # Build a pattern that matches optional leading punct + the literal text.
-        escaped = re.escape(original)
-        # Allow for trailing period or whitespace that wasn't captured
-        removal_pattern = re.compile(
-            r"[,;\s]*" + escaped + r"[.\s]*",
-            re.IGNORECASE,
-        )
-        result = removal_pattern.sub(" ", result, count=1)
-
-    # Clean up any trailing/leading whitespace artifacts
-    result = re.sub(r"\s{2,}", " ", result).strip()
-    return result
+    parts = []
+    cursor = 0
+    for start, end, _ in spans:
+        while start > cursor and (text[start - 1].isspace() or text[start - 1] in ",;"):
+            start -= 1
+        parts.append(text[cursor:start])
+        cursor = end
+        while cursor < len(text) and (text[cursor].isspace() or text[cursor] == "."):
+            cursor += 1
+    parts.append(text[cursor:])
+    return re.sub(r"\s{2,}", " ", " ".join(parts)).strip()

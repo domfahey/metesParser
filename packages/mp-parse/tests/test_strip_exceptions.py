@@ -343,3 +343,11 @@ class TestRemoveStripExceptions:
         result = remove_strip_exceptions(text)
         assert "East 20 feet" not in result
         assert "North 10 feet" not in result
+
+
+def test_removal_preserves_identical_prefix_of_longer_exception() -> None:
+    from mp_parse.metadata import remove_strip_exceptions
+
+    first = "Lot A except the East 20 feet in even width."
+    text = first + " Lot B except the East 20 feet."
+    assert remove_strip_exceptions(text) == first + " Lot B"
