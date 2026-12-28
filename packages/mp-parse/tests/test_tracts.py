@@ -1047,3 +1047,11 @@ def test_beginning_scan_checks_each_gap_once(monkeypatch):
     text = "BEGINNING at a pin to the point of beginning at a post. " * 128
     assert len(tract_markers._beginning_starts(text)) == 128
     assert scanned <= len(text)
+
+
+def test_opening_after_skips_reached_point_across_long_ocr_spacing():
+    from mp_parse.tract_markers import _opening_after
+
+    text = "returning to" + "\u00a0" * 80 + "the point of beginning at a pin. BEGINNING at a post."
+    for start in (0, text.index("point")):
+        assert _opening_after(text, start) == text.index("BEGINNING")
