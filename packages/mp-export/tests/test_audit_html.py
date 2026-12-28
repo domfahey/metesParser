@@ -266,3 +266,12 @@ def test_generate_html_renders_confidence_badge_llm_stages_skipped_courses_and_e
     assert "Tract &lt;1&gt;" in out
     assert "thence &lt;garbled&gt; feet" in out
     assert "ValueError: unparseable &lt;bearing&gt;" in out
+
+
+def test_long_excerpt_remains_available_without_decisions():
+    from mp_models import CallAudit
+
+    excerpt = "é" * 80 + "<oak & pin>"
+    call = CallAudit(course=1, source_excerpt=excerpt, flags=["needs review"])
+    html = _gen(_make_audit_context(call_audits=[call]))
+    assert "é" * 80 + "&lt;oak &amp; pin&gt;" in html

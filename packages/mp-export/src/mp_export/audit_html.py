@@ -190,7 +190,7 @@ def _build_calls_section(ctx: AuditContext) -> str:
         parts.append(f"<td>{flags_html or '&mdash;'}</td>")
         parts.append("</tr>")
 
-        if ca.transformations or ca.decisions:
+        if ca.transformations or ca.decisions or truncated != excerpt:
             parts.append("<tr><td colspan='5'>")
             parts.append(f"<details><summary>Course {ca.course} details</summary>")
             parts.append(f"<div class='source-excerpt'>{html.escape(ca.source_excerpt)}</div>")
