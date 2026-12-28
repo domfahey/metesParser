@@ -203,3 +203,14 @@ def test_one_predicate_serves_both_positions() -> None:
     assert is_rights_reservation("RESERVING all minerals in and under the premises")
     assert not is_rights_reservation("EXCEPTING all mineral rights and the premises conveyed")
     assert not is_rights_reservation("EXCEPTING an easement 20 feet wide along Elm Avenue")
+
+
+@pytest.mark.parametrize(
+    "extent", ["a 20-foot easement", "an easement of ½ acre", "a 20-foot right of way"]
+)
+def test_measured_exceptions_remain_blocking_across_numeric_spellings(extent: str) -> None:
+    clause = "EXCEPTING " + extent
+    calls, _ = extract_calls(_single(clause), strict=False)
+    assert len(calls) == 4
+    assert not verify_closure(calls).is_fully_verified()
+    assert any(clause in unapplied_exceptions(call.notes) for call in calls)

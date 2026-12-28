@@ -17,6 +17,7 @@ from __future__ import annotations
 import re
 
 from .tracts import _LAND_NOUN, _RIGHTS_RECITAL
+from .units import NUMERIC_DASHES, VULGAR_FRACTIONS
 
 # The verb(s) of a reservation or exception: "EXCEPTING", "SAVE AND EXCEPT", "EXCEPTING AND
 # RESERVING", "RESERVING", "EXCEPT AND RESERVE", optionally "therefrom"/"thereout and
@@ -50,7 +51,8 @@ _LOCATOR = re.compile(
 )
 # A measured extent: a width, area or any stated feet names land taken out.
 _DIMENSION = re.compile(
-    r"\d[\d,.]*\s*(?:feet|foot|ft\b|acres?|sq\b|square|['’′])|\b(?:wide|width)\b",
+    rf"[\d{VULGAR_FRACTIONS}][,.]*\s*(?:[{NUMERIC_DASHES}]\s*)?"
+    r"(?:feet|foot|ft\b|acres?|sq\b|square|['’′])|\b(?:wide|width)\b",
     re.IGNORECASE,
 )
 _PORTION = re.compile(r"\b(?:portions?|parts?)\b", re.IGNORECASE)
