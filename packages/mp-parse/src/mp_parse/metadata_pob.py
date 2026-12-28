@@ -154,11 +154,15 @@ def extract_surveyor_certification(text: str) -> str | None:
     Returns:
         Surveyor certification string or None if not found
     """
+    opener = re.search(r"That\s+I,\s+", text, re.IGNORECASE)
+    if opener:
+        qualification = re.compile(
+            r",\s+(?:a\s+)?(?:Licensed|Registered|Professional)", re.IGNORECASE
+        ).search(text, opener.end() + 1)
+        if qualification:
+            return text[opener.end() : qualification.start()].strip()
+
     patterns = [
-        (
-            r"(?:That\s+I,\s+)(.+?)(?:,\s+(?:a\s+)?(?:Licensed|Registered|Professional))",
-            re.IGNORECASE | re.DOTALL,
-        ),
         (r"(?:Certified\s+by:\s*)(.+?)(?:\.|$)", re.IGNORECASE),
         (r"(?:Surveyed\s+by\s+)(.+?)(?:\.|$)", re.IGNORECASE),
         (r"(I\s+hereby\s+certify\s+.+?)(?:\.|$)", re.IGNORECASE),

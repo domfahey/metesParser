@@ -537,3 +537,18 @@ def test_unterminated_commencement_scans_once(opening: str) -> None:
     start = process_time()
     assert extract_poc(text) == ""
     assert process_time() - start < 0.5
+
+
+def test_unterminated_certification_scans_once() -> None:
+    from time import process_time
+
+    from mp_parse.metadata import extract_surveyor_certification
+
+    text = "That I, a " * 5000
+    start = process_time()
+    assert extract_surveyor_certification(text) is None
+    assert process_time() - start < 0.5
+    assert (
+        extract_surveyor_certification("That I, Zoë García, Jr., a Licensed Surveyor")
+        == "Zoë García, Jr."
+    )
