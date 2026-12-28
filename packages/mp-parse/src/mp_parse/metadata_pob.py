@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 
+from .text_boundaries import ends_sentence, is_abbreviation_period
+
 _POB_OPENERS = (
     re.compile(r"BEGINNING\s+at\s+", re.IGNORECASE),
     re.compile(r"POB\s+at\s+", re.IGNORECASE),
@@ -32,9 +34,13 @@ def extract_pob(text: str) -> str:
         match = opener.search(text)
         if match is None or match.end() >= no_terminator_from:
             continue
-        end = _POB_TERMINATOR.search(text, match.end())
-        if end is not None:
-            return text[match.end() : end.start()].strip()
+        for end in _POB_TERMINATOR.finditer(text, match.end()):
+            stop = end.start()
+            if end.group() == "." and is_abbreviation_period(text, stop):
+                if not ends_sentence(text, stop):
+                    continue
+                stop += 1
+            return text[match.end() : stop].strip()
         no_terminator_from = match.end()
 
     return ""

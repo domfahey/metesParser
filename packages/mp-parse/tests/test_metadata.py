@@ -552,3 +552,12 @@ def test_unterminated_certification_scans_once() -> None:
         extract_surveyor_certification("That I, Zoë García, Jr., a Licensed Surveyor")
         == "Zoë García, Jr."
     )
+
+
+def test_pob_keeps_abbreviations_before_the_corner() -> None:
+    from mp_parse.metadata import extract_pob
+
+    corner = "a pin on Main St. at Lot No. 12, 3.5 feet from J. Díaz"
+    assert extract_pob(f"BEGINNING at {corner}; THENCE north") == corner
+    assert extract_pob("POB at Lot B. Subject to easements.") == "Lot B"
+    assert extract_pob("BEGINNING at a pin on Main St. THENCE north") == "a pin on Main St."
