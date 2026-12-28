@@ -366,7 +366,9 @@ def inspect_plot(inspector: _InspectorBase, directory: Path) -> None:
                 "stale",
             )
         else:
-            replayed, _ = _request(raw, manifest["source_name"], manifest["input_format"])
+            replayed, kind = _request(raw, manifest["source_name"], manifest["input_format"])
+            if kind == "txt":
+                node["identities"]["input_kind"] = "text"
             if replayed != request:
                 inspector.issue(
                     node,

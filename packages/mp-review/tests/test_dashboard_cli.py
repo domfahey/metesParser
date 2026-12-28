@@ -77,3 +77,31 @@ def test_dashboard_cli_uses_configured_output_root(tmp_path):
     completed = run_cli(FIXTURES / "dashboard-absolute.json", "--settings", settings)
     assert completed.returncode == 1, completed.stderr
     assert len(list((tmp_path / "reviews").glob("review-*/dashboard.html"))) == 1
+
+
+def test_failed_dashboard_preparation_allows_same_destination_retry(tmp_path, monkeypatch):
+    from mp_review import dashboard
+
+    def stale(*args, **kwargs):
+        raise ValueError("stale placement")
+
+    source = FIXTURES / "dashboard-absolute.json"
+    output = tmp_path / "view"
+    with monkeypatch.context() as patch:
+        patch.setattr(dashboard, "_prepare_dashboard_with_token", stale)
+        assert dashboard.dashboard_file(source, output)["status"] == "error"
+    assert not output.exists()
+    assert dashboard.dashboard_file(source, output)["status"] == "needs_review"
+
+
+@pytest.mark.parametrize("suffix", [".", "cache"])
+def test_dashboard_rejects_cache_in_output_before_preparation(tmp_path, suffix):
+    from mp_review.dashboard import dashboard_file
+
+    source = FIXTURES / "dashboard-absolute.json"
+    output = tmp_path / "view"
+    result = dashboard_file(source, output, cache_dir=output / suffix)
+    assert result["status"] == "error"
+    assert "Cache directory must be outside the output directory" in result["errors"][0]["message"]
+    assert not output.exists()
+    assert dashboard_file(source, output, cache_dir=tmp_path / "cache")["status"] == "needs_review"

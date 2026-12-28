@@ -98,6 +98,14 @@ function tangentChordToleranceDeg(deltaErrorRad, deflectionErrorRad) {
   const tol = (deflectionErrorRad * 180 / Math.PI) + (deltaErrorRad * 180 / Math.PI) / 2.0;
   return Math.min(Math.max(tol, TANGENT_CHORD_TOLERANCE_DEG), TANGENT_CHORD_TOLERANCE_CAP_DEG);
 }
+const INDEFINITE_COURSE_NOTE = "indefinite course - requires review";
+// Mirrors mp_verify.traverse._indefinite: the persisted CSV note counts as the flag.
+function isIndefinite(call) {
+  if (call.is_indefinite) return true;
+  const notes = typeof call.notes === "string" ? call.notes : "";
+  return notes === INDEFINITE_COURSE_NOTE || notes.startsWith(INDEFINITE_COURSE_NOTE + "; ")
+    || notes.endsWith("; " + INDEFINITE_COURSE_NOTE) || notes.includes("; " + INDEFINITE_COURSE_NOTE + "; ");
+}
 function hasCurveEvidence(call) {
   return Boolean(
     call.curve_dir || call.curve_type || call.non_tangent || call.radial_bearing || call.chord_bearing
@@ -165,7 +173,7 @@ function resolveCircularArc(call) {
   }
   if (!call.non_tangent && courseAz !== null && radialImplied !== null) {
     const errRad = angleHalfUnitRad(radialImplied) + angleHalfUnitRad(courseAz);
-    if (residual(radialImplied, courseAz) > tangentChordToleranceDeg(deltaErrorRad, errRad)) throw Error("Inconsistent curve tangent and radial bearings.");
+    if (residual(radialImplied, courseAz) > tangentChordToleranceDeg(0, errRad)) throw Error("Inconsistent curve tangent and radial bearings.");
   }
   let startTangent, chordMoveAz;
   if (chordAz !== null) {
@@ -175,6 +183,8 @@ function resolveCircularArc(call) {
     if (radialImplied === null) throw Error("Non-tangent curve requires chord_bearing or radial_bearing.");
     startTangent = radialImplied;
     chordMoveAz = mod(startTangent + sign * sweepDeg / 2.0);
+    // As in mp_verify.traverse._direction_conflict, a radial-derived chord is checked too.
+    if (courseAz === null && call.direction_text && cardinalConflictsBearing(call.direction_text, chordMoveAz)) throw Error("Incomplete or conflicting curve cardinal direction.");
   } else {
     if (courseAz === null) throw Error("Complete finite bearings and positive distances are required.");
     startTangent = mod(courseAz);
@@ -229,7 +239,7 @@ function calculateScenario(calculation, calls) {
       const item = calls.find(c => c.id === course.course_id);
       if (!item) throw Error("Missing relative course mapping.");
       const c = item.call;
-      if (!c || c.is_exception || c.is_meander || c.is_indefinite || hasCurveEvidence(c)) throw Error(unsupportedMsg);
+      if (!c || c.is_exception || c.is_meander || isIndefinite(c) || hasCurveEvidence(c)) throw Error(unsupportedMsg);
       const d = c.distance_ft, h = rel.headings[index];
       if (typeof d !== "number" || !Number.isFinite(d) || d <= 0 || typeof h !== "number" || !Number.isFinite(h)) throw Error("Complete finite bearings and positive distances are required.");
       const [dx, dy] = calculateDeltas(h, d);
@@ -237,7 +247,7 @@ function calculateScenario(calculation, calls) {
     });
   } else {
     const active = calls.filter(c => !(c.call && c.call.is_tie_in));
-    if (active.some(c => !c.call || c.call.is_exception || c.call.is_meander || c.call.is_indefinite)) throw Error(unsupportedMsg);
+    if (active.some(c => !c.call || c.call.is_exception || c.call.is_meander || isIndefinite(c.call))) throw Error(unsupportedMsg);
     courses = active.map(item => {
       const c = item.call;
       if (hasCurveEvidence(c)) {
@@ -318,7 +328,7 @@ function diagnoseScenario(calculation, calls) {
   if (records.some(c=>!c.call)) return unavailable('incomplete','Unknown source calls block diagnosis; no partial residual was manufactured.');
   const active = records.filter(c=>!c.call.is_tie_in), excluded = records.filter(c=>c.call.is_tie_in).map(c=>c.id);
   if (active.some(c=>c.call.curve_dir || c.call.curve_type || c.call.non_tangent || c.call.radial_bearing || c.call.chord_bearing || c.call.radius_ft !== null && c.call.radius_ft !== undefined || c.call.is_exception || c.call.is_meander)) return {...unavailable('unsupported','Curves, meanders and exception boundaries are unsupported; no partial residual was manufactured.'),excluded_call_ids:excluded};
-  if (active.length < 3 || active.some(c=>c.call.is_indefinite || !Number.isFinite(c.call.bearing_azimuth_deg_from_north) || !Number.isFinite(c.call.distance_ft) || c.call.distance_ft <= 0)) return {...unavailable('incomplete','At least three complete finite straight boundary courses are required.'),excluded_call_ids:excluded};
+  if (active.length < 3 || active.some(c=>isIndefinite(c.call) || !Number.isFinite(c.call.bearing_azimuth_deg_from_north) || !Number.isFinite(c.call.distance_ft) || c.call.distance_ft <= 0)) return {...unavailable('incomplete','At least three complete finite straight boundary courses are required.'),excluded_call_ids:excluded};
   const derivatives = active.map(item=>{
     const d=item.call.distance_ft, a=item.call.bearing_azimuth_deg_from_north*Math.PI/180, sine=Math.sin(a), cosine=Math.cos(a), factor=Math.PI/648000;
     return {call_id:item.id, distance_derivative:{east:sine,north:cosine}, angle_derivative_per_radian:{east:d*cosine,north:-d*sine}, angle_derivative_per_arcsecond:{east:d*cosine*factor,north:-d*sine*factor}};

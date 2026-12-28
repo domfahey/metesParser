@@ -409,3 +409,28 @@ def test_delivery_pdf_enforces_pillow_format_allowlist_and_blocks_malformed_rast
     eps_snap = base.model_copy(update={"items": (eps_item,)})
     with pytest.raises(ValueError, match="Unsupported or invalid delivery raster image"):
         render_delivery_pdf(eps_snap)
+
+
+def test_svg_rejects_header_only_png_with_matching_digest():
+    import base64
+    import hashlib
+
+    import pytest
+    from mp_models.raster import RasterLayer
+    from PIL import Image
+
+    stream = io.BytesIO()
+    Image.new("RGB", (10, 20)).save(stream, format="PNG")
+    header = stream.getvalue()[:33]
+    value = _oriented_raster_snapshot(1)
+    item = value.items[0]
+    data = item.raster.model_dump()
+    data.update(
+        mime_type="image/png",
+        sha256=hashlib.sha256(header).hexdigest(),
+        data_base64=base64.b64encode(header).decode(),
+    )
+    layer = RasterLayer.model_validate(data)
+    altered = item.model_copy(update={"raster": layer})
+    with pytest.raises(ValueError):
+        render_delivery_svg(value.model_copy(update={"items": [altered]}))

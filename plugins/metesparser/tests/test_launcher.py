@@ -262,3 +262,32 @@ def test_preview_start_failure_is_structured(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(launcher.os, "execvpe", fail)
     assert launcher.main(["serve-map", "map-output"]) == 2
     assert json.loads(capsys.readouterr().out)["errors"][0]["code"] == "launcher_error"
+
+
+def test_empty_cache_setting_uses_home(monkeypatch, tmp_path):
+    setup_launcher(monkeypatch, make_runtime(tmp_path))
+    monkeypatch.setenv("XDG_CACHE_HOME", "")
+    env = {}
+
+    def capture(command, **kwargs):
+        env.update(kwargs["env"])
+        return SimpleNamespace(returncode=0, stdout="{}", stderr="")
+
+    monkeypatch.setattr(launcher.subprocess, "run", capture)
+    assert launcher.main(["review", "input.txt"]) == 0
+    assert Path(env["UV_CACHE_DIR"]) == Path.home() / ".cache/metesparser/uv-cache"
+
+
+@pytest.mark.parametrize("missing", ["pyproject.toml", "uv.lock", "wheels/engine.whl"])
+def test_fingerprint_requires_complete_runtime(tmp_path, missing):
+    runtime = make_runtime(tmp_path)
+    path = runtime / "engine.json"
+    metadata = json.loads(path.read_text())
+    del metadata["sha256"][missing]
+    metadata["fingerprint"] = hashlib.sha256(
+        json.dumps(metadata["sha256"], sort_keys=True).encode()
+    ).hexdigest()
+    path.write_text(json.dumps(metadata))
+    fingerprint, error = launcher.validate_runtime(runtime)
+    assert fingerprint is None
+    assert missing in error

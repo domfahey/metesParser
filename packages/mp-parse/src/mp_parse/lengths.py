@@ -33,10 +33,15 @@ _IMPLICIT_COMPOUND_PAIRS = {
 
 
 _EQUIVALENT_UNITS = {"pole", "rod", "perch"}
+_FOOT_SPELLINGS = {"feet", "foot", "ft"}
 
 
 def _same_unit_family(first: str, second: str) -> bool:
-    return first == second or (first in _EQUIVALENT_UNITS and second in _EQUIVALENT_UNITS)
+    return (
+        first == second
+        or (first in _EQUIVALENT_UNITS and second in _EQUIVALENT_UNITS)
+        or (first in _FOOT_SPELLINGS and second in _FOOT_SPELLINGS)
+    )
 
 
 def _singular_unit(unit: str) -> str:

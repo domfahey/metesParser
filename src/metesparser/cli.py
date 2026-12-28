@@ -513,6 +513,11 @@ def extract_command(
     command_logger.info("Processing deed PDF")
 
     try:
+        destination = Path(output)
+        if audit:
+            _require_safe_output_path(destination)
+        if destination.exists() and not destination.is_file():
+            raise ValueError("Extraction output must be a file")
         outcome = _extract_and_publish(
             pdf_file,
             output,

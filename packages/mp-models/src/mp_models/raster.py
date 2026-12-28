@@ -255,7 +255,8 @@ def image_orientation(data: bytes) -> int | None:
             kind = data[offset + 4 : offset + 8]
             if kind == b"eXIf":
                 return _tiff_orientation(data[offset + 8 : offset + 8 + length])
-            if kind in (b"IDAT", b"IEND"):
+            # Scan through IDAT: a late eXIf may still be applied by a decoder.
+            if kind == b"IEND":
                 break
             offset += 12 + length
     elif data[:4] == b"RIFF" and data[8:12] == b"WEBP":

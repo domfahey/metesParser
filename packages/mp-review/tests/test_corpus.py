@@ -3,6 +3,7 @@ import math
 from pathlib import Path
 
 import pytest
+from mp_review import corpus, path_safety
 from mp_review.cli import main
 from mp_review.corpus import run_corpus
 
@@ -291,3 +292,82 @@ def test_corpus_rejects_malformed_manifest_case_fields_and_missing_selected_call
     assert assertions["calls[4].distance_ft"]["actual"] == "<missing call>"
     assert assertions["calls[4].distance_ft"]["passed"] is False
     assert assertions["calls[4].direction_text"]["tolerance"] is None
+
+
+def _square_manifest(tmp_path: Path, outside_path: str) -> Path:
+    manifest = {
+        "schema_version": "1.0",
+        "reviewed_basis": "Reviewed containment cases.",
+        "cases": [
+            {
+                "id": "outside",
+                "input": {"kind": "text", "path": outside_path},
+                "expect": {"status": "checks_passed"},
+            },
+            {
+                "id": "local",
+                "input": {"kind": "text", "path": "square.txt"},
+                "expect": {"status": "checks_passed", "call_count": 4},
+            },
+        ],
+    }
+    fixtures = tmp_path / "fixtures"
+    fixtures.mkdir()
+    (fixtures / "square.txt").write_bytes((FIXTURES / "square.txt").read_bytes())
+    (tmp_path / "outside.txt").write_bytes((FIXTURES / "square.txt").read_bytes())
+    (fixtures / "linked.txt").symlink_to(tmp_path / "outside.txt")
+    path = fixtures / "manifest.json"
+    path.write_text(json.dumps(manifest))
+    return path
+
+
+@pytest.mark.parametrize("outside_path", ["../outside.txt", "linked.txt"])
+def test_manifest_input_outside_its_directory_fails_only_that_case(tmp_path, outside_path):
+    report = run_corpus(_square_manifest(tmp_path, outside_path))
+    by_id = {case["id"]: case for case in report["cases"]}
+    assert by_id["outside"]["status"] == "failed"
+    assert "result" not in by_id["outside"]
+    assert by_id["local"]["status"] == "passed"
+
+
+def test_corpus_report_refuses_an_existing_file_or_symlink(tmp_path):
+    existing = tmp_path / "report.json"
+    existing.write_bytes(b"keep")
+    sentinel = tmp_path / "sentinel.txt"
+    sentinel.write_bytes(b"sentinel")
+    link = tmp_path / "link.json"
+    link.symlink_to(sentinel)
+    for dest in (existing, link):
+        with pytest.raises(ValueError, match="already exists"):
+            run_corpus(FIXTURES / "corpus.json", dest)
+    assert existing.read_bytes() == b"keep"
+    assert sentinel.read_bytes() == b"sentinel"
+
+
+def test_corpus_report_refuses_a_symlinked_ancestor(tmp_path):
+    real = tmp_path / "real"
+    real.mkdir()
+    (tmp_path / "alias").symlink_to(real, target_is_directory=True)
+    with pytest.raises(ValueError, match="symlink"):
+        run_corpus(FIXTURES / "corpus.json", tmp_path / "alias" / "report.json")
+    assert list(real.iterdir()) == []
+
+
+def test_corpus_input_swapped_for_a_symlink_after_validation_is_not_read(tmp_path, monkeypatch):
+    manifest = _square_manifest(tmp_path, "square.txt")
+    target = manifest.parent / "square.txt"
+    real_require = path_safety.require_safe_file
+
+    def swap_after_validation(path, *args, **kwargs):
+        validated = real_require(path, *args, **kwargs)
+        target.unlink()
+        target.symlink_to(tmp_path / "outside.txt")
+        return validated
+
+    monkeypatch.setattr(path_safety, "require_safe_file", swap_after_validation)
+    monkeypatch.setattr(corpus, "require_safe_file", swap_after_validation, raising=False)
+    first = run_corpus(manifest)["cases"][0]
+    assert target.is_symlink()
+    assert first["status"] == "failed"
+    assert "result" not in first
+    assert "symlink refused" in first["error"]["message"]

@@ -1753,7 +1753,13 @@ class PDFProcessor:
         )
 
         try:
-            result = json.loads(raw_response or "{}")
+            payload = raw_response or "{}"
+            fenced = re.fullmatch(
+                r"\x60{3}(?:json)?[ \t]*\r?\n(.*?)\r?\n\x60{3}",
+                payload.strip(),
+                re.IGNORECASE | re.DOTALL,
+            )
+            result = json.loads(fenced.group(1) if fenced else payload)
         except json.JSONDecodeError as exc:  # pragma: no cover - defensive
             raise ValueError("LLM returned invalid JSON when extracting calls") from exc
 

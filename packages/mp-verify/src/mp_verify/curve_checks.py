@@ -183,9 +183,9 @@ def radial_tangent_issue(call: DeedCall) -> str | None:
     stated = call.bearing_azimuth_deg_from_north
     diff = abs(implied - stated) % 360.0
     diff = min(diff, 360.0 - diff)
-    _, delta_error = stated_sweep_with_error(call)
+    # Tangent and radial are orthogonal regardless of sweep: only bearing rounding counts.
     err = bearing_difference_uncertainty_rad(implied, stated)
-    if diff > tangent_chord_tolerance_deg(delta_error, err):
+    if diff > tangent_chord_tolerance_deg(0.0, err):
         return (
             f"Course {call.course}: stated tangent and radial bearings are inconsistent "
             f"(tangent {stated:.4f}\u00b0 stated, {implied:.4f}\u00b0 from radial)"

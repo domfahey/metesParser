@@ -188,6 +188,57 @@ def test_official_blank_qualifier_is_retained_exactly(qualifier):
     assert f"PCLQCODE = '{qualifier}'" in calls[1][1]["where"]
 
 
+@pytest.mark.parametrize("provider_qualifier", ["missing", None])
+def test_absent_provider_qualifier_never_matches_the_text_none(provider_qualifier):
+    normal, _ = client()
+
+    def get(url, params):
+        result = json.loads(normal(url, params))
+        if params.get("f") == "geojson":
+            properties = result["features"][0]["properties"]
+            if provider_qualifier == "missing":
+                del properties["PCLQCODE"]
+            else:
+                properties["PCLQCODE"] = None
+        return json.dumps(result).encode()
+
+    with pytest.raises(ValueError, match="different parcel identifier"):
+        fetch_njgin(
+            municipality="0101",
+            block="1",
+            lot="2",
+            qualifier="None",
+            target_crs="EPSG:3857",
+            fetch=get,
+        )
+
+
+def test_duplicate_provider_json_keys_are_rejected():
+    normal, _ = client((7, 8))
+
+    def get(url, params):
+        if params.get("returnIdsOnly") == "true":
+            return b'{"objectIds": [7], "objectIds": [8], "objectIdFieldName": "OBJECTID"}'
+        return normal(url, params)
+
+    with pytest.raises(ValueError, match="duplicate JSON key"):
+        fetch_njgin(municipality="0101", block="1", lot="2", target_crs="EPSG:3857", fetch=get)
+
+
+@pytest.mark.parametrize("stamp", [True, 10**30])
+def test_invalid_provider_update_timestamp_fails_closed(stamp):
+    normal, _ = client()
+
+    def get(url, params):
+        result = json.loads(normal(url, params))
+        if params.get("f") == "geojson":
+            result["features"][0]["properties"]["PCLLASTUPD"] = stamp
+        return json.dumps(result).encode()
+
+    with pytest.raises(ValueError, match="PCLLASTUPD"):
+        fetch_njgin(municipality="0101", block="1", lot="2", target_crs="EPSG:3857", fetch=get)
+
+
 def test_provider_http_helper_identifier_schema_and_response_guardrails(monkeypatch):
     import io
 

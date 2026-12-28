@@ -14,7 +14,7 @@ from mp_models.delivery import DeliveryPrimitive, DeliverySnapshot
 from mp_models.plot import XY
 from mp_verify.plot import unit_factor
 
-from .raster_guard import require_upright_raster
+from .raster_guard import require_upright_raster, validate_render_image
 
 
 def _presentation(snapshot: DeliverySnapshot, p: XY) -> XY:
@@ -191,7 +191,7 @@ def render_delivery_svg(snapshot: DeliverySnapshot) -> str:
         )
         if item.raster:
             r = item.raster
-            require_upright_raster(r)
+            validate_render_image(base64.b64decode(r.data_base64, validate=True))
             a = _presentation(snapshot, _raster_point(snapshot, r, (-0.5, -0.5)))
             b = _presentation(snapshot, _raster_point(snapshot, r, (0.5, -0.5)))
             c = _presentation(snapshot, _raster_point(snapshot, r, (-0.5, 0.5)))

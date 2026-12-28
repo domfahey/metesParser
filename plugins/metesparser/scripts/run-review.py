@@ -44,6 +44,13 @@ def validate_runtime(runtime: Path) -> tuple[str | None, str | None]:
         encoded_hashes = json.dumps(hashes, sort_keys=True).encode("utf-8")
         if hashlib.sha256(encoded_hashes).hexdigest() != fingerprint:
             raise ValueError("fingerprint does not match the runtime SHA256 map")
+        required = {"pyproject.toml", "uv.lock"}
+        required.update(
+            path.relative_to(runtime).as_posix() for path in (runtime / "wheels").glob("*.whl")
+        )
+        missing = required.difference(hashes)
+        if missing:
+            raise ValueError(f"Missing runtime hashes for {', '.join(sorted(missing))}")
         root = runtime.resolve()
         for relative_path, expected in hashes.items():
             if not isinstance(relative_path, str) or not isinstance(expected, str):
@@ -111,7 +118,7 @@ def main(argv: list[str] | None = None) -> int:
             validation_error or "The plugin's locked runtime fingerprint could not be validated."
         )
 
-    cache_root = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
+    cache_root = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
     env = os.environ.copy()
     env["UV_PROJECT_ENVIRONMENT"] = str(cache_root / "metesparser" / fingerprint / "venv")
     env["UV_CACHE_DIR"] = str(cache_root / "metesparser" / "uv-cache")

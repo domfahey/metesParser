@@ -129,10 +129,17 @@ def test_extract_command_handles_missing_pdf_path():
     assert exc.value.code == 1
 
 
-def test_extract_command_exports_verified_csv(monkeypatch, tmp_path):
+@pytest.mark.parametrize("layout", ["direct", "parent", "symlink"])
+def test_extract_command_exports_verified_csv(monkeypatch, tmp_path, layout):
     pdf = tmp_path / "deed.pdf"
     pdf.write_text("pdf")
     output = tmp_path / "out.csv"
+    if layout == "parent":
+        (tmp_path / "sub").mkdir()
+        output = tmp_path / "sub" / ".." / "out.csv"
+    elif layout == "symlink":
+        (tmp_path / "link").symlink_to(tmp_path, target_is_directory=True)
+        output = tmp_path / "link" / "out.csv"
     legal_desc = LegalDescription(
         calls=[
             DeedCall(
@@ -1251,3 +1258,12 @@ class TestExtractAuditAndEscalationFlags:
         assert len(manifests) == 1
         assert manifests[0].llm_provider == "gemini"
         assert manifests[0].llm_model == "gemini-test"
+
+
+def test_extract_rejects_parent_traversal_before_ocr(monkeypatch, tmp_path):
+    pdf = tmp_path / "deed.pdf"
+    pdf.touch()
+    monkeypatch.setattr(cli, "_extract_and_publish", lambda *a, **kw: pytest.fail("started OCR"))
+    with pytest.raises(SystemExit) as error:
+        cli.extract_command(str(pdf), str(tmp_path / ".." / "out.csv"), audit=True)
+    assert error.value.code == 1

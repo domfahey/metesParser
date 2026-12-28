@@ -343,6 +343,11 @@ def test_tiff_png_and_webp_exif_orientation_parsing():
     png_no_exif = b"\x89PNG\r\n\x1a\n" + ihdr_chunk + idat_chunk
     assert image_orientation(_png_with_exif(tiff)) == 6
     assert image_orientation(png_no_exif) is None
+    # An eXIf chunk after IDAT (before IEND) is still found: decoders may apply it.
+    late_exif = len(tiff).to_bytes(4, "big") + b"eXIf" + tiff + b"\x00\x00\x00\x00"
+    iend_chunk = (0).to_bytes(4, "big") + b"IEND" + b"\x00\x00\x00\x00"
+    assert image_orientation(png_no_exif + late_exif + iend_chunk) == 6
+    assert image_orientation(png_no_exif + iend_chunk + late_exif) is None
 
     # WebP with preceding odd-length chunk and EXIF chunk (with and without Exif\0\0 header).
     odd_chunk = b"JUNK" + (3).to_bytes(4, "little") + b"abc\x00"

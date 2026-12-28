@@ -298,3 +298,21 @@ def test_process_deed_pdf_applies_supported_inferred_unit_and_warns_on_unsupport
 def test_compute_prompt_hash_returns_unknown_when_prompt_missing() -> None:
     processor = PDFProcessor(client=_DeterministicLLMClient(legal_description=""), cache=False)
     assert processor._compute_prompt_hash("nonexistent_prompt_xyz") == "unknown"
+
+
+def test_wheel_prompt_versions_match_packaged_prompts(monkeypatch, tmp_path):
+    import hashlib
+    from importlib import resources
+
+    from metesparser import pdf_processor
+    from metesparser.run_registry import get_prompt_versions
+
+    monkeypatch.setattr(
+        pdf_processor, "__file__", str(tmp_path / "site-packages/metesparser/pdf_processor.py")
+    )
+    processor = PDFProcessor(
+        client=_DeterministicLLMClient(legal_description=_CLEAN_SQUARE), cache=False
+    )
+    versions = get_prompt_versions(processor.prompts_dir)
+    raw = resources.files("mp_ocr").joinpath("prompts", "extract_calls.yaml").read_bytes()
+    assert versions["extract_calls"].content_hash == hashlib.sha256(raw).hexdigest()

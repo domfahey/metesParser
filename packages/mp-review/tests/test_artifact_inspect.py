@@ -1373,3 +1373,14 @@ def test_dashboard_saved_by_older_calculator_is_stale(dashboard_bundle):
     node = nodes(inspect(dashboard_bundle, "dashboard"), "dashboard_calculations")[0]
     assert node["status"] == "stale"
     assert "algorithm_version_mismatch" in codes(node)
+
+
+def test_unlinked_text_plot_warns_without_invalidating_local_replay(chain):
+    from mp_review.plot import plot_file
+
+    source = chain / "other.txt"
+    source.write_bytes((chain / "description-a.txt").read_bytes() + b"\n")
+    assert plot_file(source, chain / "plot", input_format="text")["status"] != "error"
+    node = nodes(inspect(chain, "plot"), "plot")[0]
+    assert node["local_status"] == "present_valid"
+    assert "unlinked_source_occurrence" in codes(node)

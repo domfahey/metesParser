@@ -120,3 +120,29 @@ def test_deeply_nested_request_json_is_an_error_not_a_traceback(tmp_path):
     assert "Traceback" not in result.stderr
     assert json.loads(result.stdout)["status"] == "error"
     assert not output.exists()
+
+
+def test_diagnostic_write_recursion_reports_partial_directory(tmp_path, monkeypatch, capsys):
+    import sys
+
+    from mp_review import cli, diagnostics
+
+    path = tmp_path / "input.json"
+    path.write_bytes(source_bytes())
+    output = tmp_path / "out"
+    write = diagnostics._atomic
+
+    def fail_second(target, content):
+        if target.name == "diagnostics.json":
+            raise RecursionError
+        write(target, content)
+
+    monkeypatch.setattr(diagnostics, "_atomic", fail_second)
+    monkeypatch.setattr(
+        sys, "argv", ["metes-review", "diagnose-closure", str(path), "--output-dir", str(output)]
+    )
+    with pytest.raises(SystemExit):
+        cli.main()
+    result = json.loads(capsys.readouterr().out)
+    assert result["errors"][0]["code"] == "internal_recursion_error"
+    assert str(output) in result["partial_output_directories"]

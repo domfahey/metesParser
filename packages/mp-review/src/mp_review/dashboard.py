@@ -189,6 +189,8 @@ def dashboard_file(
             raise ValueError("Output directory must not already exist or be a symlink")
         source_path = source_path.resolve(strict=True)
         directory = directory.resolve()
+        if cache_dir is not None and Path(cache_dir).resolve().is_relative_to(directory):
+            raise ValueError("Cache directory must be outside the output directory")
         artifact_names = (
             "source.json",
             "dashboard.html",
@@ -208,7 +210,6 @@ def dashboard_file(
                 parse_constant=_invalid_number,
             )
         )
-        directory.mkdir(parents=True, exist_ok=False)
         prepared, token = _prepare_dashboard_with_token(bundle, cache_dir=cache_dir)
         output = render_dashboard(prepared, validated=token)
         render_manifest = {
@@ -288,6 +289,7 @@ def dashboard_file(
                 },
             }
             result["online_map_availability"] = web_map.artifact.availability
+        directory.mkdir(parents=True, exist_ok=False)
         for name, content in artifacts.items():
             if (directory / name).resolve() == Path(path).resolve():
                 raise ValueError("Output must not overwrite the original input bundle")

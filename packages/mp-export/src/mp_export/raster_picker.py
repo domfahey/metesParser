@@ -6,7 +6,7 @@ import base64
 import json
 from typing import Any
 
-from mp_models.raster import image_header
+from .raster_guard import validate_render_image
 
 _HTML = r"""<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; object-src 'none'">
@@ -53,7 +53,7 @@ def render_raster_picker(data: bytes, config: dict[str, Any], *, controls_sha256
     """Render exact supported image bytes and schema-validated controls supplied by adapter."""
     import hashlib
 
-    mime, width, height = image_header(data)
+    mime, width, height = validate_render_image(data)
     seed = {
         "image_url": f"data:{mime};base64," + base64.b64encode(data).decode(),
         "image_sha256": hashlib.sha256(data).hexdigest(),

@@ -42,6 +42,19 @@ def test_bad_input_never_creates_output_or_echoes_source(tmp_path):
     assert not output.exists()
 
 
+def test_duplicate_json_keys_are_refused_before_publication(tmp_path):
+    # Inspection rejects duplicate keys, so publication must too.
+    raw = FIXTURE.read_bytes().strip()
+    assert raw.startswith(b"{")
+    # The later, valid "pairs" wins under ordinary decoding.
+    duplicated = b'{"pairs": "shadowed",' + raw[1:]
+    source = tmp_path / "request.json"
+    source.write_bytes(duplicated)
+    output = tmp_path / "out"
+    assert compare_descriptions_file(source, output)["status"] == "error"
+    assert not output.exists()
+
+
 def test_reject_symlink_input(tmp_path):
     source = tmp_path / "link.json"
     source.symlink_to(FIXTURE.resolve())

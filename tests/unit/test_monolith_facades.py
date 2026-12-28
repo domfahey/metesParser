@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -115,6 +116,13 @@ class TestPdfProcessorFacade:
             "extract_legal_description",
             "normalize_text",
         ]
+
+    def test_monolith_calls_prompt_has_parseable_json_example(self) -> None:
+        prompt = Path(mono_pdf.__file__).parent / "prompts" / "extract_calls.yaml"
+        example = (
+            prompt.read_text(encoding="utf-8").split("<json_schema>")[1].split("</json_schema>")[0]
+        )
+        assert json.loads(example)["calls"][0]["course"] == 1
 
     def test_prompts_directories_remain_byte_identical(self) -> None:
         repo_root = Path(__file__).resolve().parents[2]

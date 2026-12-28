@@ -475,12 +475,17 @@ def _prepare_calls(
             if edit and edit.structured_input is not None and edit.action != "remove":
                 try:
                     inherited: float | None = None
-                    if edit.structured_input.get("orientation") == "inherited_tangent":
+                    # The tangent comes from the course directly before this one, so a
+                    # tie-in there leaves nothing to inherit.
+                    if (
+                        edit.structured_input.get("orientation") == "inherited_tangent"
+                        and previous
+                        and previous[-1].role == "boundary"
+                    ):
                         if original is not None:
                             source_index = source_index_by_id[cid]
                             if (
                                 source_index > 0
-                                and previous
                                 and previous[-1].id == source_order[source_index - 1]
                             ):
                                 inherited = running_tangent if chain_valid else None
@@ -532,7 +537,8 @@ def _prepare_calls(
             output.append(prepared)
             if not prepared.removed:
                 previous.append(prepared)
-                if chain_valid:
+                # A tie-in is off the boundary chain: skipped, not a break.
+                if chain_valid and prepared.role != "tie_in":
                     if prepared.role != "boundary" or prepared.call is None:
                         chain_valid = False
                         running_tangent = None
