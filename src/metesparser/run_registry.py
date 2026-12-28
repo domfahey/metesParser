@@ -11,6 +11,7 @@ from itertools import groupby
 from pathlib import Path
 
 import structlog
+from mp_review.path_safety import atomic_write_bytes
 from pydantic import BaseModel, ConfigDict, Field
 
 from .models import ClosureResult
@@ -162,7 +163,7 @@ def write_run_manifest(manifest: RunManifest, runs_dir: Path) -> Path:
     run_id_digest = hashlib.sha256(manifest.run_id.encode("utf-8")).hexdigest()
     filename = f"{ts}-{slug}-{run_id_digest}.json"
     path = runs_dir / filename
-    path.write_text(manifest.model_dump_json(indent=2), encoding="utf-8")
+    atomic_write_bytes(path, manifest.model_dump_json(indent=2).encode("utf-8"))
     logger.debug("Run manifest written", path=str(path))
     return path
 

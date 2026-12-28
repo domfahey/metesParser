@@ -235,3 +235,16 @@ class TestFormatComparisonTable:
 
         output = format_comparison_table([manifest])
         assert "abcdef1" in output
+
+
+def test_manifest_reader_cannot_mix_two_versions(tmp_path: Path) -> None:
+    from metesparser.run_registry import write_run_manifest
+
+    first = _manifest(1).model_copy(update={"llm_model": "old-model"})
+    second = first.model_copy(update={"llm_model": "new-model", "parser_version": "1.0.0"})
+    path = write_run_manifest(first, tmp_path)
+    with path.open("rb", buffering=0) as reader:
+        prefix = reader.read(path.read_bytes().index(b"old-model") + len(b"old-model"))
+        assert write_run_manifest(second, tmp_path) == path
+        assert RunManifest.model_validate_json(prefix + reader.read()) == first
+    assert RunManifest.model_validate_json(path.read_bytes()) == second
