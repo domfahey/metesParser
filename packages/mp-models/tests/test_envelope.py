@@ -56,3 +56,21 @@ def test_passthrough_extra_fields_round_trip():
     buf.seek(0)
     restored = list(read_jsonl(buf))[0]
     assert restored.model_extra == {"custom_batch_id": "batch-42"}
+
+
+def test_mixed_stream_preserves_duplicates_order_and_verbatim_evidence():
+    from mp_models.envelope import ClosureResultMessage, LegalDescriptionMessage
+
+    source = "北界.pdf"
+    text = 'N 45°30′ E\r\n"pin"\u2028café\x00'
+    raw = RawTextMessage(source=source, text=text, llm_provider="mock", llm_model="offline")
+    parsed = LegalDescriptionMessage(source=source, calls=[{"along": text}] * 2)
+    result = ClosureResultMessage(
+        source=source, is_verified=False, misclosure_ft=0.0, warnings=["missing course"]
+    )
+    messages = [raw, parsed, raw, result]
+    stream = io.StringIO()
+    for message in messages:
+        write_jsonl(stream, message)
+    stream.seek(0)
+    assert list(read_jsonl(stream)) == messages
