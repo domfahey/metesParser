@@ -117,3 +117,24 @@ def test_existing_output_and_duplicate_json_keys_are_errors_without_overwrite(tm
     source.write_text('{"id":"a","id":"b"}')
     assert analyze_corridor_file(source, tmp_path / "bad")["status"] == "error"
     assert not (tmp_path / "bad").exists()
+
+
+def test_replay_rejects_boolean_in_prepared_coordinates(tmp_path):
+    import hashlib
+
+    source = tmp_path / "input.json"
+    source.write_text(json.dumps(payload()))
+    output = tmp_path / "output"
+    assert analyze_corridor_file(source, output)["status"] == "needs_review"
+    plot = output / "centerline-prepared.json"
+    data = json.loads(plot.read_bytes())
+    start = data["geometry"]["primitives"][0]["start"]
+    assert start[0] == 0
+    start[0] = False
+    plot.write_text(json.dumps(data))
+    manifest = output / "corridor-manifest.json"
+    metadata = json.loads(manifest.read_bytes())
+    metadata["centerline_plot_sha256"] = hashlib.sha256(plot.read_bytes()).hexdigest()
+    manifest.write_text(json.dumps(metadata))
+    with pytest.raises(ValueError, match="prepared plot differs"):
+        replay_corridor(output)
