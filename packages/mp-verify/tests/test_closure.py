@@ -453,3 +453,12 @@ class TestMultiTractDoubleEntrySkipsAndAudit:
         verify_closure(near, audit_context=ctx)
         assert ctx.verification_audit is not None
         assert ctx.verification_audit.closure_summary["precision_ratio"].startswith("1:")
+
+
+def test_area_is_independent_of_grid_origin_and_vertex_order() -> None:
+    for origin in (0, 10_000_000, -10_000_000):
+        corners = [(0, 0), (100.0625, 0), (100.0625, 100.0625), (0, 100.0625)]
+        points = [Point(x=origin + x, y=origin + y) for x, y in corners]
+        for ring in (points, points[::-1], points[2:] + points[:2]):
+            assert calculate_area(ring) == 100.0625**2
+            assert calculate_area([*ring, ring[0]]) == 100.0625**2

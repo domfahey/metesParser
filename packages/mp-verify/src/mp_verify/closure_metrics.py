@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from itertools import pairwise
 
 from mp_models import DeedCall, Point
 
@@ -49,15 +50,15 @@ def calculate_area(points: list[Point], *, calls: list[DeedCall] | None = None) 
     if len(points) < 2:
         raise ValueError(f"Cannot calculate area with {len(points)} points (need at least 3)")
 
-    area = 0.0
-    n = len(points)
-
-    for i in range(n):
-        j = (i + 1) % n
-        area += points[i].x * points[j].y
-        area -= points[j].x * points[i].y
-
-    area /= 2.0
+    # Translate before multiplying to avoid cancellation at large grid coordinates.
+    origin = points[0]
+    area = (
+        math.fsum(
+            (a.x - origin.x) * (b.y - origin.y) - (b.x - origin.x) * (a.y - origin.y)
+            for a, b in pairwise(points)
+        )
+        / 2.0
+    )
     curved_area = 0.0
     for call in calls or []:
         # Only an arc whose start is fixed (stated tangent, chord and sweep, or a
