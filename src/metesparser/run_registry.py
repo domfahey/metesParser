@@ -183,7 +183,7 @@ def load_run_manifests(runs_dir: Path) -> list[RunManifest]:
         try:
             data = json.loads(json_file.read_text(encoding="utf-8"))
             manifests.append(RunManifest.model_validate(data))
-        except (json.JSONDecodeError, ValueError):
+        except (ValueError, RecursionError):
             logger.warning("Skipping malformed run manifest", path=str(json_file))
     return manifests
 

@@ -103,6 +103,7 @@ class TestLoadRunManifests:
         for manifest in (third, first, second):
             write_run_manifest(manifest, tmp_path)
         # One corrupt run must not hide the later valid records.
+        (tmp_path / "deep.json").write_text("[" * 50000 + "]" * 50000)
         (tmp_path / "2026-02-16T150030-bad.json").write_text("{invalid json", encoding="utf-8")
         (tmp_path / "2026-02-16T150130-incomplete.json").write_text("{}", encoding="utf-8")
         assert load_run_manifests(tmp_path) == [first, second, third]
