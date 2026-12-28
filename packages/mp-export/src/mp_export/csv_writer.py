@@ -558,7 +558,7 @@ def csv_text_to_calls(
     """
     calls: list[DeedCall] = []
     text = text.removeprefix("\ufeff")
-    reader = csv.reader(io.StringIO(text), strict=True)
+    reader = csv.reader(io.StringIO(text, newline=""), strict=True)
     try:
         header = next(reader, None)
         _require_supported_header(header)

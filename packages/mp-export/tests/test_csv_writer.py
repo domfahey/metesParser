@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import io
 import json
 
 import pytest
@@ -1004,3 +1005,21 @@ def test_export_verified_csv_multi_tract_validation_area_inheritance_and_marked_
     assert [p.name for p in written_marked] == ["marked_mt_verified_tract1.csv"]
     summary = (tmp_path / "marked_mt_verified.verification.txt").read_text(encoding="utf-8")
     assert "Tainted Main" in summary and "easement" in summary
+
+
+@pytest.mark.parametrize("ending", ["\r", "\n", "\r\n"])
+def test_csv_physical_lines_with_multiline_evidence(ending):
+    from mp_export.csv_writer import FIELDNAMES, csv_text_to_calls
+
+    stream = io.StringIO(newline="")
+    writer = csv.DictWriter(stream, fieldnames=FIELDNAMES, lineterminator=ending)
+    writer.writeheader()
+    evidence = f'pin, "A"{ending}café'
+    writer.writerow(
+        {"course": 1, "direction_text": "North", "distance_ft": "3.25", "along": evidence}
+    )
+    writer.writerow({"course": 2, "direction_text": "West", "distance_ft": "bad"})
+    rejected = []
+    calls = csv_text_to_calls(stream.getvalue(), strict=False, rejected_rows=rejected)
+    assert [call.along for call in calls] == [evidence]
+    assert [line for line, _ in rejected] == [4]
