@@ -435,3 +435,13 @@ def test_extract_distance_compound_table(text, expected):
     if value != 0.0 and result_ft > first_ft + 1e-9:
         rest = text[first.end() :]
         assert re.match(r"[A-Za-z]*\s*(?:,|\band\b)?\s*[\d.]+\s*[A-Za-z]", rest)
+
+
+@pytest.mark.parametrize(
+    "text", ["PRESERVING trees.", "unsubject to liens.", "altogether with trees."]
+)
+def test_deed_clause_requires_a_whole_keyword(text: str) -> None:
+    from mp_parse.metadata import extract_deed_clauses
+
+    assert extract_deed_clauses(text) == []
+    assert len(extract_deed_clauses("École — RESERVING trees.")) == 1

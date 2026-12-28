@@ -72,10 +72,10 @@ def extract_deed_clauses(text: str) -> list[DeedClause]:
     # "along with" is the conveyancing phrase before a conveyancing object or opening a
     # sentence (``CLOSING_ALONG_WITH``); inside a course it is adjoiner wording.
     patterns: list[tuple[str, ClauseType]] = [
-        (r"RESERVING\b", "reservation"),
-        (r"SUBJECT\s+TO\b", "subject_to"),
+        (r"\bRESERVING\b", "reservation"),
+        (r"\bSUBJECT\s+TO\b", "subject_to"),
         (
-            rf"TOGETHER\s+WITH\b|{CONVEYANCING_ALONG_WITH}|(?:^|(?<=[.\n]))\s*{CLOSING_ALONG_WITH}",
+            rf"\bTOGETHER\s+WITH\b|\b{CONVEYANCING_ALONG_WITH}|(?:^|(?<=[.\n]))\s*{CLOSING_ALONG_WITH}",
             "together_with",
         ),
     ]
