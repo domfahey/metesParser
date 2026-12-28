@@ -179,3 +179,13 @@ def test_yaml_decoder_limits_are_settings_errors(tmp_path, value):
     path.write_text(f"---\nenabled: {value}\n---", encoding="utf-8")
     with pytest.raises(SettingsError, match="Invalid settings"):
         read_settings(path)
+
+
+@pytest.mark.parametrize("value", ['!!int ""', '!!float ""', "!!bool maybe", "!!timestamp invalid"])
+def test_invalid_explicit_yaml_tags_are_settings_errors(tmp_path, value):
+    from mp_review.settings import SettingsError, read_settings
+
+    path = tmp_path / "settings.md"
+    path.write_text(f"---\nenabled: {value}\n---", encoding="utf-8")
+    with pytest.raises(SettingsError, match="Invalid settings"):
+        read_settings(path)

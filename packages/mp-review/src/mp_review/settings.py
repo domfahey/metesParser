@@ -47,6 +47,9 @@ def read_settings(path: Path | None) -> dict[str, Any]:
             settings = yaml.load("\n".join(lines[1:end]), Loader=UniqueKeyLoader)
         except (OverflowError, RecursionError) as exc:
             raise SettingsError("YAML exceeds decoder limits.") from exc
+        except (AttributeError, KeyError, IndexError) as exc:
+            # PyYAML's explicit scalar tags bypass implicit spelling checks.
+            raise SettingsError("Invalid tagged YAML value.") from exc
         if settings is None:
             settings = {}
         if not isinstance(settings, dict):
