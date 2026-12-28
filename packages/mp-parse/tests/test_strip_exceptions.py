@@ -351,3 +351,11 @@ def test_removal_preserves_identical_prefix_of_longer_exception() -> None:
     first = "Lot A except the East 20 feet in even width."
     text = first + " Lot B except the East 20 feet."
     assert remove_strip_exceptions(text) == first + " Lot B"
+
+
+def test_strip_leads_do_not_consume_the_end_of_land() -> None:
+    from mp_parse.metadata import remove_strip_exceptions
+
+    assert remove_strip_exceptions("The land except the East 20 feet.") == "The land"
+    text = "Nonsubject to an easement over the West 5 feet."
+    assert remove_strip_exceptions(text) == text

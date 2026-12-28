@@ -165,7 +165,8 @@ _STRIP_PATTERNS: list[re.Pattern[str]] = [
     # "LESS AND EXCEPT the North 10 feet of said lot conveyed for road purposes"
     # "EXCEPTING THEREFROM the Northerly 10 feet of the above described premises ..."
     re.compile(
-        _STRIP_LEAD
+        r"\b"
+        + _STRIP_LEAD
         + r"\s+(?:the\s+)"
         + _DIRECTION_GROUP
         + r"\s+"
@@ -179,7 +180,7 @@ _STRIP_PATTERNS: list[re.Pattern[str]] = [
     ),
     # "Subject to an Easement for Private Road Purposes over the West 30 Feet thereof"
     re.compile(
-        r"subject\s+to\s+(?:an?\s+)?(?P<purpose>[^.]*?)"
+        r"\bsubject\s+to\s+(?:an?\s+)?(?P<purpose>[^.]*?)"
         + r"\s+over\s+(?:the\s+)"
         + _DIRECTION_GROUP
         + r"\s+"
