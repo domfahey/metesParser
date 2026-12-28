@@ -248,7 +248,9 @@ def _strip_matches(text: str) -> list[tuple[int, int, re.Match[str]]]:
             if prior < prior_count and results[prior][0] < match.end():
                 continue
 
-            original = match.group(0).strip().rstrip(".")
+            end = match.end()
+            while end > match.start() and (text[end - 1] == "." or text[end - 1].isspace()):
+                end -= 1
 
             # Guard: a THENCE or quadrant bearing inside the strip's own clause makes
             # it a geometric exception, not a simple strip. A later sentence (the
@@ -268,7 +270,7 @@ def _strip_matches(text: str) -> list[tuple[int, int, re.Match[str]]]:
             if _METES_INDICATOR.search(clause):
                 continue
 
-            results.append((match.start(), match.start() + len(original), match))
+            results.append((match.start(), end, match))
 
         results.sort(key=lambda item: item[0])
     return results

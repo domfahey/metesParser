@@ -448,3 +448,13 @@ def test_ocr_joined_strip_blocks_verification_of_closed_square() -> None:
         assert not verify_closure(calls).is_fully_verified()
         assert "exception not applied:" in (calls[-1].notes or "")
         assert "the East 20 feet" in (calls[-1].notes or "")
+
+
+def test_strip_span_excludes_interleaved_periods_and_spaces() -> None:
+    from mp_parse.metadata_exceptions import strip_exception_spans
+
+    wording = "EXCEPT the East 20 feet"
+    for suffix in (" .", ". .", ".\u00a0.\u2003"):
+        text = f"Lot A. {wording}{suffix}"
+        ((start, end, strip),) = strip_exception_spans(text)
+        assert text[start:end] == strip["original_text"] == wording
