@@ -280,3 +280,9 @@ def test_full_circle_round_trip_respects_circumference_boundary(solver, radius):
     assert solver(radius_ft=radius, arc_length_ft=arc)["delta_deg"] == 360
     with pytest.raises(ValueError, match="exceeds 360"):
         solver(radius_ft=radius, arc_length_ft=math.nextafter(arc, math.inf))
+
+
+@pytest.mark.parametrize("radius", [1e-200, 1e160])
+def test_sweep_uncertainty_avoids_squaring_extreme_radii(radius):
+    uncertainty = delta_uncertainty_rad(arc_length_ft=radius, radius_ft=radius)
+    assert math.isclose(uncertainty, 2 * STATED_LENGTH_HALF_UNIT_FT / radius)

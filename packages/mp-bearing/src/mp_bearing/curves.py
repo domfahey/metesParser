@@ -70,10 +70,7 @@ def delta_uncertainty_rad(
         if delta_deg is None:
             return STATED_ANGLE_HALF_UNIT_RAD
         return angle_half_unit_rad(delta_deg)
-    return (
-        STATED_LENGTH_HALF_UNIT_FT / radius_ft
-        + abs(arc_length_ft) * STATED_LENGTH_HALF_UNIT_FT / radius_ft**2
-    )
+    return (STATED_LENGTH_HALF_UNIT_FT / radius_ft) * (1 + abs(arc_length_ft) / radius_ft)
 
 
 def bearing_difference_uncertainty_rad(*angles_deg: float) -> float:
