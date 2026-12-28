@@ -302,3 +302,13 @@ def test_mapbox_mcp_rejects_standalone_raster_bytes_mismatch(tmp_path):
     res = mapbox_mcp_file(rendered, tmp_path / "handoff-bad-raster")
     assert res["status"] == "error"
     assert res["errors"][0]["code"] == "invalid_mapbox_mcp_input"
+
+
+def test_dashboard_handoff_rejects_stale_online_renderer(staged, tmp_path):
+    from mp_review.mapbox_mcp import mapbox_mcp_file
+
+    path = staged / "web-map-manifest.json"
+    manifest = json.loads(path.read_bytes())
+    manifest["renderer_sha256"] = "0" * 64
+    path.write_text(json.dumps(manifest))
+    assert mapbox_mcp_file(staged, tmp_path / "handoff")["status"] == "error"

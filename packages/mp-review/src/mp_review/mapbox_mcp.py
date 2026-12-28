@@ -42,6 +42,7 @@ def mapbox_mcp_file(
     runs here. Hashes detect changed stages, not the authenticity of their source.
     """
     from mp_export.mapbox_mcp import build_mapbox_mcp_handoff
+    from mp_export.online_map_html import online_renderer_fingerprint
 
     result: dict[str, Any] = {
         "schema_version": "1.0",
@@ -71,14 +72,12 @@ def mapbox_mcp_file(
             source_map = StandaloneWebMapInput.model_validate(_load(source / "source-map.json"))
             context = normalize_web_map_context(source_map)
             hashes = dict(context.input_hashes)
-            from mp_export.online_map_html import online_renderer_fingerprint
 
             valid_standalone = (
                 manifest.get("source_sha256") == hashlib.sha256(source_bytes).hexdigest()
                 and manifest.get("input_hashes") == hashes
                 and manifest.get("request_sha256") == canonical_sha256(request_data)
                 and manifest.get("artifact_sha256") == canonical_sha256(artifact_data)
-                and manifest.get("renderer_sha256") == online_renderer_fingerprint()
                 and dict(artifact.input_hashes) == hashes
                 and request.scene_id == artifact.scene_id
                 and request.display == artifact.options
@@ -121,19 +120,20 @@ def mapbox_mcp_file(
             raise ValueError("Unsupported online-map source kind")
         # The handoff promises these local views for scans and source review.
         display_files = _display_files(source)
-        if source_kind == "standalone":
-            expected_display_names = {
-                "online-map.html",
-                "map-evidence.html",
-                *(raster.path for raster in artifact.rasters),
-            }
-            actual_display_names = {name.lstrip("/") for name in display_files}
-            if actual_display_names != expected_display_names:
-                raise ValueError("Standalone display files differ from the prepared artifact")
-            for raster in artifact.rasters:
-                data = display_files.get("/" + raster.path)
-                if data is None or hashlib.sha256(data).hexdigest() != raster.sha256:
-                    raise ValueError("Standalone raster bytes differ from the prepared artifact")
+        if manifest.get("renderer_sha256") != online_renderer_fingerprint():
+            raise ValueError("Online renderer changed; regenerate the geographic display")
+        expected_display_names = {
+            "online-map.html",
+            evidence_name,
+            *(raster.path for raster in artifact.rasters),
+        }
+        actual_display_names = {name.lstrip("/") for name in display_files}
+        if actual_display_names != expected_display_names:
+            raise ValueError("Online display files differ from the prepared artifact")
+        for raster in artifact.rasters:
+            data = display_files.get("/" + raster.path)
+            if data is None or hashlib.sha256(data).hexdigest() != raster.sha256:
+                raise ValueError("Online raster bytes differ from the prepared artifact")
         handoff = build_mapbox_mcp_handoff(
             prepared, artifact, style=request.view.style if style is None else style
         )
