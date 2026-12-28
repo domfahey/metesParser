@@ -443,11 +443,14 @@ _REACHED_BEFORE = re.compile(
 
 def _beginning_starts(text: str) -> list[re.Match[str]]:
     """Keep POB openings; exclude references reached 'to' or 'being' the POB."""
-    return [
-        match
-        for match in _BEGINNING_PATTERN.finditer(text)
-        if not _REACHED_BEFORE.search(text[: match.start()])
-    ]
+    openings = []
+    previous_end = 0
+    for match in _BEGINNING_PATTERN.finditer(text):
+        # A reaching phrase cannot span another "BEGINNING at/in".
+        if not _REACHED_BEFORE.search(text, previous_end, match.start()):
+            openings.append(match)
+        previous_end = match.end()
+    return openings
 
 
 _THENCE_WORD = re.compile(r"\bTHENCE\b", re.IGNORECASE)

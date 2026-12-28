@@ -1028,3 +1028,22 @@ class TestCourselessClauses:
         exception_text = split_into_tracts(text)[1][0]
         assert "S 80°00' E 10 feet" in exception_text
         assert exception_text.endswith("to the point of beginning")
+
+
+def test_beginning_scan_checks_each_gap_once(monkeypatch):
+    from mp_parse import tract_markers
+
+    pattern = tract_markers._REACHED_BEFORE
+    scanned = 0
+
+    class Meter:
+        def search(self, text, pos=0, endpos=None):
+            nonlocal scanned
+            end = len(text) if endpos is None else endpos
+            scanned += end - pos
+            return pattern.search(text, pos, end)
+
+    monkeypatch.setattr(tract_markers, "_REACHED_BEFORE", Meter())
+    text = "BEGINNING at a pin to the point of beginning at a post. " * 128
+    assert len(tract_markers._beginning_starts(text)) == 128
+    assert scanned <= len(text)
