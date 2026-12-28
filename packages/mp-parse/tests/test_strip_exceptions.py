@@ -392,3 +392,23 @@ def test_exception_splitting_copies_only_linear_text() -> None:
     text = MeteredText("Main. " + "EXCEPT Lot 1. " * 256)
     assert len(split_exception_clauses(text)) == 257
     assert text.copied <= 2 * len(text)
+
+
+def test_strip_overlap_checks_do_not_rescan_earlier_matches(monkeypatch) -> None:
+    from mp_parse import metadata_exceptions as exceptions
+
+    comparisons = 0
+
+    def counted_any(values):
+        nonlocal comparisons
+        for value in values:
+            comparisons += 1
+            if value:
+                return True
+        return False
+
+    monkeypatch.setattr(exceptions, "any", counted_any, raising=False)
+    text = "Subject to an easement over the West 5 feet. EXCEPT the East 10 feet. " * 128
+    strips = exceptions.detect_strip_exceptions(text)
+    assert [strip["direction"] for strip in strips] == ["West", "East"] * 128
+    assert comparisons <= 2 * len(strips)

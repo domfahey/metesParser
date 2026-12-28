@@ -243,10 +243,13 @@ def strip_exception_spans(text: str) -> list[tuple[int, int, _StripException]]:
     results: list[tuple[int, int, _StripException]] = []
 
     for pattern in _STRIP_PATTERNS:
+        # finditer already yields disjoint matches. Only earlier patterns take priority.
+        prior_count = len(results)
+        prior = 0
         for match in pattern.finditer(text):
-            span = (match.start(), match.end())
-            # Avoid duplicate matches from overlapping patterns
-            if any(span[0] < end and start < span[1] for start, end, _ in results):
+            while prior < prior_count and results[prior][1] <= match.start():
+                prior += 1
+            if prior < prior_count and results[prior][0] < match.end():
                 continue
 
             original = match.group(0).strip().rstrip(".")
@@ -290,7 +293,8 @@ def strip_exception_spans(text: str) -> list[tuple[int, int, _StripException]]:
                 )
             )
 
-    return sorted(results, key=lambda item: item[0])
+        results.sort(key=lambda item: item[0])
+    return results
 
 
 def detect_strip_exceptions(text: str) -> list[_StripException]:
