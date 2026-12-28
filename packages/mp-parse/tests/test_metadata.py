@@ -452,3 +452,15 @@ def test_subdivision_requires_whole_labels(text: str) -> None:
     from mp_parse.metadata import extract_subdivision_reference
 
     assert extract_subdivision_reference(text) is None
+
+
+@pytest.mark.parametrize(
+    "lead", ["BEING the same premises conveyed", "Instrument Number 123 issued"]
+)
+def test_prior_conveyance_keeps_initials_and_book_abbreviations(lead: str) -> None:
+    from mp_parse.metadata import extract_prior_conveyance
+
+    recital = f"{lead} to José A. Smith in Bk. 12, Pg. 34"
+    assert extract_prior_conveyance(recital + ". SUBJECT TO taxes.") == recital
+    assert extract_prior_conveyance(recital + "\nParcel two") == recital
+    assert extract_prior_conveyance(lead + " to ABC Inc. SUBJECT TO taxes.") == lead + " to ABC Inc"
