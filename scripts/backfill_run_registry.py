@@ -111,7 +111,12 @@ def backfill(runs_dir: Path, *, dry_run: bool = False) -> int:
                 raise ValueError("ground truth must be a JSON object")
             stated_area_sq_ft = data.get("stated_area_sq_ft")
             calls = _build_calls(data.get("expected_calls", []))
-        except (ValueError, RecursionError) as exc:
+            if calls:
+                closure_result = ClosureChecker.verify_closure(
+                    calls,
+                    stated_area_sq_ft=stated_area_sq_ft if stated_area_sq_ft is not None else 0.0,
+                )
+        except (ValueError, RecursionError, OverflowError) as exc:
             reason = " ".join(str(exc).split())
             print(f"  NOT BACKFILLABLE: {pdf_name} — {reason}; no run entry written")
             continue
@@ -138,11 +143,6 @@ def backfill(runs_dir: Path, *, dry_run: bool = False) -> int:
                 parser_version=metesparser.__version__,
             )
         else:
-            closure_result = ClosureChecker.verify_closure(
-                calls,
-                stated_area_sq_ft=stated_area_sq_ft if stated_area_sq_ft is not None else 0.0,
-            )
-
             manifest = RunManifest(
                 run_id=str(uuid.uuid4()),
                 timestamp_utc=base_time + timedelta(seconds=idx),

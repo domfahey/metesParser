@@ -95,3 +95,15 @@ def test_backfill_skips_invalid_documents(
     (tmp_path / "valid.ground_truth.json").write_text('{"expected_calls":[]}')
     assert backfill_mod.backfill(tmp_path / "runs") == 1
     assert "NOT BACKFILLABLE: bad.pdf" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("area", [-1, True, pytest.param(10**400, id="overflow")])
+def test_backfill_skips_invalid_stated_area(
+    backfill_mod, tmp_path, monkeypatch, capsys, area
+) -> None:
+    monkeypatch.setattr(backfill_mod, "SAMPLE_DEEDS_DIR", tmp_path)
+    bad = {"expected_calls": [CALL_WITH_DISTANCE], "stated_area_sq_ft": area}
+    (tmp_path / "bad.ground_truth.json").write_text(json.dumps(bad))
+    (tmp_path / "valid.ground_truth.json").write_text('{"expected_calls":[]}')
+    assert backfill_mod.backfill(tmp_path / "runs") == 1
+    assert "NOT BACKFILLABLE: bad.pdf" in capsys.readouterr().out
