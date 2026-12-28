@@ -421,3 +421,31 @@ def test_partial_curve_evidence_is_never_silently_straightened(curve_field):
     result = run(data)
     assert result.pairs[0].displacement.outcome == "not_comparable"
     assert "curv" in result.pairs[0].displacement.reason
+
+
+def test_exact_matches_do_not_rescan_signatures(monkeypatch):
+    import mp_verify.comparison as comparison
+
+    class Signature(str):
+        comparisons = 0
+        __hash__ = str.__hash__
+
+        def __eq__(self, other):
+            Signature.comparisons += 1
+            return super().__eq__(other)
+
+    n = 64
+    data = request(
+        [record(f"a{i}", i + 1) for i in range(n)],
+        [record(f"b{i}", i + 1) for i in reversed(range(n))],
+    )
+    for side in ("left", "right"):
+        data[side]["plot"]["foot_definition"] = "unknown_ft"
+    parsed = ComparisonRequest.model_validate(data)
+    dumps = comparison.json.dumps
+    monkeypatch.setattr(comparison.json, "dumps", lambda *a, **kw: Signature(dumps(*a, **kw)))
+    differences = comparison._structural(parsed)
+    assert [(d.kind, d.right_call_ids) for d in differences] == [
+        ("reordered", (f"b{i}",)) for i in range(n)
+    ]
+    assert Signature.comparisons < 12 * n
