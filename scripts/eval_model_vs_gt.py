@@ -362,6 +362,9 @@ def discover_deeds(
 def run_self_check(sample_dir: Path) -> int:
     """Verify the scoring harness achieves 100% exact match on ground-truth texts."""
     gts = discover_deeds(sample_dir)
+    if not gts:
+        print(f"ERROR: No ground truth files matched in {sample_dir}", file=sys.stderr)
+        return 2
     fails: list[tuple[str, dict[str, Any], dict[str, Any], int]] = []
     total_courses = 0
     matched_courses = 0

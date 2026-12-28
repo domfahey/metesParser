@@ -1293,3 +1293,9 @@ def test_unreadable_checkpoint_is_replaced_with_recomputed_score(tmp_path, paylo
     assert score["norm"]["exact"]
     assert json.loads(checkpoint.read_text()) == score
     assert client.requests == 1
+
+
+def test_empty_self_check_cannot_report_success(tmp_path, capsys):
+    mod = _load_module()
+    assert mod.main(["--self-check", "--sample-dir", str(tmp_path)]) == 2
+    assert "No ground truth files" in capsys.readouterr().err
