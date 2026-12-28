@@ -297,3 +297,9 @@ def test_bootstrap_manifest_matches_pinned_uv_version(chat):
         assert len(wheel["sha256"]) == 64 and set(wheel["sha256"]) <= hex_chars
         assert len(wheel["binary_sha256"]) == 64 and set(wheel["binary_sha256"]) <= hex_chars
         assert wheel["url"].startswith("https://files.pythonhosted.org/")
+
+
+def test_empty_chat_cache_setting_uses_home(chat, monkeypatch):
+    module, _ = chat
+    monkeypatch.setenv("XDG_CACHE_HOME", "")
+    assert module.cache_root() == Path.home() / ".cache"

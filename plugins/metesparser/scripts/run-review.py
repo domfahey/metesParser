@@ -111,7 +111,7 @@ def main(argv: list[str] | None = None) -> int:
             validation_error or "The plugin's locked runtime fingerprint could not be validated."
         )
 
-    cache_root = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
+    cache_root = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
     env = os.environ.copy()
     env["UV_PROJECT_ENVIRONMENT"] = str(cache_root / "metesparser" / fingerprint / "venv")
     env["UV_CACHE_DIR"] = str(cache_root / "metesparser" / "uv-cache")
