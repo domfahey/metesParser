@@ -182,3 +182,12 @@ def test_shallow_segment_retains_area_in_plot_and_traverse():
     expected = pytest.approx(1 / 12, rel=1e-12)
     assert geometry.area_sq_ft == expected
     assert calculate_area(points, calls=[request.calls[0].call]) == expected
+
+
+def test_shallow_arc_samples_preserve_curvature_and_endpoints():
+    from mp_verify.plot import arc_point
+
+    arc = prepare_plot(shallow_arc()).geometry.primitives[0]
+    assert arc_point(arc, 0.5) == pytest.approx((1.25e-5, 5000), abs=1e-12)
+    assert arc_point(arc, 0) == arc.start
+    assert arc_point(arc, 1) == arc.end
