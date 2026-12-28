@@ -141,3 +141,17 @@ def test_empty_content_blocks_cannot_support_a_pass(tmp_path, content):
     tool = {"type": "tool_use", "name": "review", "input": {}}
     replace_transcript(path, json.dumps([{"role": "assistant", "content": [tool]}]).encode())
     assert validate_run(path) == []
+
+
+@pytest.mark.parametrize("relative", ["run.json", "evaluator/rubric.json"])
+def test_nested_evidence_json_returns_validation_errors(tmp_path, relative):
+    path = make_run(tmp_path)
+    (tmp_path / relative).write_bytes(b"[" * 20000 + b"]" * 20000)
+    assert any("Cannot read JSON record" in error for error in validate_run(path))
+
+
+def test_nested_evidence_ledger_reports_the_bad_line(tmp_path):
+    ledger = tmp_path / "runs.jsonl"
+    ledger.write_bytes(b"{}\n" + b"[" * 20000 + b"]" * 20000)
+    with pytest.raises(ValueError, match="runs.jsonl:2"):
+        summarize([ledger])

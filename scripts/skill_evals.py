@@ -957,7 +957,7 @@ def materialize(case_id: str, output_dir: Path, evaluator_dir: Path) -> dict[str
 def _load_json(path: Path) -> dict[str, Any]:
     try:
         value = json.loads(path.read_text())
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise ValueError(f"Cannot read JSON record {path}: {exc}") from exc
     if not isinstance(value, dict):
         raise ValueError(f"Expected a JSON object in {path}")
@@ -1319,7 +1319,12 @@ def _load_runs(paths: list[Path]) -> list[dict[str, Any]]:
         if path.suffix == ".jsonl":
             for line_number, line in enumerate(path.read_text().split("\n"), start=1):
                 if line.strip():
-                    record = json.loads(line)
+                    try:
+                        record = json.loads(line)
+                    except (ValueError, RecursionError) as exc:
+                        raise ValueError(
+                            f"Cannot read JSON record {path}:{line_number}: {exc}"
+                        ) from exc
                     if not isinstance(record, dict):
                         raise ValueError(f"Expected an object on {path}:{line_number}")
                     record["_source_path"] = str(path)
