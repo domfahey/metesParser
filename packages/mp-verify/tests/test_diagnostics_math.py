@@ -255,3 +255,23 @@ def test_declared_rounding_bound_contains_independent_corner_perturbations():
             n += d * math.cos(a)
         error = math.hypot(e - result.residual.east_ft, n - result.residual.north_ft)
         assert error <= result.quantization.endpoint_bound_ft
+
+
+def test_dense_ranks_preserve_input_order_without_rescanning_groups(monkeypatch):
+    from mp_verify.diagnostics import _ranks
+
+    comparisons = 0
+    isclose = math.isclose
+
+    def counted(*args, **kwargs):
+        nonlocal comparisons
+        comparisons += 1
+        return isclose(*args, **kwargs)
+
+    monkeypatch.setattr(math, "isclose", counted)
+    # Near ties compare to the group leader, never chain through a neighbor.
+    values = [1.0, 1.0 + 8e-11, 1.0 + 16e-11, 0.0, 1e-13]
+    assert _ranks(values) == [2, 1, 1, 3, 3]
+    values = [float(i) for i in range(128)]
+    assert _ranks(values) == list(range(128, 0, -1))
+    assert comparisons <= 2 * len(values)
