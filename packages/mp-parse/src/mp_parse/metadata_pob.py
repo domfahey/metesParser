@@ -162,9 +162,13 @@ def extract_surveyor_certification(text: str) -> str | None:
     """
     opener = re.search(r"That\s+I,\s+", text, re.IGNORECASE)
     if opener:
-        qualification = re.compile(
+        qualification_pattern = re.compile(
             r",\s+(?:a\s+)?(?:Licensed|Registered|Professional)", re.IGNORECASE
-        ).search(text, opener.end() + 1)
+        )
+        qualification = qualification_pattern.search(text, opener.end() + 1)
+        # The original nonempty capture could hold a space after the separator.
+        if not qualification and text[opener.end() - 2].isspace():
+            qualification = qualification_pattern.match(text, opener.end())
         if qualification:
             return text[opener.end() : qualification.start()].strip()
 

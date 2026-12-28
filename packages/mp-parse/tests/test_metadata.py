@@ -571,3 +571,10 @@ def test_basis_retains_decimal_bearings(prefix: str) -> None:
 
     basis = "the line N 12.75° E between pins 1 and 2"
     assert extract_basis_of_bearing(f"{prefix} {basis}. Other text.") == basis
+
+
+def test_blank_certifying_name_does_not_borrow_surveyed_by_name() -> None:
+    from mp_parse.metadata import extract_surveyor_certification
+
+    text = "That I,  , a Licensed Surveyor. Surveyed by Jane Doe."
+    assert extract_surveyor_certification(text) == ""
