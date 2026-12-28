@@ -34,6 +34,16 @@ class _TraverseMetrics:
     warnings: list[str]
 
 
+def circular_segment_area(radius: float, theta: float) -> float:
+    """Unsigned segment area for a positive sweep in radians."""
+    if theta < 0.01:
+        # Expand theta - sin(theta) before subtraction loses the cubic term.
+        square = theta * theta
+        length = radius * theta
+        return length * (length * theta) / 12 * (1 - square / 20 + square * square / 840)
+    return radius**2 * (theta - math.sin(theta)) / 2.0
+
+
 def calculate_area(points: list[Point], *, calls: list[DeedCall] | None = None) -> float:
     """Calculate polygon area, including circular segments when calls are supplied.
 
@@ -68,7 +78,7 @@ def calculate_area(points: list[Point], *, calls: list[DeedCall] | None = None) 
             continue
         assert call.radius_ft is not None
         theta = math.radians(delta)
-        segment = call.radius_ft**2 * (theta - math.sin(theta)) / 2.0
+        segment = circular_segment_area(call.radius_ft, theta)
         # Shoelace uses positive counterclockwise area; left arcs add area.
         curved_area += segment if call.curve_dir == "left" else -segment
     if len(points) < 3 and curved_area == 0.0:

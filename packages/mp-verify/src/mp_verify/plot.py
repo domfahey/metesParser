@@ -32,6 +32,7 @@ from mp_models.plot import (
 from mp_models.plot_request import PlotCall, PlotRequest, PreparedPlot
 
 from .checks import radial_chord_issue, radial_tangent_issue, tangent_chord_issue
+from .closure_metrics import circular_segment_area
 from .tangents import (
     chord_is_feasible,
     is_spiral,
@@ -305,7 +306,7 @@ def _analytic_area(primitives: tuple[PlotPrimitive, ...], origin: XY) -> float:
             assert primitive.radius_ft is not None and primitive.sweep_deg is not None
             theta = math.radians(primitive.sweep_deg)
             sign = 1 if primitive.curve_dir == "left" else -1
-            signed += sign * primitive.radius_ft**2 * (theta - math.sin(theta)) / 2
+            signed += sign * circular_segment_area(primitive.radius_ft, theta)
     if not math.isfinite(signed):
         raise ValueError("nonfinite plot area arithmetic")
     return abs(signed)

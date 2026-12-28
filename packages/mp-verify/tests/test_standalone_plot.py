@@ -148,3 +148,37 @@ def test_unrepresentable_short_step_stays_unresolved():
     assert len(geometry.primitives) == 1
     assert "precision" in geometry.unresolved[0].reason
     assert geometry.misclosure_ft is None
+
+
+def shallow_arc() -> PlotRequest:
+    return PlotRequest(
+        title="Shallow arc",
+        calls=(
+            PlotCall(
+                id="arc",
+                call=DeedCall(
+                    course=1,
+                    direction_text="right arc",
+                    distance_ft=10000,
+                    bearing_azimuth_deg_from_north=0,
+                    curve_dir="right",
+                    radius_ft=1e12,
+                    delta_deg=math.degrees(1e-8),
+                ),
+            ),
+        ),
+    )
+
+
+def test_shallow_segment_retains_area_in_plot_and_traverse():
+    from mp_models import Point
+    from mp_verify.closure_metrics import calculate_area
+
+    request = shallow_arc()
+    geometry = prepare_plot(request).geometry
+    arc = geometry.primitives[0]
+    points = [Point(x=x, y=y) for x, y in (arc.start, arc.end)]
+    # Segment area tends to arc length squared times sweep in radians / 12.
+    expected = pytest.approx(1 / 12, rel=1e-12)
+    assert geometry.area_sq_ft == expected
+    assert calculate_area(points, calls=[request.calls[0].call]) == expected
