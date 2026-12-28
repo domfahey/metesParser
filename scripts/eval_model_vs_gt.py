@@ -62,7 +62,7 @@ from mp_verify import verify_closure
 DEFAULT_SAMPLE_DIR = Path("sample_deeds")
 DEFAULT_OUTPUT_ROOT = Path("output/model_eval")
 # Bump when extraction or matching rules change the meaning of an exact score.
-SCORING_VERSION = 6
+SCORING_VERSION = 7
 _MARKDOWN_RE = re.compile(r"\*\*|```|^#{1,6}\s", re.MULTILINE)
 _AXIAL_ABBREVIATIONS = {"n": "north", "s": "south", "e": "east", "w": "west"}
 _OCR_CHECKPOINT_SETTINGS = ("fallback_model", "pdf_engine", "reasoning_effort", "thinking_level")
@@ -101,6 +101,14 @@ def _cardinal_direction(value: str) -> str | None:
     return _AXIAL_ABBREVIATIONS.get(token) or normalize_cardinal_word(token)
 
 
+def _valid_measurement(value: Any) -> bool:
+    return value is None or (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and -sys.float_info.max <= value <= sys.float_info.max
+    )
+
+
 def compare_calls(
     extracted: list[Any],
     expected: list[dict[str, Any]],
@@ -130,6 +138,26 @@ def compare_calls(
         exp = expected[idx]
         course_num = exp.get("course", idx + 1)
         issues: list[str] = []
+
+        invalid = [
+            field
+            for field in (
+                "distance_ft",
+                "bearing_azimuth_deg_from_north",
+                "radius_ft",
+                "arc_length_ft",
+            )
+            if not _valid_measurement(exp.get(field))
+            or not _valid_measurement(getattr(ext, field, None))
+        ]
+        if invalid:
+            mismatches.append(
+                {
+                    "course": course_num,
+                    "issues": [f"invalid measurement: {field}" for field in invalid],
+                }
+            )
+            continue
 
         exp_dist = exp.get("distance_ft")
         ext_dist = ext.distance_ft
@@ -362,6 +390,9 @@ def discover_deeds(
 def run_self_check(sample_dir: Path) -> int:
     """Verify the scoring harness achieves 100% exact match on ground-truth texts."""
     gts = discover_deeds(sample_dir)
+    if not gts:
+        print(f"ERROR: No ground truth files matched in {sample_dir}", file=sys.stderr)
+        return 2
     fails: list[tuple[str, dict[str, Any], dict[str, Any], int]] = []
     total_courses = 0
     matched_courses = 0
@@ -560,7 +591,7 @@ def evaluate_deed(
     if not force and result_file.exists():
         try:
             cached = json.loads(result_file.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+        except (OSError, ValueError, RecursionError) as exc:
             print(
                 f"WARN: ignoring unreadable checkpoint {result_file.name}: {exc}",
                 file=sys.stderr,

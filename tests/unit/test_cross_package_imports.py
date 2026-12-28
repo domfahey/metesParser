@@ -592,3 +592,19 @@ def test_mp_ocr_escalation_and_preprocessing_public_exports():
     assert callable(parse_located_pages)
     assert CourseDisagreement is not None
     assert EscalationReport is not None
+
+
+def test_logging_isolation_restores_package_propagation(request):
+    import logging
+
+    from mp_models import configure_logging
+
+    logger = logging.getLogger("mp_parse")
+    original = (logger.propagate, logger.level, list(logger.handlers))
+
+    def check_restored():
+        assert (logger.propagate, logger.level, logger.handlers) == original
+
+    request.addfinalizer(check_restored)
+    request.getfixturevalue("isolate_logging_state")
+    configure_logging(level="WARNING", take_over_root=False)

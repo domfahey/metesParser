@@ -9,6 +9,7 @@ from __future__ import annotations
 import html as html_mod
 import json
 import math
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -342,21 +343,8 @@ def generate_traverse_plot(gt: GroundTruth) -> str:
     # A boundary call without usable geometry (or with an invalid boolean flag)
     # breaks the traverse. Dropping it would falsely connect the calls on either
     # side of the gap.
-    boundary_calls: list[dict[str, Any]] = []
+    boundary_labels: list[str] = []
     invalid_courses: list[str] = []
-    for raw_index, c in enumerate(calls, start=1):
-        course_label = str(c.get("course", raw_index))
-        try:
-            is_tie_in = _as_bool(c.get("is_tie_in"))
-            is_exception = _as_bool(c.get("is_exception"))
-        except ValueError:
-            invalid_courses.append(course_label)
-            continue
-        if not is_tie_in and not is_exception:
-            boundary_calls.append(c)
-
-    if not boundary_calls and not invalid_courses:
-        return "<p class='na'>No plottable calls (cannot generate traverse plot).</p>"
 
     # (dx, dy, svg_cmd, dist_label, label_offset, arc_bbox_offsets, mid_offset)
     segments: list[
@@ -372,9 +360,14 @@ def generate_traverse_plot(gt: GroundTruth) -> str:
     ] = []
     origin = Point(x=0.0, y=0.0)
 
-    for index, call in enumerate(boundary_calls, start=1):
+    for index, call in enumerate(calls, start=1):
         course_label = str(call.get("course", index))
         try:
+            is_tie_in = _as_bool(call.get("is_tie_in"))
+            is_exception = _as_bool(call.get("is_exception"))
+            if is_tie_in or is_exception:
+                continue
+            boundary_labels.append(course_label)
             is_curve = _is_curve_call(call)
         except ValueError:
             invalid_courses.append(course_label)
@@ -483,12 +476,10 @@ def generate_traverse_plot(gt: GroundTruth) -> str:
         if (
             not isinstance(azimuth, (int, float))
             or isinstance(azimuth, bool)
-            or not math.isfinite(azimuth)
             or not (0 <= azimuth <= 360)
             or not isinstance(distance, (int, float))
             or isinstance(distance, bool)
-            or not math.isfinite(distance)
-            or distance < 0
+            or not (0 <= distance <= sys.float_info.max)
         ):
             invalid_courses.append(course_label)
             continue
@@ -504,6 +495,9 @@ def generate_traverse_plot(gt: GroundTruth) -> str:
             "missing or invalid geometry "
             f"for course(s) {courses}.</p>"
         )
+
+    if not boundary_labels:
+        return "<p class='na'>No plottable calls (cannot generate traverse plot).</p>"
 
     # Compute traverse points (azimuth is clockwise from north)
     # SVG: x = east, y = south (so we negate y for north-up)
@@ -531,6 +525,8 @@ def generate_traverse_plot(gt: GroundTruth) -> str:
     vb_y = min_y - pad
     vb_w = width + 2 * pad
     vb_h = height + 2 * pad
+    if not all(math.isfinite(value) for value in (vb_x, vb_y, vb_w, vb_h)):
+        return "<p class='na'>Incomplete traverse plot: geometry exceeds plotting range.</p>"
 
     parts: list[str] = []
     parts.append(
@@ -562,15 +558,15 @@ def generate_traverse_plot(gt: GroundTruth) -> str:
 
     # Course labels at midpoints
     font_size = max(vb_w, vb_h) * 0.035
-    for i, call in enumerate(boundary_calls):
+    for i, course_label in enumerate(boundary_labels):
         bulge = segments[i][4]
         if bulge is not None:
             mid_x = points[i][0] + bulge[0]
             mid_y = points[i][1] + bulge[1]
         else:
-            mid_x = (points[i][0] + points[i + 1][0]) / 2
-            mid_y = (points[i][1] + points[i + 1][1]) / 2
-        label = _esc(f"#{call.get('course', i + 1)}")
+            mid_x = points[i][0] + segments[i][0] / 2
+            mid_y = points[i][1] + segments[i][1] / 2
+        label = _esc(f"#{course_label}")
         distance_text = f"{segments[i][3]:.1f}'"
         parts.append(
             f"<text x='{mid_x:.2f}' y='{mid_y:.2f}' "

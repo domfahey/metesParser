@@ -1191,3 +1191,21 @@ class TestMainDispatchExportAndBatch:
         )
         cli.main()
         assert seen_processor_kwargs[4]["skip_llm_normalize"] is False
+
+
+def test_batch_names_skip_previously_tried_suffixes(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = 0
+    keys = cli.csv_namespace_keys
+
+    def counted(stem: str) -> tuple[str, str]:
+        nonlocal calls
+        calls += 1
+        return keys(stem)
+
+    monkeypatch.setattr(cli, "csv_namespace_keys", counted)
+    paths = [Path(f"{i}/survey/deed.pdf") for i in range(128)]
+    assigned = cli._assign_batch_csv_names(paths)
+    assert assigned == [
+        (path, f"survey_deed{f'_{i}' if i > 1 else ''}.csv") for i, path in enumerate(paths, 1)
+    ]
+    assert calls <= 2 * len(paths)

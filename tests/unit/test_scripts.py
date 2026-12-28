@@ -1219,3 +1219,27 @@ class TestRepoConfigAndMakefile:
         assert "COVERAGE_FILE=htmlcov/root.coverage" in makefile
         assert "--cov-report=json:htmlcov/packages/coverage.json" in makefile
         assert "$(UV) lock --check" in makefile
+
+
+@pytest.mark.parametrize("kind", ["absolute", "parent", "symlink", "local"])
+def test_audit_contains_markdown_reference(tmp_path, monkeypatch, kind):
+    mod = _load_audit_module()
+    samples = tmp_path / "samples"
+    samples.mkdir()
+    monkeypatch.setattr(mod, "SAMPLE_DIR", samples)
+    outside = tmp_path / "outside.md"
+    outside.write_text("No courses")
+    (samples / "linked.md").symlink_to(outside)
+    (samples / "deed.md").write_text("See other scan")
+    (samples / "other.md").write_text("No courses")
+    source = {
+        "absolute": str(outside),
+        "parent": "../outside.md",
+        "symlink": "linked.md",
+        "local": "other.md",
+    }
+    (samples / "deed.ground_truth.json").write_text(
+        json.dumps({"legal_description_markdown": source[kind]})
+    )
+    result = mod.audit_deed("deed")
+    assert result["status"] == ("PASS" if kind == "local" else "FAIL")

@@ -546,3 +546,23 @@ def test_chat_instructions_do_not_contradict_on_launcher_location(real, tmp_path
             text = content.decode().lower()
             assert "relative to the skill" not in text, name
             assert "locate the plugin" not in text, name
+
+
+def test_unterminated_markdown_links_do_not_rescan_suffixes():
+    from time import perf_counter
+
+    module = load_builder()
+    text = '[Doc](guide.md "title")' + "](" * 1700
+    start = perf_counter()
+    assert module._linked_targets("SKILL.md", text) == {"guide.md"}
+    assert module._adapt_markdown(text, "guide.md") == text
+    assert perf_counter() - start < 0.5
+
+
+def test_heading_slug_scans_unmatched_brackets_once():
+    from time import perf_counter
+
+    module = load_builder()
+    start = perf_counter()
+    assert module._slug("[Café](guide.md) " + "[" * 30000 + "End") == "café-end"
+    assert perf_counter() - start < 0.5

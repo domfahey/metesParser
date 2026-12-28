@@ -293,12 +293,21 @@ def _adapt_markdown(text: str, source: str) -> str:
             target = posixpath.relpath("SKILL.md", posixpath.dirname(source) or ".")
         return match[1] + target + match[3]
 
-    return LINK.sub(rewrite, text)
+    # An unterminated tail can force backtracking at every potential opener.
+    end = text.rfind(")") + 1
+    return LINK.sub(rewrite, text[:end]) + text[end:]
 
 
 def _slug(heading: str) -> str:
     """GitHub-style heading anchor."""
-    plain = re.sub(r"[`*_]", "", re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", heading)).strip().lower()
+    # Consume unmatched bracket runs too. Literal brackets are stripped below.
+    end = heading.rfind(")") + 1
+    labels = re.sub(
+        r"\[([^\]]*)\]\([^)]*\)|\[[^\]]*",
+        lambda match: match[1] if match[1] is not None else match[0],
+        heading[:end],
+    )
+    plain = re.sub(r"[`*_]", "", labels + heading[end:]).strip().lower()
     return re.sub(r"\s", "-", re.sub(r"[^\w\s-]", "", plain))
 
 
@@ -339,7 +348,7 @@ def _description(skill: str) -> str:
 
 def _linked_targets(name: str, text: str) -> set[str]:
     targets = set()
-    for match in LINK.finditer(text):
+    for match in LINK.finditer(text, 0, text.rfind(")") + 1):
         target = match[2].strip("<>")
         if urlsplit(target).scheme or target.startswith("#"):
             continue

@@ -1278,3 +1278,45 @@ def test_evaluate_deed_triage_internal_signalless_fallback_telemetry(tmp_path: P
     assert summary["triage_fallback_deeds"] == 1
     md = mod.render_markdown_report(summary, [rec])
     assert "| Triage (strict subset / full-PDF fallback) | 0 / 1 |" in md
+
+
+@pytest.mark.parametrize("payload", ["9" * 5000, "[" * 20000 + "]" * 20000])
+def test_unreadable_checkpoint_is_replaced_with_recomputed_score(tmp_path, payload):
+    mod = _load_module()
+    gt = _write_square_reference(tmp_path)
+    (tmp_path / "square.pdf").write_bytes(b"test-pdf")
+    client = _FixtureClient(_SQUARE)
+    checkpoint = tmp_path / "results" / "square.json"
+    checkpoint.parent.mkdir()
+    checkpoint.write_text(payload)
+    score = _evaluate_square(mod, gt, client)
+    assert score["norm"]["exact"]
+    assert json.loads(checkpoint.read_text()) == score
+    assert client.requests == 1
+
+
+def test_empty_self_check_cannot_report_success(tmp_path, capsys):
+    mod = _load_module()
+    assert mod.main(["--self-check", "--sample-dir", str(tmp_path)]) == 2
+    assert "No ground truth files" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "field", ["distance_ft", "bearing_azimuth_deg_from_north", "radius_ft", "arc_length_ft"]
+)
+@pytest.mark.parametrize("invalid", [float("nan"), float("inf"), 10**400, True, "1"])
+def test_invalid_measurement_cannot_score_as_exact(field, invalid):
+    mod = _load_module()
+    call = SimpleNamespace(
+        distance_ft=1,
+        bearing_azimuth_deg_from_north=1,
+        curve_dir=None,
+        direction_text="N",
+        radius_ft=1,
+        arc_length_ft=1,
+    )
+    expected = {"bearing_azimuth_deg_from_north": 1, field: invalid}
+    score = mod.compare_calls([call], [expected])
+    assert not score["exact"]
+    assert score["matched"] == 0
+    assert score["mismatches"][0]["issues"]

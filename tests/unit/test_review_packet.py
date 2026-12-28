@@ -707,3 +707,32 @@ class TestGenerateAllPackets:
         paths = generate_all_packets(src, out)
 
         assert paths == [out / "deed_a_review.html"]
+
+
+@pytest.mark.parametrize("field", ["distance_ft", "bearing_azimuth_deg_from_north"])
+def test_unrepresentable_line_measurement_reports_incomplete_plot(field):
+    call = {"course": 7, "distance_ft": 1, "bearing_azimuth_deg_from_north": 90, field: 10**400}
+    plot = generate_traverse_plot({"expected_calls": [call]})
+    assert "Incomplete traverse plot" in plot
+    assert "course(s) 7" in plot
+
+
+@pytest.mark.parametrize("lengths", [[1e308, 1e308], [1.6e308], [1e308, 1e306]])
+def test_large_traverse_never_emits_nonfinite_svg_coordinates(lengths):
+    calls = [{"distance_ft": length, "bearing_azimuth_deg_from_north": 90} for length in lengths]
+    plot = generate_traverse_plot({"expected_calls": calls})
+    if sum(lengths) > 1.5e308:
+        assert "Incomplete traverse plot" in plot
+    else:
+        assert "<svg" in plot
+        assert "inf" not in plot and "nan" not in plot
+
+
+def test_invalid_course_order_matches_source_after_excluding_tie_ins():
+    calls = [
+        {"is_tie_in": True},
+        {"distance_ft": 5},
+        {"course": 12, "is_exception": "unknown"},
+        {"course": 8, "distance_ft": 3},
+    ]
+    assert "course(s) 2, 12, 8." in generate_traverse_plot({"expected_calls": calls})

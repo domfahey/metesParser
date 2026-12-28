@@ -2,20 +2,40 @@
 
 from __future__ import annotations
 
-import sys
+import logging
+from collections.abc import Iterator
 
+import mp_models.logging as mp_logging
 import pytest
+import structlog
 
-from metesparser.logging_config import configure_logging
 from metesparser.models import DeedCall
 
 
 @pytest.fixture
-def isolate_logging_state() -> None:
-    """Reset logging configuration for tests that opt in to logging isolation."""
-    yield
-    configure_logging(level="INFO", log_format="console", stream=sys.stderr, take_over_root=True)
-    configure_logging(level="INFO", log_format="console", stream=sys.stderr, take_over_root=False)
+def isolate_logging_state() -> Iterator[None]:
+    """Detach existing handlers so reconfiguration cannot close the caller's streams."""
+    loggers = [logging.getLogger(), *map(logging.getLogger, mp_logging._PACKAGE_LOGGER_NAMES)]
+    saved = [(log, log.handlers, log.level, log.propagate) for log in loggers]
+    config = structlog.get_config()
+    log_format = mp_logging._CURRENT_FORMAT
+    owns_warnings = mp_logging._OWNS_WARNING_CAPTURE
+    captured = getattr(logging, "_warnings_showwarning", None) is not None
+    for log in loggers:
+        log.handlers = []
+    try:
+        yield
+    finally:
+        for handler in {h for log in loggers for h in log.handlers}:
+            handler.close()
+        for log, handlers, level, propagate in saved:
+            log.handlers = handlers
+            log.setLevel(level)
+            log.propagate = propagate
+        structlog.configure(**config)
+        mp_logging._CURRENT_FORMAT = log_format
+        mp_logging._OWNS_WARNING_CAPTURE = owns_warnings
+        logging.captureWarnings(captured)
 
 
 @pytest.fixture
