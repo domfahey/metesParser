@@ -226,3 +226,22 @@ def test_unicode_lookalikes_are_not_ordinal_enumerators(word):
 
     text = f"THENCE the following two courses: {word}, N 10 E 20 feet; Second, S 10 W 20 feet"
     assert analyze_course_lists(text).text == text
+
+
+def test_counted_lists_do_not_rescan_previous_headers(monkeypatch):
+    from mp_parse.course_lists import CourseListHeader, analyze_course_lists
+
+    comparisons = 0
+    original = CourseListHeader.__eq__
+
+    def counted(left, right):
+        nonlocal comparisons
+        comparisons += 1
+        return original(left, right)
+
+    monkeypatch.setattr(CourseListHeader, "__eq__", counted)
+    text = "THENCE the following two courses: (1) N 10 E 20 feet; (2) S 10 W 20 feet; " * 128
+    result = analyze_course_lists(text + "THENCE the following two courses: (1) N 10 E 20 feet")
+    assert len(result.lists) == 129
+    assert result.mismatches == ((2, 1),)
+    assert comparisons <= 2 * len(result.lists)

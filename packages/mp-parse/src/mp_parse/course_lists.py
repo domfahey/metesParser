@@ -264,7 +264,8 @@ def _course_enumerations(text: str) -> tuple[list[CourseList], list[CourseListHe
                 if start_header is None:
                     continue
                 sequence = [first]
-                for candidate in matches[index + 1 :]:
+                for offset in range(index + 1, len(matches)):
+                    candidate = matches[offset]
                     if opening(candidate, ordinal) is not None:
                         break  # the next list begins
                     if _enumerator_number(candidate) == len(sequence) + 1 and _continues_list(
@@ -312,19 +313,22 @@ def _count_mismatches(
     end is not marked, so "at least" is the honest check); fewer is a mismatch.
     """
     mismatches = []
+    current = 0
     for header in headers:
         if header.declared is None:
             continue
         found: int | None = None
-        for course_list in lists:
-            if course_list.header == header:
-                found = len(course_list.enumerators)
-                break
+        # Headers and non-overlapping lists are both in source order.
+        while current < len(lists) and lists[current].enumerators[-1].start() < header.start:
+            current += 1
+        if current < len(lists):
+            course_list = lists[current]
             enumerators = course_list.enumerators
-            if enumerators[0].start() < header.start < enumerators[-1].start():
+            if course_list.header == header:
+                found = len(enumerators)
+            elif enumerators[0].start() < header.start < enumerators[-1].start():
                 after = sum(1 for m in enumerators if m.start() > header.start)
-                found = header.declared if after >= header.declared else after
-                break
+                found = min(header.declared, after)
         if found is None:
             after = _courses_after_header(text, header)
             found = header.declared if after >= header.declared else after
