@@ -379,3 +379,16 @@ def test_replay_rejects_geojson_drift_beyond_tolerance_or_non_canonical_bytes(tm
     _rehash(directory, "drawing.geojson")
     with pytest.raises(ValueError, match="mismatch"):
         replay_delivery(bundle, revision, directory)
+
+
+def test_replay_rejects_overflowing_coordinate_as_mismatch(tmp_path):
+    from mp_models import canonical_json
+
+    bundle, revision, directory = _publish(tmp_path)
+    path = directory / "drawing.geojson"
+    data = json.loads(path.read_bytes())
+    data["features"][0]["geometry"]["coordinates"][0][1][0] = 10**400
+    path.write_bytes(canonical_json(data).encode())
+    _rehash(directory, path.name)
+    with pytest.raises(ValueError, match="differs from fresh replay"):
+        replay_delivery(bundle, revision, directory)

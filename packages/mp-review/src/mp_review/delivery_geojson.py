@@ -373,7 +373,10 @@ def _coords_close(rendered: Any, recorded: Any, *, tol: float = _GEOJSON_COORD_T
         and isinstance(recorded, int | float)
         and not isinstance(recorded, bool)
     ):
-        rf, df = float(rendered), float(recorded)
+        try:
+            rf, df = float(rendered), float(recorded)
+        except OverflowError:
+            return False
         return math.isfinite(rf) and math.isfinite(df) and abs(rf - df) <= tol
     return False
 
