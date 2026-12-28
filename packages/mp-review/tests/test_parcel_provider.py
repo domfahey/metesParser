@@ -375,3 +375,18 @@ def test_provider_never_follows_redirects(monkeypatch):
     monkeypatch.setattr(HTTPSHandler, "https_open", redirect)
     with pytest.raises(HTTPError):
         _get(SERVICE, {"f": "json"})
+
+
+@pytest.mark.parametrize(
+    "malformed",
+    [{"fields": None}, {"extent": []}, {"extent": {"spatialReference": None}}],
+)
+def test_malformed_provider_schema_is_a_request_error(malformed):
+    with pytest.raises(ValueError, match="schema"):
+        fetch_njgin(
+            municipality="0101",
+            block="1",
+            lot="2",
+            target_crs="EPSG:3857",
+            fetch=lambda *_: json.dumps(SCHEMA | malformed).encode(),
+        )

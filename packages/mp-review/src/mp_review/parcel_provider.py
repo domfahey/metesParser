@@ -98,8 +98,14 @@ def fetch_njgin(
         return cast(dict[str, Any], value)
 
     schema = request(SERVICE, {"f": "json"})
-    names = {f.get("name") for f in schema.get("fields", []) if isinstance(f, dict)}
-    sr = schema.get("extent", {}).get("spatialReference", {})
+    fields = schema.get("fields")
+    extent = schema.get("extent")
+    sr = extent.get("spatialReference") if isinstance(extent, dict) else None
+    if not isinstance(fields, list) or not isinstance(sr, dict):
+        raise ValueError("NJGIN schema changed: missing fields or spatial reference")
+    names = {
+        f.get("name") for f in fields if isinstance(f, dict) and isinstance(f.get("name"), str)
+    }
     wkid = sr.get("latestWkid", sr.get("wkid"))
     if (
         not set(FIELDS) <= names
