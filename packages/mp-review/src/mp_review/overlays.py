@@ -6,6 +6,7 @@ import base64
 import hashlib
 import json
 import math
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -51,11 +52,14 @@ def _linear_unit(crs: Any) -> LinearUnit:
     return projected_crs_unit(crs)
 
 
-def _coordinates(value: Any, transform: Callable[..., Any], geographic: bool) -> Any:
+def _coordinates(value: Any, transform: Callable[..., Any], geographic: bool, depth: int) -> Any:
     if not isinstance(value, (list, tuple)) or not value:
         raise ValueError("Empty or invalid geometry coordinates")
-    if isinstance(value[0], (int, float)):
-        if len(value) != 2 or any(isinstance(v, bool) or not math.isfinite(v) for v in value):
+    if depth == 0:
+        if len(value) != 2 or any(
+            type(v) not in (int, float) or not -sys.float_info.max <= v <= sys.float_info.max
+            for v in value
+        ):
             raise ValueError("Positions must be finite XY pairs")
         if geographic and not (-180 <= value[0] <= 180 and -90 <= value[1] <= 90):
             raise ValueError("RFC 7946 longitude/latitude outside supported range")
@@ -66,8 +70,8 @@ def _coordinates(value: Any, transform: Callable[..., Any], geographic: bool) ->
         if len(point) != 2 or not all(math.isfinite(v) for v in point):
             raise ValueError("CRS transformation produced nonfinite coordinates")
         return tuple(point)
-    converted = tuple(_coordinates(v, transform, geographic) for v in value)
-    if geographic and isinstance(value[0][0], (int, float)):
+    converted = tuple(_coordinates(v, transform, geographic, depth - 1) for v in value)
+    if geographic and depth == 1:
         if any(abs(a[0] - b[0]) > 180 for a, b in zip(value, value[1:], strict=False)):
             raise ValueError("Antimeridian crossing rings require explicit preprocessing")
     return converted
@@ -175,7 +179,10 @@ def import_overlay(
             raise ValueError("Duplicate feature IDs")
         ids.append(feature_id)
         # Validate topology before transformation too: no repair or antimeridian wrapping.
-        coords = _coordinates(geometry.get("coordinates"), lambda x, y, **_: (x, y), geographic)
+        depth = 2 if geometry["type"] == "Polygon" else 3
+        coords = _coordinates(
+            geometry.get("coordinates"), lambda x, y, **_: (x, y), geographic, depth
+        )
         VectorLayer(
             id=f"check-{index}",
             label=feature_id,
@@ -184,7 +191,7 @@ def import_overlay(
             geometry_type=geometry["type"],
             coordinates=coords,
         )
-        converted = _coordinates(coords, transformer.transform, geographic)
+        converted = _coordinates(coords, transformer.transform, geographic, depth)
         layers.append(
             VectorLayer(
                 id=f"layer-{digest[:12]}-{index}",

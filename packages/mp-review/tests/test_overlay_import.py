@@ -276,3 +276,11 @@ def test_overlay_input_size_json_format_coordinate_and_crs_guardrails(monkeypatc
     monkeypatch.setitem(sys.modules, "pyproj", None)
     with pytest.raises(ValueError, match="mp-review\\[geo\\]"):
         module._projection()
+
+
+@pytest.mark.parametrize("bad", [[0, None], [0, "１"], [0, 10**400], [[0, 0]]])
+def test_invalid_overlay_position_is_a_validation_error(bad):
+    with pytest.raises(ValueError):
+        import_overlay(
+            geo([[[0, 0], bad, [1, 1], [0, 0]]]), input_format="geojson", target_crs="EPSG:3857"
+        )
