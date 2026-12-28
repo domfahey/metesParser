@@ -386,3 +386,8 @@ class TestMetadataExtractionVariants:
         assert len(spans) == 1
         assert spans[0][2]["direction"] == "West"
         assert spans[0][2]["width_ft"] == 30.0
+
+
+def test_oversized_sec_number_does_not_hide_later_section():
+    text = "SEC " + "9" * 5000 + ", SEC 036"
+    assert extract_plss_metadata(text)["section"] == "036"
