@@ -714,3 +714,8 @@ def test_experimental_calls_prompt_contains_valid_json_example():
     assert "deed {{verbatim}}" in prompt
     example = prompt.split("<json_schema>")[1].split("</json_schema>")[0]
     assert json.loads(example)["calls"][0]["course"] == 1
+
+
+def test_experimental_calls_accepts_complete_fenced_json():
+    stub = _RecordingClient(text_responses=['```json\n{"calls":[{"course":1}]}\n```'])
+    assert PDFProcessor(client=stub, cache=False).extract_calls_ai("deed") == [{"course": 1}]
