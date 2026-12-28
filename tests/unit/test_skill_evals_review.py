@@ -131,3 +131,13 @@ def test_transcript_decoder_limits_do_not_abort_scoring(tmp_path, data):
     path = make_run(tmp_path)
     replace_transcript(path, data)
     assert any("no observed model behavior" in error for error in validate_run(path))
+
+
+@pytest.mark.parametrize("content", [[None], [{}], ["  "], [{"type": "text", "text": "  "}]])
+def test_empty_content_blocks_cannot_support_a_pass(tmp_path, content):
+    path = make_run(tmp_path)
+    replace_transcript(path, json.dumps([{"role": "assistant", "content": content}]).encode())
+    assert any("no observed model behavior" in error for error in validate_run(path))
+    tool = {"type": "tool_use", "name": "review", "input": {}}
+    replace_transcript(path, json.dumps([{"role": "assistant", "content": [tool]}]).encode())
+    assert validate_run(path) == []

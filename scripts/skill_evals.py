@@ -964,6 +964,15 @@ def _load_json(path: Path) -> dict[str, Any]:
     return value
 
 
+def _has_block_content(block: Any) -> bool:
+    if isinstance(block, dict):
+        if block.get("type") in ("text", "output_text", "input_text") or "text" in block:
+            block = block.get("text")
+        else:
+            return any(key != "type" and bool(value) for key, value in block.items())
+    return isinstance(block, str) and bool(block.strip())
+
+
 def _transcript_observations(data: bytes) -> tuple[bool, bool]:
     """Recognize observed turns and explicit client failures, without judging truth.
 
@@ -1004,7 +1013,7 @@ def _transcript_observations(data: bytes) -> tuple[bool, bool]:
                 isinstance(content, str)
                 and content.strip()
                 or isinstance(content, list)
-                and content
+                and any(_has_block_content(block) for block in content)
             ):
                 observed = True
         if (
