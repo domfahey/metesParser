@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 import unicodedata
 
@@ -65,6 +66,16 @@ def parse_number(text: str) -> float:
     Raises ValueError for anything that is not exactly one such number, so a
     fragment is never read.
     """
+    try:
+        value = _length_value(text)
+    except OverflowError as exc:
+        raise ValueError("Length exceeds numeric range") from exc
+    if not math.isfinite(value):
+        raise ValueError("Length exceeds numeric range")
+    return value
+
+
+def _length_value(text: str) -> float:
     form = _NUMBER_FORM.fullmatch(text.strip())
     if form is None:
         raise ValueError(f"not a length number: {text!r}")
