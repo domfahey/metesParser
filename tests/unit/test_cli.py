@@ -1251,3 +1251,12 @@ class TestExtractAuditAndEscalationFlags:
         assert len(manifests) == 1
         assert manifests[0].llm_provider == "gemini"
         assert manifests[0].llm_model == "gemini-test"
+
+
+def test_extract_rejects_parent_traversal_before_ocr(monkeypatch, tmp_path):
+    pdf = tmp_path / "deed.pdf"
+    pdf.touch()
+    monkeypatch.setattr(cli, "_extract_and_publish", lambda *a, **kw: pytest.fail("started OCR"))
+    with pytest.raises(SystemExit) as error:
+        cli.extract_command(str(pdf), str(tmp_path / ".." / "out.csv"), audit=True)
+    assert error.value.code == 1
