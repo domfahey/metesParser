@@ -129,7 +129,7 @@ def _area_sq_ft(value: str, unit: str) -> float:
     if unit.startswith("acre"):
         return number * ConversionFactors.ACRE_TO_SQ_FEET
     if unit.startswith("rood"):
-        return number * ConversionFactors.ACRE_TO_SQ_FEET / 4
+        return number * (ConversionFactors.ACRE_TO_SQ_FEET / 4)
     if re.search(r"perch|rod|pole", unit):
         return number * _SQ_PERCH_FEET
     return number
@@ -291,7 +291,7 @@ def extract_area_statement(text: str) -> _AreaStatement | None:
         elif is_negative:
             value_sq_ft = 0.0 if magnitude == 0.0 else -magnitude
         elif has_negative_component:
-            signed_sum = magnitude + 2.0 * negative_component_sum
+            signed_sum = magnitude + negative_component_sum + negative_component_sum
             value_sq_ft = (
                 signed_sum
                 if signed_sum <= 0.0

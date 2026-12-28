@@ -509,3 +509,19 @@ def test_out_of_range_area_is_blocking_even_after_valid_area(area: str) -> None:
     assert result and result["value_sq_ft"] == 0 and "numeric range" in result["unit"]
     calls, _ = extract_calls("THENCE North 100 feet. " + text, strict=False)
     assert calls and INVALID_STATED_AREA_NOTE_PREFIX in (calls[0].notes or "")
+
+
+@pytest.mark.parametrize(
+    ("component", "expected"),
+    [
+        ("-" + "9" * 308 + " square feet", -1e308),
+        ("1" + "0" * 304 + " roods", 1.089e308),
+    ],
+)
+def test_representable_compound_area_avoids_intermediate_overflow(
+    component: str, expected: float
+) -> None:
+    from mp_parse import extract_area_statement
+
+    result = extract_area_statement("Containing 1 acre and " + component)
+    assert result and result["value_sq_ft"] == pytest.approx(expected)
