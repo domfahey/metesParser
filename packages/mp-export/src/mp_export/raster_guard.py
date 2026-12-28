@@ -38,3 +38,37 @@ def raster_orientation_omission(layer: RasterLayer) -> str | None:
     except ValueError as exc:
         return str(exc)
     return None
+
+
+def validate_render_image(data: bytes) -> tuple[str, int, int]:
+    """Decode an upright, single-frame image before embedding the original bytes."""
+    import io
+
+    from mp_models.raster import image_header
+
+    if len(data) > 20 * 1024 * 1024:
+        raise ValueError("Raster exceeds 20 MiB limit")
+    mime, width, height = image_header(data)
+    if not (0 < width <= 20000 and 0 < height <= 20000 and width * height <= 40_000_000):
+        raise ValueError("Raster dimensions exceed import limit")
+    if image_orientation(data) not in (None, 1):
+        raise ValueError(RASTER_ORIENTATION_MESSAGE)
+    try:
+        from PIL import Image
+    except ImportError as exc:
+        raise ValueError("Install mp-export[delivery] for raster rendering") from exc
+
+    formats = ("PNG", "JPEG", "WEBP")
+    try:
+        if mime == "image/png":
+            with Image.open(io.BytesIO(data), formats=("PNG",)) as png:
+                png.verify()
+        with Image.open(io.BytesIO(data), formats=formats) as image:
+            if image.size != (width, height) or getattr(image, "n_frames", 1) != 1:
+                raise ValueError("Unexpected raster dimensions or animation")
+            image.load()
+            if image.getexif().get(274, 1) != 1:
+                raise ValueError(RASTER_ORIENTATION_MESSAGE)
+    except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
+        raise ValueError("Invalid raster content") from exc
+    return mime, width, height
