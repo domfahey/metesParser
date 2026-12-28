@@ -177,3 +177,20 @@ def test_accepted_keeps_only_keywords_an_older_signature_has(compare: ModuleType
     kwargs = {"strict": False, "skipped_courses": []}
 
     assert compare._accepted(older, **kwargs) == {"strict": False}
+
+
+def test_unavailable_area_is_distinct_from_measured_zero(compare: ModuleType):
+    from types import SimpleNamespace
+
+    def snapshot(available):
+        result = SimpleNamespace(area_sq_ft=0.0, area_available=available)
+        record = _record(verified=False, exported=False)
+        record["verification"]["results"] = compare._result_rows([result], [None])
+        return {"deed.md": record}
+
+    delta = compare.diff_samples(snapshot(True), snapshot(False))
+    rows = delta["deed.md"]["verification_values"]
+    assert rows["before"][0]["area"] == 0.0
+    assert rows["after"][0]["area"] is None
+    legacy = SimpleNamespace(area_sq_ft=12.25)
+    assert compare._result_rows([legacy], [None])[0]["area"] == 12.25

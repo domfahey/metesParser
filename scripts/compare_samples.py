@@ -245,7 +245,11 @@ def _result_rows(results: list[Any], labels: list[Any]) -> list[dict[str, Any]]:
                 "tract": labels[index] if index < len(labels) else None,
                 "misclosure_available": bool(getattr(result, "misclosure_available", True)),
                 "misclosure": _round(getattr(result, "misclosure_ft", None), 4),
-                "area": _round(getattr(result, "area_sq_ft", None), 2),
+                "area": (
+                    _round(getattr(result, "area_sq_ft", None), 2)
+                    if getattr(result, "area_available", True)
+                    else None
+                ),
                 "fully_verified": bool(checker()) if callable(checker) else None,
             }
         )
