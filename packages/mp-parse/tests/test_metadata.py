@@ -489,3 +489,23 @@ def test_area_never_reports_a_partial_sum_for_zero_denominators(fragment: str) -
     assert extract_area_statement(text) is None
     invalid = extract_area_statement(text + "; containing -2 acres")
     assert invalid and invalid["value_sq_ft"] < 0
+
+
+@pytest.mark.parametrize(
+    "area",
+    [
+        "9" * 400 + " acres",
+        "9" * 305 + " acres",
+        "1 acre and " + "9" * 400 + " perches",
+        ("9" * 308 + " square feet and ") + "9" * 308 + " square feet",
+    ],
+)
+def test_out_of_range_area_is_blocking_even_after_valid_area(area: str) -> None:
+    from mp_models import INVALID_STATED_AREA_NOTE_PREFIX
+    from mp_parse import extract_area_statement, extract_calls
+
+    text = f"Containing 2 acres. Containing {area}."
+    result = extract_area_statement(text)
+    assert result and result["value_sq_ft"] == 0 and "numeric range" in result["unit"]
+    calls, _ = extract_calls("THENCE North 100 feet. " + text, strict=False)
+    assert calls and INVALID_STATED_AREA_NOTE_PREFIX in (calls[0].notes or "")

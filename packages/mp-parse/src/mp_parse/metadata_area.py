@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from bisect import bisect_right
 from typing import TypedDict
@@ -119,7 +120,11 @@ def _has_spaced_minus_before(text: str, start: int) -> bool:
 
 
 def _area_sq_ft(value: str, unit: str) -> float:
-    number = parse_number(value)
+    try:
+        number = parse_number(value)
+    except ValueError:
+        # Treat an unrepresentable token like overflow during conversion or addition.
+        return math.inf
     unit = unit.lower()
     if unit.startswith("acre"):
         return number * ConversionFactors.ACRE_TO_SQ_FEET
@@ -174,7 +179,7 @@ def extract_area_statement(text: str) -> _AreaStatement | None:
     compound area sums its components (acres, roods, square perches/rods/poles,
     square feet); a joined component that cannot be read makes the statement
     unavailable rather than partial. Any non-positive stated area (zero,
-    negative, scientific notation, or a compound containing a negative component)
+    negative, scientific notation, numeric overflow, or a negative component)
     takes fail-closed precedence over earlier positive or unreadable statements.
     If no parseable area statement exists, returns None.
     """
@@ -279,7 +284,11 @@ def extract_area_statement(text: str) -> _AreaStatement | None:
         is_negative = match.group("sign") is not None or _has_spaced_minus_before(
             normalized_text, match.start()
         )
-        if is_negative:
+        if not math.isfinite(magnitude):
+            # Use the same blocking sentinel as unsupported scientific notation.
+            value_sq_ft = 0.0
+            unit_key = f"outside numeric range ({unit_key})"
+        elif is_negative:
             value_sq_ft = 0.0 if magnitude == 0.0 else -magnitude
         elif has_negative_component:
             signed_sum = magnitude + 2.0 * negative_component_sum
