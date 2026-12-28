@@ -75,6 +75,13 @@ def _digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def _inventory_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    entries = dict(pairs)
+    if len(entries) != len(pairs):
+        raise ValueError("Duplicate filename in export inventory")
+    return entries
+
+
 def _previous_files(base: Path, record: Path, *, raw: bool) -> set[Path]:
     """Require both an allowed filename and an exact hash before retiring a file."""
     if record.is_symlink() or (record.exists() and not record.is_file()):
@@ -88,7 +95,7 @@ def _previous_files(base: Path, record: Path, *, raw: bool) -> set[Path]:
             return set()
         raise ValueError(f"Cannot establish ownership of {record}. Use a new output name.")
 
-    hashes = json.loads(inventory)
+    hashes = json.loads(inventory, object_pairs_hook=_inventory_object)
     if not isinstance(hashes, dict) or len(hashes) < 2:
         raise ValueError(f"Invalid export inventory in {record}")
     if hashes.pop(record.name, None) != hashlib.sha256(body).hexdigest():

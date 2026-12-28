@@ -313,3 +313,15 @@ def test_bad_inventory_is_rejected_before_any_replacement(tmp_path, bad_inventor
     with pytest.raises(ValueError):
         _publish(output, [80])
     assert _snapshot(tmp_path) == before
+
+
+def test_duplicate_inventory_filename_stops_replacement(tmp_path):
+    output = tmp_path / "parcel.csv"
+    _publish(output, [100])
+    summary = tmp_path / "parcel_verified.verification.txt"
+    text = summary.read_text()
+    summary.write_text(text.replace("{", '{"parcel_verified_tract1.csv": "conflict",', 1))
+    before = _snapshot(tmp_path)
+    with pytest.raises(ValueError, match="Duplicate"):
+        _publish(output, [80])
+    assert _snapshot(tmp_path) == before
