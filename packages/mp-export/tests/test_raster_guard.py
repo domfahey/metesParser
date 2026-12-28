@@ -191,3 +191,21 @@ def test_render_raster_picker_embeds_image_metadata_and_escapes_script_payload()
     assert seed["controls_sha256"] == "c" * 64
     assert seed["image_url"].startswith("data:image/png;base64,")
     assert seed["config"]["scene"]["name"] == payload_note
+
+
+@pytest.mark.parametrize("kind", ["truncated", "rotated", "animated"])
+def test_direct_picker_rejects_unsafe_images(kind):
+    from mp_export.raster_picker import render_raster_picker
+
+    stream = io.BytesIO()
+    if kind == "rotated":
+        data = base64.b64decode(_layer(6).data_base64)
+    else:
+        Image.new("RGB", (10, 20)).save(
+            stream, format="PNG", save_all=True, append_images=[Image.new("RGB", (10, 20), "white")]
+        )
+        data = stream.getvalue()
+        if kind == "truncated":
+            data = data[:33]
+    with pytest.raises(ValueError):
+        render_raster_picker(data, {}, controls_sha256="a" * 64)
