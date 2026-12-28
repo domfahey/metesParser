@@ -129,10 +129,17 @@ def test_extract_command_handles_missing_pdf_path():
     assert exc.value.code == 1
 
 
-def test_extract_command_exports_verified_csv(monkeypatch, tmp_path):
+@pytest.mark.parametrize("layout", ["direct", "parent", "symlink"])
+def test_extract_command_exports_verified_csv(monkeypatch, tmp_path, layout):
     pdf = tmp_path / "deed.pdf"
     pdf.write_text("pdf")
     output = tmp_path / "out.csv"
+    if layout == "parent":
+        (tmp_path / "sub").mkdir()
+        output = tmp_path / "sub" / ".." / "out.csv"
+    elif layout == "symlink":
+        (tmp_path / "link").symlink_to(tmp_path, target_is_directory=True)
+        output = tmp_path / "link" / "out.csv"
     legal_desc = LegalDescription(
         calls=[
             DeedCall(
