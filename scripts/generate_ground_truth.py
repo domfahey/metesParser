@@ -151,26 +151,7 @@ def generate_ground_truth(pdf_path: Path, processor: PDFProcessor) -> dict[str, 
         )
         print(f"  ✓ Area: {area_text}")
 
-    # Convert calls to dict
-    expected_calls = []
-    for call in calls:
-        expected_calls.append(
-            {
-                "course": call.course,
-                "direction_text": call.direction_text,
-                "bearing_quadrant": call.bearing_quadrant,
-                "bearing_azimuth_deg_from_north": call.bearing_azimuth_deg_from_north,
-                "distance_ft": call.distance_ft,
-                "curve_dir": call.curve_dir,
-                "radius_ft": call.radius_ft,
-                "delta_deg": call.delta_deg,
-                "arc_length_ft": call.arc_length_ft,
-                "along": call.along,
-                "to": call.to,
-                "monument_type": call.monument_type,
-                "notes": call.notes,
-            }
-        )
+    expected_calls = [call.model_dump(mode="json") for call in calls]
 
     # Build ground truth
     ground_truth = {

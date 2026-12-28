@@ -59,6 +59,7 @@ def _build_calls(expected_calls: list[dict[str, Any]]) -> list[DeedCall]:
                 non_tangent=raw.get("non_tangent", False),
                 radial_bearing=raw.get("radial_bearing"),
                 is_indefinite=raw.get("is_indefinite", False),
+                quality=raw.get("quality"),
                 notes=raw.get("notes"),
                 curve_dir=raw.get("curve_dir"),
                 radius_ft=raw.get("radius_ft"),

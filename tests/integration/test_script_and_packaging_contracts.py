@@ -159,3 +159,24 @@ def test_root_package_exports_documented_public_classes() -> None:
     assert hasattr(metesparser, "CSVBuilder")
     assert hasattr(metesparser, "TextParser")
     assert hasattr(metesparser, "LegalDescription")
+
+
+def test_generated_ground_truth_round_trips_course_evidence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    generator = _load_script_module("generate_ground_truth.py")
+    registry = _load_script_module("backfill_run_registry.py")
+    processor = SimpleNamespace(
+        extract_text_from_pdf=lambda path: "RAW",
+        extract_legal_description=lambda path: "THENCE N 45° E 100 feet",
+        normalize_legal_description=lambda text: text,
+    )
+    calls = [
+        DeedCall(
+            course=1, direction_text="N 45° E", distance_ft=100, is_tie_in=True, quality="high"
+        ),
+        DeedCall(course=2, direction_text="along rivière", distance_ft=50, is_meander=True),
+    ]
+    monkeypatch.setattr(generator.CallExtractor, "extract_calls", lambda text: calls)
+    data = generator.generate_ground_truth(Path("sample.pdf"), processor)
+    assert registry._build_calls(data["expected_calls"]) == calls
