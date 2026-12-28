@@ -530,6 +530,8 @@ def generate_traverse_plot(gt: GroundTruth) -> str:
     vb_y = min_y - pad
     vb_w = width + 2 * pad
     vb_h = height + 2 * pad
+    if not all(math.isfinite(value) for value in (vb_x, vb_y, vb_w, vb_h)):
+        return "<p class='na'>Incomplete traverse plot: geometry exceeds plotting range.</p>"
 
     parts: list[str] = []
     parts.append(
@@ -567,8 +569,8 @@ def generate_traverse_plot(gt: GroundTruth) -> str:
             mid_x = points[i][0] + bulge[0]
             mid_y = points[i][1] + bulge[1]
         else:
-            mid_x = (points[i][0] + points[i + 1][0]) / 2
-            mid_y = (points[i][1] + points[i + 1][1]) / 2
+            mid_x = points[i][0] + segments[i][0] / 2
+            mid_y = points[i][1] + segments[i][1] / 2
         label = _esc(f"#{call.get('course', i + 1)}")
         distance_text = f"{segments[i][3]:.1f}'"
         parts.append(

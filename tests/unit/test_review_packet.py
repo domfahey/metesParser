@@ -715,3 +715,14 @@ def test_unrepresentable_line_measurement_reports_incomplete_plot(field):
     plot = generate_traverse_plot({"expected_calls": [call]})
     assert "Incomplete traverse plot" in plot
     assert "course(s) 7" in plot
+
+
+@pytest.mark.parametrize("lengths", [[1e308, 1e308], [1.6e308], [1e308, 1e306]])
+def test_large_traverse_never_emits_nonfinite_svg_coordinates(lengths):
+    calls = [{"distance_ft": length, "bearing_azimuth_deg_from_north": 90} for length in lengths]
+    plot = generate_traverse_plot({"expected_calls": calls})
+    if sum(lengths) > 1.5e308:
+        assert "Incomplete traverse plot" in plot
+    else:
+        assert "<svg" in plot
+        assert "inf" not in plot and "nan" not in plot
