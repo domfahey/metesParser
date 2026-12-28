@@ -374,8 +374,6 @@ def _validate_bindings(context: WebMapContext, artifact: WebMapArtifact) -> None
             or props.layer_id is not None
         ):
             raise ValueError("stale online deed feature binding")
-        if units[geometry.calculation_id] == "unknown_ft":
-            raise ValueError("Geographic display requires an explicit foot definition.")
         if props.kind == "recorded_course":
             call = calls.get(props.call_id or "")
             primitive = next(
@@ -404,6 +402,8 @@ def _validate_bindings(context: WebMapContext, artifact: WebMapArtifact) -> None
             )
         ):
             raise ValueError("stale online marker binding")
+        if units[geometry.calculation_id] == "unknown_ft":
+            raise ValueError("Geographic display requires an explicit foot definition.")
     _validate_completeness(context, artifact, scene.id)
     rasters = {item.id: item for item in context.raster_layers}
     projection_hash = (

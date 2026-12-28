@@ -253,7 +253,8 @@ def test_standalone_partial_calls_never_add_a_bridge_or_unknown_bearing():
     assert validate_web_map_artifact(value, artifact) == artifact
 
 
-def test_display_requires_known_foot_definition(monkeypatch):
+@pytest.fixture
+def unknown_foot_display(monkeypatch):
     from mp_review import webmap
 
     original = webmap._deed_features
@@ -265,5 +266,21 @@ def test_display_requires_known_foot_definition(monkeypatch):
     value = standalone(foot="unknown_ft")
     forged = render(value)
     assert forged.features
+    return value, forged
+
+
+def test_display_requires_known_foot_definition(unknown_foot_display):
+    value, forged = unknown_foot_display
     with pytest.raises(ValueError, match="foot definition"):
         validate_web_map_artifact(value, forged)
+
+
+def test_stale_course_binding_reported_before_unknown_units(unknown_foot_display):
+    value, forged = unknown_foot_display
+    course = forged.features[0]
+    assert course.properties.kind == "recorded_course"
+    stale = course.model_copy(
+        update={"properties": course.properties.model_copy(update={"call_id": "missing"})}
+    )
+    with pytest.raises(ValueError, match="stale online recorded call binding"):
+        validate_web_map_artifact(value, forged.model_copy(update={"features": (stale,)}))
