@@ -263,3 +263,11 @@ def test_curve_rounding_uncertainties_tolerances_and_deflection() -> None:
     assert tangent_chord_deflection(350.0, 10.0, "right") == pytest.approx(20.0)
     assert tangent_chord_deflection(350.0, 10.0, "left") == pytest.approx(-20.0)
     assert tangent_chord_deflection(10.0, 350.0, "left") == pytest.approx(20.0)
+
+
+@pytest.mark.parametrize("solver", [calculate_curve_properties, calculate_missing_curve_elements])
+def test_shallow_arc_offsets_do_not_round_to_zero(solver) -> None:
+    result = solver(radius_ft=1e12, arc_length_ft=10000)
+    # Both offsets approach R * theta**2 / 8 as theta approaches zero.
+    assert result["middle_ordinate_ft"] == pytest.approx(1.25e-5, rel=1e-12)
+    assert result["external_distance_ft"] == pytest.approx(1.25e-5, rel=1e-12)

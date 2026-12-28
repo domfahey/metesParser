@@ -148,6 +148,12 @@ def tangent_chord_deflection(tangent_az: float, chord_az: float, curve_dir: str)
     return -deflection if curve_dir == "left" else deflection
 
 
+def _middle_ordinate(radius: float, delta_rad: float) -> float:
+    # The half-angle identity retains the offset even when cos(delta/2) rounds to 1.
+    sine = math.sin(delta_rad / 4)
+    return radius * sine * (2 * sine)
+
+
 def calculate_curve_properties(
     radius_ft: float,
     *,
@@ -209,14 +215,14 @@ def calculate_curve_properties(
     else:
         raise ValueError("Must provide either delta_deg or arc_length_ft")
 
+    middle_ordinate_ft = _middle_ordinate(radius_ft, delta_rad)
     cos_half = math.cos(delta_rad / 2)
     if abs(cos_half) < 1e-10:
         tangent_length_ft = float("inf")
         external_distance_ft = float("inf")
     else:
         tangent_length_ft = radius_ft * math.tan(delta_rad / 2)
-        external_distance_ft = radius_ft * (1.0 / cos_half - 1.0)
-    middle_ordinate_ft = radius_ft * (1.0 - math.cos(delta_rad / 2))
+        external_distance_ft = middle_ordinate_ft / cos_half
 
     return {
         "radius_ft": radius_ft,
@@ -421,14 +427,14 @@ def calculate_missing_curve_elements(
         arc_length_ft = radius_ft * delta_rad  # type: ignore[operator]
     if chord_length_ft is None:
         chord_length_ft = 2 * radius_ft * math.sin(delta_rad / 2)  # type: ignore[operator]
+    middle_ordinate_ft = _middle_ordinate(radius_ft, delta_rad)  # type: ignore[arg-type]
     cos_half = math.cos(delta_rad / 2)
     if abs(cos_half) < 1e-10:
         tangent_length_ft = float("inf")
         external_distance_ft = float("inf")
     else:
         tangent_length_ft = radius_ft * math.tan(delta_rad / 2)  # type: ignore[operator]
-        external_distance_ft = radius_ft * (1.0 / cos_half - 1.0)  # type: ignore[operator]
-    middle_ordinate_ft = radius_ft * (1.0 - math.cos(delta_rad / 2))  # type: ignore[operator]
+        external_distance_ft = middle_ordinate_ft / cos_half
 
     return {
         "radius_ft": radius_ft,  # type: ignore[dict-item]
