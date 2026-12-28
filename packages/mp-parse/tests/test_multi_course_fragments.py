@@ -218,3 +218,11 @@ def test_count_mismatch_record_excerpt_is_the_header() -> None:
     assert skip.error_type == "CourseCountMismatch"
     assert skip.source_excerpt == "THENCE the following three courses:"
     assert "states 3 courses but 2 were found" in skip.error
+
+
+@pytest.mark.parametrize("word", ["FİRST", "Fırst", "ſecond"])
+def test_unicode_lookalikes_are_not_ordinal_enumerators(word):
+    from mp_parse.course_lists import analyze_course_lists
+
+    text = f"THENCE the following two courses: {word}, N 10 E 20 feet; Second, S 10 W 20 feet"
+    assert analyze_course_lists(text).text == text

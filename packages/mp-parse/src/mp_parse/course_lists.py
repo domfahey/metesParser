@@ -32,7 +32,7 @@ _ORDINAL_WORDS = {
 }
 # Enumerator styles: "(1)", "1)", "1.", "(a)" and "First,". Numbers are read from
 # group 1; a letter counts a=1, b=2, ...
-_ORDINAL_ENUMERATOR = re.compile(rf"\b({'|'.join(_ORDINAL_WORDS)})\b,?", re.IGNORECASE)
+_ORDINAL_ENUMERATOR = re.compile(rf"\b((?a:{'|'.join(_ORDINAL_WORDS)}))\b,?", re.IGNORECASE)
 _LETTER_ENUMERATOR = re.compile(r"(?<![\w(])\(([A-Za-z])\)(?=\s)")
 _ENUMERATOR_STYLES = (
     re.compile(r"\((\d{1,3})\)"),
