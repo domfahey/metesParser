@@ -112,3 +112,15 @@ def test_unicode_jsonl_evidence_survives_validation_and_summary(tmp_path, separa
     ledger.write_text(json.dumps(record, ensure_ascii=False) + "\n")
     assert validate_run(path) == []
     assert summarize([ledger])["groups"][0]["valid_runs"] == 1
+
+
+@pytest.mark.parametrize("data", [b"[]", b"null", b"\xff", b"[" * 5000 + b"]" * 5000])
+def test_malformed_candidate_manifest_invalidates_only_its_run(tmp_path, data):
+    path = make_run(tmp_path)
+    manifest = tmp_path / "candidate" / "manifest.json"
+    manifest.write_bytes(data)
+    record = json.loads(path.read_bytes())
+    record["input_manifest_sha256"] = hashlib.sha256(data).hexdigest()
+    path.write_text(json.dumps(record))
+    assert "input manifest is missing or invalid" in validate_run(path)
+    assert summarize([path])["groups"][0]["invalid_runs"] == 1

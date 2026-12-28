@@ -1170,6 +1170,8 @@ def validate_run(run_path: Path | dict[str, Any]) -> list[str]:
         if _sha256(manifest_bytes) != run.get("input_manifest_sha256"):
             errors.append("stale or incorrect input manifest hash")
         manifest = json.loads(manifest_bytes)
+        if not isinstance(manifest, dict):
+            raise ValueError("Expected a manifest object")
         if manifest.get("case_id") != run.get("case_id"):
             errors.append("input manifest case_id does not match run")
         request_path = (candidate_dir / manifest["request_path"]).resolve()
@@ -1190,7 +1192,7 @@ def validate_run(run_path: Path | dict[str, Any]) -> list[str]:
                 or _sha256(artifact_path.read_bytes()) != artifact.get("sha256")
             ):
                 errors.append(f"missing or stale input artifact: {artifact.get('path')}")
-    except (OSError, json.JSONDecodeError, TypeError, KeyError):
+    except (OSError, ValueError, RecursionError, TypeError, KeyError):
         errors.append("input manifest is missing or invalid")
 
     transcript_path = (record_dir / str(run.get("transcript_path", ""))).resolve()
