@@ -95,7 +95,10 @@ def _previous_files(base: Path, record: Path, *, raw: bool) -> set[Path]:
             return set()
         raise ValueError(f"Cannot establish ownership of {record}. Use a new output name.")
 
-    hashes = json.loads(inventory, object_pairs_hook=_inventory_object)
+    try:
+        hashes = json.loads(inventory, object_pairs_hook=_inventory_object)
+    except RecursionError as error:
+        raise ValueError(f"Invalid export inventory in {record}") from error
     if not isinstance(hashes, dict) or len(hashes) < 2:
         raise ValueError(f"Invalid export inventory in {record}")
     if hashes.pop(record.name, None) != hashlib.sha256(body).hexdigest():

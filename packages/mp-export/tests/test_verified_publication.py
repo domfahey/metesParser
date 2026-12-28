@@ -308,7 +308,14 @@ def test_dangling_symlink_cannot_be_claimed_on_next_run(tmp_path):
     assert not (tmp_path / "absent").exists()
 
 
-@pytest.mark.parametrize("bad_inventory", ['["a"]', '{"../neighbor.csv": "abc"}'])
+@pytest.mark.parametrize(
+    "bad_inventory",
+    [
+        pytest.param("[" * 50000 + "]" * 50000, id="decoder-depth"),
+        '["a"]',
+        '{"../neighbor.csv": "abc"}',
+    ],
+)
 def test_bad_inventory_is_rejected_before_any_replacement(tmp_path, bad_inventory):
     output = tmp_path / "parcel.csv"
     _publish(output, [100])
