@@ -435,3 +435,146 @@ def test_extract_distance_compound_table(text, expected):
     if value != 0.0 and result_ft > first_ft + 1e-9:
         rest = text[first.end() :]
         assert re.match(r"[A-Za-z]*\s*(?:,|\band\b)?\s*[\d.]+\s*[A-Za-z]", rest)
+
+
+@pytest.mark.parametrize(
+    "text", ["PRESERVING trees.", "unsubject to liens.", "altogether with trees."]
+)
+def test_deed_clause_requires_a_whole_keyword(text: str) -> None:
+    from mp_parse.metadata import extract_deed_clauses
+
+    assert extract_deed_clauses(text) == []
+    assert len(extract_deed_clauses("École — RESERVING trees.")) == 1
+
+
+@pytest.mark.parametrize("text", ["ParkingLot 7, OAK HILLS", "RoadBlock A, OAK PARK"])
+def test_subdivision_requires_whole_labels(text: str) -> None:
+    from mp_parse.metadata import extract_subdivision_reference
+
+    assert extract_subdivision_reference(text) is None
+
+
+@pytest.mark.parametrize(
+    "lead", ["BEING the same premises conveyed", "Instrument Number 123 issued"]
+)
+def test_prior_conveyance_keeps_initials_and_book_abbreviations(lead: str) -> None:
+    from mp_parse.metadata import extract_prior_conveyance
+
+    recital = f"{lead} to José A. Smith in Bk. 12, Pg. 34"
+    assert extract_prior_conveyance(recital + ". SUBJECT TO taxes.") == recital
+    assert extract_prior_conveyance(recital + "\nParcel two") == recital
+    assert extract_prior_conveyance(lead + " to ABC Inc. SUBJECT TO taxes.") == lead + " to ABC Inc"
+
+
+def test_area_separator_does_not_backtrack_across_padding() -> None:
+    from time import process_time
+
+    from mp_parse.metadata import extract_area_statement
+
+    padding = " " * 3500
+    start = process_time()
+    result = extract_area_statement("Containing 2 acres" + padding + "of land")
+    assert result and result["value_sq_ft"] == 87120
+    assert process_time() - start < 0.5
+    for separator in (" ", ", ", " and ", " , and "):
+        result = extract_area_statement("Containing 2 acres" + separator + "1 rood")
+        assert result and result["value_sq_ft"] == 98010
+
+
+@pytest.mark.parametrize("fragment", ["1/0", "1⁄00", "3 1/0", "1 / 0"])
+def test_area_never_reports_a_partial_sum_for_zero_denominators(fragment: str) -> None:
+    from mp_parse.metadata import extract_area_statement
+
+    text = f"Containing 2 acres and {fragment} perches"
+    assert extract_area_statement(text) is None
+    invalid = extract_area_statement(text + "; containing -2 acres")
+    assert invalid and invalid["value_sq_ft"] < 0
+
+
+@pytest.mark.parametrize(
+    "area",
+    [
+        "9" * 400 + " acres",
+        "9" * 305 + " acres",
+        "1 acre and " + "9" * 400 + " perches",
+        ("9" * 308 + " square feet and ") + "9" * 308 + " square feet",
+    ],
+)
+def test_out_of_range_area_is_blocking_even_after_valid_area(area: str) -> None:
+    from mp_models import INVALID_STATED_AREA_NOTE_PREFIX
+    from mp_parse import extract_area_statement, extract_calls
+
+    text = f"Containing 2 acres. Containing {area}."
+    result = extract_area_statement(text)
+    assert result and result["value_sq_ft"] == 0 and "numeric range" in result["unit"]
+    calls, _ = extract_calls("THENCE North 100 feet. " + text, strict=False)
+    assert calls and INVALID_STATED_AREA_NOTE_PREFIX in (calls[0].notes or "")
+
+
+@pytest.mark.parametrize(
+    ("component", "expected"),
+    [
+        ("-" + "9" * 308 + " square feet", -1e308),
+        ("1" + "0" * 304 + " roods", 1.089e308),
+    ],
+)
+def test_representable_compound_area_avoids_intermediate_overflow(
+    component: str, expected: float
+) -> None:
+    from mp_parse import extract_area_statement
+
+    result = extract_area_statement("Containing 1 acre and " + component)
+    assert result and result["value_sq_ft"] == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("opening", ["COMMENCING", "STARTING"])
+def test_unterminated_commencement_scans_once(opening: str) -> None:
+    from time import process_time
+
+    from mp_parse.metadata import extract_poc
+
+    text = (opening + " at a ") * 4000 + "POINT OF BEGINNING"
+    start = process_time()
+    assert extract_poc(text) == ""
+    assert process_time() - start < 0.5
+
+
+def test_unterminated_certification_scans_once() -> None:
+    from time import process_time
+
+    from mp_parse.metadata import extract_surveyor_certification
+
+    text = "That I, a " * 5000
+    start = process_time()
+    assert extract_surveyor_certification(text) is None
+    assert process_time() - start < 0.5
+    assert (
+        extract_surveyor_certification("That I, Zoë García, Jr., a Licensed Surveyor")
+        == "Zoë García, Jr."
+    )
+
+
+def test_pob_keeps_abbreviations_before_the_corner() -> None:
+    from mp_parse.metadata import extract_pob
+
+    corner = "a pin on Main St. at Lot No. 12, 3.5 feet from J. Díaz"
+    assert extract_pob(f"BEGINNING at {corner}; THENCE north") == corner
+    assert extract_pob("POB at Lot B. Subject to easements.") == "Lot B"
+    assert extract_pob("BEGINNING at a pin on Main St. THENCE north") == "a pin on Main St."
+
+
+@pytest.mark.parametrize(
+    "prefix", ["Basis of bearings:", "Bearings based on", "Bearing referenced to"]
+)
+def test_basis_retains_decimal_bearings(prefix: str) -> None:
+    from mp_parse.metadata import extract_basis_of_bearing
+
+    basis = "the line N 12.75° E between pins 1 and 2"
+    assert extract_basis_of_bearing(f"{prefix} {basis}. Other text.") == basis
+
+
+def test_blank_certifying_name_does_not_borrow_surveyed_by_name() -> None:
+    from mp_parse.metadata import extract_surveyor_certification
+
+    text = "That I,  , a Licensed Surveyor. Surveyed by Jane Doe."
+    assert extract_surveyor_certification(text) == ""

@@ -1714,6 +1714,9 @@ def test_cached_client_model_name_unwrapping_and_cycle_guard(tmp_path: Path) -> 
         b'["not", "a", "dict"]',
         b"{invalid json",
         b"\xff\xfe\xfd",
+        b'{"key":"other-deed","response":"wrong parcel"}',
+        b'{"response":"wrong parcel","count":' + b"9" * 5000 + b"}",
+        b"[" * 50000 + b"]" * 50000,
     ],
 )
 def test_cached_client_recovers_from_corrupt_or_non_dict_cache_entries(
@@ -2042,3 +2045,24 @@ def test_read_pdf_passes_o_binary_and_normalizes_non_regular_oserrors(
     assert (name, data) == ("real.pdf", b"%PDF-1.4\x1a")
     assert len(seen_flags) == 1
     assert seen_flags[0] & binary_flag == binary_flag
+
+
+def test_simultaneous_cache_misses_publish_one_complete_response(tmp_path: Path) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from unittest.mock import Mock
+
+    writers = Barrier(4)
+
+    def respond(prompt, **kwargs):
+        return f"{writers.wait(timeout=10)}:{prompt * 1000}"
+
+    client = Mock(spec=BaseLLMClient)
+    client.generate_text.side_effect = respond
+    cache = CachedLLMClient(client, cache_dir=tmp_path)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        responses = list(pool.map(cache.generate_text, ["境界"] * 4))
+    assert len(set(responses)) == 4
+    client.generate_text.side_effect = AssertionError("expected cache hit")
+    assert cache.generate_text("境界") in responses
+    assert len(list(tmp_path.iterdir())) == 1

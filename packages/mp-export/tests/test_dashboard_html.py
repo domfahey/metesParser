@@ -439,3 +439,20 @@ def test_relative_browser_diagnosis_explicitly_unsupported():
     )
     assert result["availability"] == "unsupported"
     assert result["residual"] is None
+
+
+def test_browser_diagnostic_ranks_do_not_rescan_groups():
+    ranks, operations = browser_math(
+        """(() => {
+          const abs = Math.abs;
+          let operations = 0;
+          Math.abs = value => { operations++; return abs(value); };
+          const calls = input.map(angle => ({id:String(angle), occurrence_id:"one",
+            call:{distance_ft:100, bearing_azimuth_deg_from_north:angle}}));
+          const result = math.diagnoseScenario({method:"canonical", occurrence_id:"one"}, calls);
+          return [result.sensitivities.map(row => row.distance_rank), operations];
+        })()""",
+        list(range(129)),
+    )
+    assert ranks == [abs(i - 64) + 1 for i in range(129)]
+    assert operations < 40 * len(ranks)

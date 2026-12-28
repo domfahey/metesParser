@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from bisect import bisect_right
 from typing import TypedDict
@@ -33,9 +34,9 @@ _SIGNED_AREA_NEG_BODY = (
 # compound fails closed rather than silently dropping the negative term.
 _SQ_PERCH_FEET = ConversionFactors.PERCH_TO_FEET**2
 _AREA_COMPONENT = re.compile(
-    rf"(?:\s*,?\s*and\s+(?:(?P<and_sign>[-\u2212])[ \t]*{_SIGNED_AREA_NUM_START}"
+    rf"(?:\s*(?:,\s*)?and\s+(?:(?P<and_sign>[-\u2212])[ \t]*{_SIGNED_AREA_NUM_START}"
     rf"(?P<and_neg>{_SIGNED_AREA_NEG_BODY})|(?P<and_pos>{LENGTH_NUMBER}))"
-    rf"|\s*(?:,\s*|\s+)(?:(?P<sign>[-\u2212])[ \t]*{_SIGNED_AREA_NUM_START}"
+    rf"|(?:\s*,\s*|\s+)(?:(?P<sign>[-\u2212])[ \t]*{_SIGNED_AREA_NUM_START}"
     rf"(?P<neg_value>{_SIGNED_AREA_NEG_BODY})|(?P<pos_value>{LENGTH_NUMBER})))"
     rf"\s*(?P<unit>{_AREA_COMPONENT_UNIT})(?![a-z])",
     re.IGNORECASE,
@@ -43,7 +44,9 @@ _AREA_COMPONENT = re.compile(
 # "2 acres and 50 feet": a further joined value that is not a read area unit. The
 # area is then unavailable, never reported without it.
 _UNREAD_AREA_COMPONENT = re.compile(
-    rf"\s*,?\s*and\s+(?:[-\u2212][ \t]*)?(?:{LENGTH_NUMBER}|(?:\d+(?:\.\d+)?|\.\d+)[eE][+\-\u2212]?\d+)\s*[a-z]",
+    rf"\s*(?:,\s*)?and\s+(?:[-\u2212][ \t]*)?(?:{LENGTH_NUMBER}|"
+    r"(?:\d+(?:\.\d+)?|\.\d+)[eE][+\-\u2212]?\d+|"
+    r"(?:\d+(?:\s+|\s*-\s*))?\d+\s*[/\u2044]\s*\d+)\s*[a-z]",
     re.IGNORECASE,
 )
 _SPACED_MINUS_TRIGGER = re.compile(
@@ -69,7 +72,7 @@ _STANDALONE_AREA_PATTERN = re.compile(
     rf"|(?<![\w])[-\u2212][ \t]*{_SIGNED_AREA_NUM_START}(?:{_SIGNED_AREA_NEG_BODY})"
     rf"|{_UNSIGNED_AREA_GUARD}{LENGTH_NUMBER})"
     rf"\s*{_AREA_LEAD_UNIT}"
-    r"(?:\s+more\s+or\s+less)?\s*[.]?\s*",
+    r"(?:\s+more\s+or\s+less)?\s*(?:[.]\s*)?",
     re.IGNORECASE,
 )
 _PARCEL_AREA_LEAD = re.compile(
@@ -117,12 +120,16 @@ def _has_spaced_minus_before(text: str, start: int) -> bool:
 
 
 def _area_sq_ft(value: str, unit: str) -> float:
-    number = parse_number(value)
+    try:
+        number = parse_number(value)
+    except ValueError:
+        # Treat an unrepresentable token like overflow during conversion or addition.
+        return math.inf
     unit = unit.lower()
     if unit.startswith("acre"):
         return number * ConversionFactors.ACRE_TO_SQ_FEET
     if unit.startswith("rood"):
-        return number * ConversionFactors.ACRE_TO_SQ_FEET / 4
+        return number * (ConversionFactors.ACRE_TO_SQ_FEET / 4)
     if re.search(r"perch|rod|pole", unit):
         return number * _SQ_PERCH_FEET
     return number
@@ -172,7 +179,7 @@ def extract_area_statement(text: str) -> _AreaStatement | None:
     compound area sums its components (acres, roods, square perches/rods/poles,
     square feet); a joined component that cannot be read makes the statement
     unavailable rather than partial. Any non-positive stated area (zero,
-    negative, scientific notation, or a compound containing a negative component)
+    negative, scientific notation, numeric overflow, or a negative component)
     takes fail-closed precedence over earlier positive or unreadable statements.
     If no parseable area statement exists, returns None.
     """
@@ -277,10 +284,14 @@ def extract_area_statement(text: str) -> _AreaStatement | None:
         is_negative = match.group("sign") is not None or _has_spaced_minus_before(
             normalized_text, match.start()
         )
-        if is_negative:
+        if not math.isfinite(magnitude):
+            # Use the same blocking sentinel as unsupported scientific notation.
+            value_sq_ft = 0.0
+            unit_key = f"outside numeric range ({unit_key})"
+        elif is_negative:
             value_sq_ft = 0.0 if magnitude == 0.0 else -magnitude
         elif has_negative_component:
-            signed_sum = magnitude + 2.0 * negative_component_sum
+            signed_sum = magnitude + negative_component_sum + negative_component_sum
             value_sq_ft = (
                 signed_sum
                 if signed_sum <= 0.0

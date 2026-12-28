@@ -134,7 +134,7 @@ class CachedLLMClient:
             return None
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(data, dict):
+            if not isinstance(data, dict) or data.get("key", key) != key:
                 return None
             response: object = data.get("response")
             if not isinstance(response, str) or not response.strip():
@@ -143,7 +143,7 @@ class CachedLLMClient:
             # Older entries only carry the response text. The cache key identifies
             # the configured model, which may have failed over to a different model.
             return _ResponseText(response, data.get("model"))
-        except (OSError, json.JSONDecodeError, KeyError, TypeError, UnicodeDecodeError):
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
             return None
 
     def _write_cache(

@@ -311,9 +311,17 @@ function accurateSum(values) {
 }
 function sensitivityRanks(values) {
   const close = (a,b) => Math.abs(a-b) <= Math.max(1e-12, 1e-10 * Math.max(Math.abs(a),Math.abs(b)));
-  const groups = [];
-  for (const value of values.slice().sort((a,b)=>b-a)) if (!groups.length || !close(value,groups.at(-1))) groups.push(value);
-  return values.map(value => groups.findIndex(group=>close(value,group))+1);
+  const ranks = new Array(values.length);
+  let leader, rank = 0;
+  for (const index of values.map((_, i) => i).sort((a,b) => values[b]-values[a])) {
+    const value = values[index];
+    if (!rank || !close(value, leader)) {
+      leader = value;
+      rank++;
+    }
+    ranks[index] = rank;
+  }
+  return ranks;
 }
 function binaryUlp(value) {
   let exponent = Math.floor(Math.log2(value));

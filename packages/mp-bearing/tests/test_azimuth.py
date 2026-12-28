@@ -206,3 +206,15 @@ class TestCommaInDMS:
         assert bearing_to_azimuth("N 33\u00b020', 00\" W") == pytest.approx(
             360.0 - (33.0 + 20.0 / 60.0)
         )
+
+
+def test_subsecond_bearings_round_trip_in_every_quadrant() -> None:
+    for ns in "NS":
+        for ew in "EW":
+            for seconds in (0.04, 0.06, 0.2, 0.49, 0.51, 59.94, 59.96):
+                az = quadrant_to_azimuth(ns, 44 + 59 / 60 + seconds / 3600, ew)
+                rendered = azimuth_to_quadrant(az)
+                restored = bearing_to_azimuth(rendered)
+                assert restored == pytest.approx(az, abs=0.05 / 3600)
+                assert restored is not None
+                assert azimuth_to_quadrant(restored) == rendered

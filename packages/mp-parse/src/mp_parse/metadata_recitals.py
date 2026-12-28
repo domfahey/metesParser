@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Literal
 
 from .course_clauses import CLOSING_ALONG_WITH, CONVEYANCING_ALONG_WITH
 from .course_lists import _THENCE
-from .text_boundaries import _periods, ends_sentence
+from .text_boundaries import _periods, ends_sentence, is_abbreviation_period
 
 if TYPE_CHECKING:
     from mp_models import DeedClause, SubdivisionReference
@@ -22,6 +22,18 @@ _PRIOR_INSTRUMENT_ANCHOR = re.compile(r"Instrument\s+Number\s+\d+", re.IGNORECAS
 _PRIOR_CONVEYANCE_END = re.compile(r"\.(?!\d)|\n")
 
 
+def _prior_end(text: str, start: int) -> int:
+    for match in _PRIOR_CONVEYANCE_END.finditer(text, start):
+        index = match.start()
+        if (
+            text[index] == "\n"
+            or not is_abbreviation_period(text, index)
+            or ends_sentence(text, index)
+        ):
+            return index
+    return len(text)
+
+
 def extract_prior_conveyance(text: str) -> str | None:
     """Extract prior conveyance reference from legal description text.
 
@@ -33,8 +45,7 @@ def extract_prior_conveyance(text: str) -> str | None:
     """
     being_match = _PRIOR_BEING_ANCHOR.search(text)
     if being_match is not None:
-        end_match = _PRIOR_CONVEYANCE_END.search(text, being_match.end())
-        end = end_match.start() if end_match is not None else len(text)
+        end = _prior_end(text, being_match.end())
         if end > being_match.end():
             return text[being_match.start() : end].strip()
 
@@ -44,8 +55,7 @@ def extract_prior_conveyance(text: str) -> str | None:
 
     inst_match = _PRIOR_INSTRUMENT_ANCHOR.search(text)
     if inst_match is not None:
-        end_match = _PRIOR_CONVEYANCE_END.search(text, inst_match.end())
-        end = end_match.start() if end_match is not None else len(text)
+        end = _prior_end(text, inst_match.end())
         return text[inst_match.start() : end].strip()
 
     return None
@@ -72,10 +82,10 @@ def extract_deed_clauses(text: str) -> list[DeedClause]:
     # "along with" is the conveyancing phrase before a conveyancing object or opening a
     # sentence (``CLOSING_ALONG_WITH``); inside a course it is adjoiner wording.
     patterns: list[tuple[str, ClauseType]] = [
-        (r"RESERVING\b", "reservation"),
-        (r"SUBJECT\s+TO\b", "subject_to"),
+        (r"\bRESERVING\b", "reservation"),
+        (r"\bSUBJECT\s+TO\b", "subject_to"),
         (
-            rf"TOGETHER\s+WITH\b|{CONVEYANCING_ALONG_WITH}|(?:^|(?<=[.\n]))\s*{CLOSING_ALONG_WITH}",
+            rf"\bTOGETHER\s+WITH\b|\b{CONVEYANCING_ALONG_WITH}|(?:^|(?<=[.\n]))\s*{CLOSING_ALONG_WITH}",
             "together_with",
         ),
     ]
@@ -292,7 +302,7 @@ def extract_subdivision_reference(text: str) -> SubdivisionReference | None:
 
     # Subdivision name: typically in ALL CAPS after Lot/Block
     name_match = re.search(
-        r"(?:Block\s+\w+|Lot\s+\w+),?\s+([A-Z][A-Z\s]+(?:ESTATES?|SUBDIVISION|ADDITION|HEIGHTS?|HILLS?|PARK|PLACE|MANOR|ACRES|VILLAGE|LANDING|TERRACE|GARDENS?)?)\b",
+        r"\b(?:Block\s+\w+|Lot\s+\w+),?\s+([A-Z][A-Z\s]+(?:ESTATES?|SUBDIVISION|ADDITION|HEIGHTS?|HILLS?|PARK|PLACE|MANOR|ACRES|VILLAGE|LANDING|TERRACE|GARDENS?)?)\b",
         text,
     )
     if name_match:

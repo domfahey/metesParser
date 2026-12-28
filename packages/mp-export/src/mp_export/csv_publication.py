@@ -19,9 +19,9 @@ _DERIVED_SUFFIX = re.compile(r"(?:_verified(?:_tract\d+)?)+$", re.IGNORECASE)
 
 def csv_namespace_keys(stem: str) -> tuple[str, str]:
     """Return the case-insensitive stem and family shared by raw and derived files."""
-    stem = unicodedata.normalize("NFC", stem)
+    stem = _filename_key(stem)
     family = _DERIVED_SUFFIX.sub("", stem) or "unverified"
-    return stem.casefold(), family.casefold()
+    return stem, family
 
 
 def _filename_key(name: str) -> str:
@@ -75,6 +75,13 @@ def _digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def _inventory_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    entries = dict(pairs)
+    if len(entries) != len(pairs):
+        raise ValueError("Duplicate filename in export inventory")
+    return entries
+
+
 def _previous_files(base: Path, record: Path, *, raw: bool) -> set[Path]:
     """Require both an allowed filename and an exact hash before retiring a file."""
     if record.is_symlink() or (record.exists() and not record.is_file()):
@@ -88,7 +95,10 @@ def _previous_files(base: Path, record: Path, *, raw: bool) -> set[Path]:
             return set()
         raise ValueError(f"Cannot establish ownership of {record}. Use a new output name.")
 
-    hashes = json.loads(inventory)
+    try:
+        hashes = json.loads(inventory, object_pairs_hook=_inventory_object)
+    except RecursionError as error:
+        raise ValueError(f"Invalid export inventory in {record}") from error
     if not isinstance(hashes, dict) or len(hashes) < 2:
         raise ValueError(f"Invalid export inventory in {record}")
     if hashes.pop(record.name, None) != hashlib.sha256(body).hexdigest():

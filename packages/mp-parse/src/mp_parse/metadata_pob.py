@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 
+from .text_boundaries import ends_sentence, is_abbreviation_period
+
 _POB_OPENERS = (
     re.compile(r"BEGINNING\s+at\s+", re.IGNORECASE),
     re.compile(r"POB\s+at\s+", re.IGNORECASE),
@@ -32,9 +34,13 @@ def extract_pob(text: str) -> str:
         match = opener.search(text)
         if match is None or match.end() >= no_terminator_from:
             continue
-        end = _POB_TERMINATOR.search(text, match.end())
-        if end is not None:
-            return text[match.end() : end.start()].strip()
+        for end in _POB_TERMINATOR.finditer(text, match.end()):
+            stop = end.start()
+            if end.group() == "." and is_abbreviation_period(text, stop):
+                if not ends_sentence(text, stop):
+                    continue
+                stop += 1
+            return text[match.end() : stop].strip()
         no_terminator_from = match.end()
 
     return ""
@@ -89,20 +95,16 @@ def extract_poc(text: str) -> str:
     if not has_later_pob:
         return ""
 
-    poc_patterns = [
-        r"COMMENCING\s+at\s+(.*?)(?:;|THENCE)",
-        r"STARTING\s+at\s+(.*?)(?:,|;|THENCE)",
-    ]
-
-    for pattern in poc_patterns:
-        match = re.search(pattern, text, re.IGNORECASE | re.DOTALL)
+    # A later opener cannot have a terminator if the first has none.
+    for opener, delimiter in (
+        (r"COMMENCING\s+at\s+", r";|THENCE"),
+        (r"STARTING\s+at\s+", r",|;|THENCE"),
+    ):
+        match = re.search(opener, text, re.IGNORECASE)
         if match:
-            poc_text = match.group(1).strip()
-            poc_end_pos = match.end()
-
-            pob_match = re.search(pob_pattern, text[poc_end_pos:], re.IGNORECASE)
-            if pob_match:
-                return poc_text
+            end = re.compile(delimiter, re.IGNORECASE).search(text, match.end())
+            if end and re.compile(pob_pattern, re.IGNORECASE).search(text, end.end()):
+                return text[match.end() : end.start()].strip()
 
     return ""
 
@@ -132,9 +134,9 @@ def extract_basis_of_bearing(text: str) -> str | None:
         Basis of bearing string or None if not found
     """
     patterns = [
-        (r"basis\s+of\s+bearings?\s*:\s*(.+?)(?:\.|$)", re.IGNORECASE),
-        (r"bearings?\s+(?:are\s+)?based\s+on\s+(.+?)(?:\.|$)", re.IGNORECASE),
-        (r"bearings?\s+referenced\s+to\s+(.+?)(?:\.|$)", re.IGNORECASE),
+        (r"basis\s+of\s+bearings?\s*:\s*(.+?)(?:\.(?!\d)|$)", re.IGNORECASE),
+        (r"bearings?\s+(?:are\s+)?based\s+on\s+(.+?)(?:\.(?!\d)|$)", re.IGNORECASE),
+        (r"bearings?\s+referenced\s+to\s+(.+?)(?:\.(?!\d)|$)", re.IGNORECASE),
         (
             r"bearings?\s+(?:herein\s+)?are\s+(magnetic|assumed|true\s+north|grid\s+north)(?:\b.*?)(?:\.|$)",
             re.IGNORECASE,
@@ -158,11 +160,19 @@ def extract_surveyor_certification(text: str) -> str | None:
     Returns:
         Surveyor certification string or None if not found
     """
+    opener = re.search(r"That\s+I,\s+", text, re.IGNORECASE)
+    if opener:
+        qualification_pattern = re.compile(
+            r",\s+(?:a\s+)?(?:Licensed|Registered|Professional)", re.IGNORECASE
+        )
+        qualification = qualification_pattern.search(text, opener.end() + 1)
+        # The original nonempty capture could hold a space after the separator.
+        if not qualification and text[opener.end() - 2].isspace():
+            qualification = qualification_pattern.match(text, opener.end())
+        if qualification:
+            return text[opener.end() : qualification.start()].strip()
+
     patterns = [
-        (
-            r"(?:That\s+I,\s+)(.+?)(?:,\s+(?:a\s+)?(?:Licensed|Registered|Professional))",
-            re.IGNORECASE | re.DOTALL,
-        ),
         (r"(?:Certified\s+by:\s*)(.+?)(?:\.|$)", re.IGNORECASE),
         (r"(?:Surveyed\s+by\s+)(.+?)(?:\.|$)", re.IGNORECASE),
         (r"(I\s+hereby\s+certify\s+.+?)(?:\.|$)", re.IGNORECASE),
