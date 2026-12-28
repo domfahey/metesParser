@@ -40,8 +40,12 @@ DEFAULT_RUNS_DIR = Path(__file__).parent.parent / "output" / "runs"
 
 def _build_calls(expected_calls: list[dict[str, Any]]) -> list[DeedCall]:
     """Build DeedCall objects from ground truth expected_calls."""
+    if not isinstance(expected_calls, list):
+        raise ValueError("expected_calls must be a list")
     calls: list[DeedCall] = []
     for raw in expected_calls:
+        if not isinstance(raw, dict) or "course" not in raw:
+            raise ValueError("each expected call must be an object with a course")
         calls.append(
             DeedCall(
                 course=raw["course"],
@@ -105,7 +109,13 @@ def backfill(runs_dir: Path, *, dry_run: bool = False) -> int:
         # Derive PDF filename from ground truth filename
         pdf_name = gt_file.name.replace(".ground_truth.json", ".pdf")
 
-        if not expected_calls:
+        try:
+            calls = _build_calls(expected_calls)
+        except ValueError as exc:
+            reason = " ".join(str(exc).split())
+            print(f"  NOT BACKFILLABLE: {pdf_name} — {reason}; no run entry written")
+            continue
+        if not calls:
             # 0-call deeds (e.g., missing Schedule C) still get a manifest
             # so comparisons don't produce false regressions
             manifest = RunManifest(
@@ -128,12 +138,6 @@ def backfill(runs_dir: Path, *, dry_run: bool = False) -> int:
                 parser_version=metesparser.__version__,
             )
         else:
-            try:
-                calls = _build_calls(expected_calls)
-            except ValueError as exc:
-                reason = " ".join(str(exc).split())
-                print(f"  NOT BACKFILLABLE: {pdf_name} — {reason}; no run entry written")
-                continue
             closure_result = ClosureChecker.verify_closure(
                 calls,
                 stated_area_sq_ft=stated_area_sq_ft if stated_area_sq_ft is not None else 0.0,

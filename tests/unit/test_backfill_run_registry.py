@@ -73,3 +73,14 @@ def test_backfill_skips_deed_missing_distance(
     assert len(manifests) == 1
     assert "-good-" in manifests[0]
     assert "-bad-" not in manifests[0]
+
+
+@pytest.mark.parametrize("bad_calls", [[{}], [None], {}, "", False, None])
+def test_backfill_isolates_malformed_courses(
+    backfill_mod, tmp_path, monkeypatch, capsys, bad_calls
+) -> None:
+    monkeypatch.setattr(backfill_mod, "SAMPLE_DEEDS_DIR", tmp_path)
+    for name, calls in (("bad", bad_calls), ("valid", [])):
+        (tmp_path / f"{name}.ground_truth.json").write_text(json.dumps({"expected_calls": calls}))
+    assert backfill_mod.backfill(tmp_path / "runs") == 1
+    assert "NOT BACKFILLABLE: bad.pdf" in capsys.readouterr().out
