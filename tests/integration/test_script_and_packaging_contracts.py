@@ -193,3 +193,23 @@ def test_sample_report_preserves_inapplicable_checks(tmp_path: Path) -> None:
     report = output.read_text()
     assert "Curve Consistency:  NOT APPLICABLE" in report
     assert "Angle Check:        BLOCKED" in report
+
+
+def test_sample_report_uses_verified_tract_order_over_flat_calls(tmp_path: Path) -> None:
+    from metesparser.models import Tract, TractType
+
+    module = _load_script_module("extract_sample_deeds.py")
+    first = DeedCall(course=1, direction_text="north", distance_ft=10)
+    second = DeedCall(course=1, direction_text="west", distance_ft=15)
+    deed = LegalDescription(
+        calls=[first],
+        tracts=[
+            Tract(label="A", tract_type=TractType.MAIN, calls=[first]),
+            Tract(label="B", tract_type=TractType.ADDITION, calls=[second]),
+        ],
+    )
+    output = tmp_path / "report.txt"
+    module.create_extraction_report(deed, _sample_closure_result(), output)
+    report = output.read_text()
+    assert "EXTRACTED CALLS (2 total)" in report
+    assert report.index("north") < report.index("west")

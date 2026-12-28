@@ -79,7 +79,7 @@ def create_extraction_report(
         f.write(f"Aliquot: {legal_desc.aliquot or '(None)'}\n\n")
 
         # Calls
-        report_calls = legal_desc.calls or legal_desc.all_calls
+        report_calls = legal_desc.all_calls
         f.write("=" * 80 + "\n")
         f.write(f"EXTRACTED CALLS ({len(report_calls)} total)\n")
         f.write("=" * 80 + "\n\n")
