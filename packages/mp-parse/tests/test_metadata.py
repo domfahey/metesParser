@@ -445,3 +445,10 @@ def test_deed_clause_requires_a_whole_keyword(text: str) -> None:
 
     assert extract_deed_clauses(text) == []
     assert len(extract_deed_clauses("École — RESERVING trees.")) == 1
+
+
+@pytest.mark.parametrize("text", ["ParkingLot 7, OAK HILLS", "RoadBlock A, OAK PARK"])
+def test_subdivision_requires_whole_labels(text: str) -> None:
+    from mp_parse.metadata import extract_subdivision_reference
+
+    assert extract_subdivision_reference(text) is None
