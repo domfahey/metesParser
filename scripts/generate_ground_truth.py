@@ -91,13 +91,17 @@ def generate_ground_truth(pdf_path: Path, processor: PDFProcessor) -> dict[str, 
         },
     )
 
-    # Extract text
-    print("Step 1/5: Extracting raw text from PDF...")
-    raw_text = processor.extract_text_from_pdf(str(pdf_path))
-
-    # Extract legal description
-    print("Step 2/5: Extracting legal description...")
-    legal_desc_text = processor.extract_legal_description(str(pdf_path))
+    print("Steps 1–2/5: Extracting raw text and legal description from PDF...")
+    if hasattr(processor, "pop_audit_stage_records"):
+        legal_desc_text = processor.extract_legal_description(str(pdf_path), audit=True)
+        stages = processor.pop_audit_stage_records()
+        raw_text = next(
+            stage.response for stage in stages if stage.stage == "extract_text_from_pdf"
+        )
+    else:
+        # Legacy processors supply the two stages independently.
+        raw_text = processor.extract_text_from_pdf(str(pdf_path))
+        legal_desc_text = processor.extract_legal_description(str(pdf_path))
 
     # Normalize
     print("Step 3/5: Normalizing text...")

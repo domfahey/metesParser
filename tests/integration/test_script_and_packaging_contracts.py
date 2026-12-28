@@ -213,3 +213,23 @@ def test_sample_report_uses_verified_tract_order_over_flat_calls(tmp_path: Path)
     report = output.read_text()
     assert "EXTRACTED CALLS (2 total)" in report
     assert report.index("north") < report.index("west")
+
+
+def test_ground_truth_records_the_ocr_used_for_extraction() -> None:
+    module = _load_script_module("generate_ground_truth.py")
+    reads = []
+    prompts = []
+
+    def read_pdf(*args, **kwargs):
+        reads.append(f"document read {len(reads)}")
+        return reads[-1]
+
+    def extract(prompt):
+        prompts.append(prompt)
+        return "THENCE N 45° E 100 feet to a point"
+
+    client = SimpleNamespace(generate_text_with_pdf=read_pdf, generate_text=extract)
+    processor = module.PDFProcessor(client=client, cache=False)
+    data = module.generate_ground_truth(Path("sample.pdf"), processor)
+    assert data["raw_ocr_text"] in prompts[0]
+    assert len(reads) == 1
