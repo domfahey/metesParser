@@ -19,9 +19,9 @@ _DERIVED_SUFFIX = re.compile(r"(?:_verified(?:_tract\d+)?)+$", re.IGNORECASE)
 
 def csv_namespace_keys(stem: str) -> tuple[str, str]:
     """Return the case-insensitive stem and family shared by raw and derived files."""
-    stem = unicodedata.normalize("NFC", stem)
+    stem = _filename_key(stem)
     family = _DERIVED_SUFFIX.sub("", stem) or "unverified"
-    return stem.casefold(), family.casefold()
+    return stem, family
 
 
 def _filename_key(name: str) -> str:

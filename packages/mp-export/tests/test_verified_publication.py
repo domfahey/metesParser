@@ -201,7 +201,12 @@ def test_simultaneous_publications_cannot_mix_two_runs(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "derived", ["parcel_verified_tract1.csv", "PARCEL_verified_tract2_verified.csv"]
+    "derived",
+    [
+        "parcel_verified_tract1.csv",
+        "PARCEL_verified_tract2_verified.csv",
+        "parcel_veri\ufb01ed_tract1.csv",
+    ],
 )
 def test_raw_writer_cannot_claim_a_tract_during_verified_publication(tmp_path, derived):
     with csv_publication(tmp_path / "parcel.csv", verified=True) as target:
