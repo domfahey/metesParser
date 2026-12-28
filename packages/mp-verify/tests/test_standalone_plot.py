@@ -191,3 +191,21 @@ def test_shallow_arc_samples_preserve_curvature_and_endpoints():
     assert arc_point(arc, 0.5) == pytest.approx((1.25e-5, 5000), abs=1e-12)
     assert arc_point(arc, 0) == arc.start
     assert arc_point(arc, 1) == arc.end
+
+
+@pytest.mark.parametrize("radius", [13.0, 19.0])
+def test_full_circle_arc_length_has_valid_traverse_sweep(radius):
+    from mp_verify.tangents import curve_sweep
+
+    call = DeedCall(
+        course=1,
+        direction_text="right arc",
+        distance_ft=radius * math.tau,
+        bearing_azimuth_deg_from_north=0,
+        curve_dir="right",
+        radius_ft=radius,
+        arc_length_ft=radius * math.tau,
+    )
+    assert curve_sweep(call) == 360
+    too_long = math.nextafter(radius * math.tau, math.inf)
+    assert curve_sweep(call.model_copy(update={"arc_length_ft": too_long})) is None

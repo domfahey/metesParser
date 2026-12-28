@@ -14,6 +14,7 @@ from mp_bearing import (
     calculate_curve_properties,
     delta_uncertainty_rad,
 )
+from mp_bearing.curves import arc_sweep_rad
 from mp_models import DeedCall
 
 
@@ -64,7 +65,7 @@ def stated_sweep(call: DeedCall) -> float | None:
     if call.delta_deg is not None:
         return call.delta_deg
     if call.arc_length_ft is not None and call.radius_ft is not None and call.radius_ft > 0:
-        return math.degrees(call.arc_length_ft / call.radius_ft)
+        return math.degrees(arc_sweep_rad(call.arc_length_ft, call.radius_ft))
     return None
 
 

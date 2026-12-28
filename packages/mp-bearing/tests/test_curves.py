@@ -271,3 +271,12 @@ def test_shallow_arc_offsets_do_not_round_to_zero(solver) -> None:
     # Both offsets approach R * theta**2 / 8 as theta approaches zero.
     assert result["middle_ordinate_ft"] == pytest.approx(1.25e-5, rel=1e-12)
     assert result["external_distance_ft"] == pytest.approx(1.25e-5, rel=1e-12)
+
+
+@pytest.mark.parametrize("solver", [calculate_curve_properties, calculate_missing_curve_elements])
+@pytest.mark.parametrize("radius", [13.0, 19.0, 100.0])
+def test_full_circle_round_trip_respects_circumference_boundary(solver, radius):
+    arc = solver(radius_ft=radius, delta_deg=360)["arc_length_ft"]
+    assert solver(radius_ft=radius, arc_length_ft=arc)["delta_deg"] == 360
+    with pytest.raises(ValueError, match="exceeds 360"):
+        solver(radius_ft=radius, arc_length_ft=math.nextafter(arc, math.inf))

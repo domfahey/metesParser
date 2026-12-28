@@ -148,6 +148,17 @@ def tangent_chord_deflection(tangent_az: float, chord_az: float, curve_dir: str)
     return -deflection if curve_dir == "left" else deflection
 
 
+def arc_sweep_rad(arc_length_ft: float, radius_ft: float) -> float:
+    """Preserve the full-circle boundary across multiplication and division."""
+    circumference = math.tau * radius_ft
+    if arc_length_ft == circumference:
+        return math.tau
+    sweep = arc_length_ft / radius_ft
+    if arc_length_ft > circumference and sweep == math.tau:
+        return math.nextafter(math.tau, math.inf)
+    return sweep
+
+
 def _middle_ordinate(radius: float, delta_rad: float) -> float:
     # The half-angle identity retains the offset even when cos(delta/2) rounds to 1.
     sine = math.sin(delta_rad / 4)
@@ -201,7 +212,7 @@ def calculate_curve_properties(
         arc = radius_ft * delta_rad
         chord = 2 * radius_ft * math.sin(delta_rad / 2)
     elif arc_length_ft is not None:
-        delta_rad = arc_length_ft / radius_ft
+        delta_rad = arc_sweep_rad(arc_length_ft, radius_ft)
         delta_deg = math.degrees(delta_rad)
 
         if delta_deg > 360:
@@ -377,7 +388,7 @@ def calculate_missing_curve_elements(
     if radius_ft is not None and delta_deg is not None:
         pass
     elif radius_ft is not None and arc_length_ft is not None:
-        delta_deg = math.degrees(arc_length_ft / radius_ft)
+        delta_deg = math.degrees(arc_sweep_rad(arc_length_ft, radius_ft))
         if not (0.0 < delta_deg <= 360.0):
             raise ValueError(
                 f"Computed delta angle {delta_deg:.2f}° exceeds 360° "
