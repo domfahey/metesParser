@@ -288,6 +288,35 @@ def test_sample_report_does_not_present_aggregate_placeholder_components(tmp_pat
     assert "Maximum Misclosure:    20.0000 ft" in report
 
 
+def test_sample_report_keeps_main_misclosure_vector_with_easement(tmp_path: Path) -> None:
+    from metesparser.models import Tract, TractType
+
+    module = _load_script_module("extract_sample_deeds.py")
+    main = Tract(label="Lot", tract_type=TractType.MAIN, role_basis="heading")
+    easement = Tract(label="Access", tract_type=TractType.EASEMENT, role_basis="heading")
+    result = _sample_closure_result().model_copy(
+        update={
+            "misclosure_x_ft": 3.0,
+            "misclosure_y_ft": -4.0,
+            "misclosure_ft": 5.0,
+            "closure_passed": False,
+        }
+    )
+    pairs = [(main, result), (easement, _sample_closure_result())]
+    output = tmp_path / "report.txt"
+    module.create_extraction_report(
+        LegalDescription(tracts=[main, easement]),
+        module.aggregate_tract_closure(pairs),
+        output,
+        tract_results=pairs,
+    )
+    report = " ".join(output.read_text().split())
+    assert "Misclosure (X): 3.0000 ft" in report
+    assert "Misclosure (Y): -4.0000 ft" in report
+    assert "Total Misclosure: 5.0000 ft" in report
+    assert "Maximum Misclosure" not in report
+
+
 def test_sample_report_preserves_each_tract_check_status(tmp_path: Path, monkeypatch) -> None:
     from metesparser.models import Tract, TractType
 

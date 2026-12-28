@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from mp_models import is_boundary_tract
+from mp_models import is_boundary_tract, tract_kind
 
 from metesparser.cli import aggregate_tract_closure
 from metesparser.closure_checker import ClosureChecker
@@ -127,7 +127,15 @@ def create_extraction_report(
         f.write("CLOSURE VERIFICATION\n")
         f.write("=" * 80 + "\n\n")
 
-        if closure_result.misclosure_available and len(legal_desc.tracts) > 1:
+        # Match aggregate_tract_closure: without a boundary it evaluates every tract.
+        tracts = [tract for tract, _ in tract_results] if tract_results else legal_desc.tracts
+        boundary_count = sum(is_boundary_tract(t.tract_type) for t in tracts)
+        evaluated_count = (
+            boundary_count + sum(tract_kind(t.tract_type) == "exception" for t in tracts)
+            if boundary_count
+            else len(tracts)
+        )
+        if closure_result.misclosure_available and evaluated_count > 1:
             # The aggregate retains the maximum distance, not a single vector.
             f.write(f"Maximum Misclosure: {closure_result.misclosure_ft:10.4f} ft\n")
         elif closure_result.misclosure_available:
