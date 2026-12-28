@@ -248,3 +248,16 @@ def test_monument_type_and_status_follow_each_endpoint() -> None:
         ("a point", None, None),
         ("the point of beginning", None, None),
     ]
+
+
+def test_repeated_txdot_without_monument_scans_once() -> None:
+    from time import process_time
+
+    from mp_parse.monuments import classify_monument
+
+    text = "TxDOT " * 10000 + "iron pin"
+    start = process_time()
+    assert classify_monument(text) == "iron_pin"
+    assert process_time() - start < 0.5
+    assert classify_monument("TxDOT\nstone monument") == "stone"
+    assert classify_monument("TxDOT\nTxDOT stone monument") == "txdot_monument"

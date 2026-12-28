@@ -44,7 +44,7 @@ _ENTITY_SUFFIX_LOOKAHEAD = (
 )
 
 MONUMENT_PATTERNS: list[tuple[str, MonumentType]] = [
-    (r"\btxdot\b.*\bmonument\b", "txdot_monument"),
+    (r"(?m)^(?>.*?\btxdot\b).*\bmonument\b", "txdot_monument"),
     (r"\bcapped\s+(?:iron\s+)?rod\b", "capped_rod"),
     (r"\bcapped\s+(?:iron\s+)?pin\b", "capped_pin"),
     (r"\bcapped\s+rebar\b", "capped_rod"),
