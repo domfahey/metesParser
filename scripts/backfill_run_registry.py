@@ -103,7 +103,7 @@ def backfill(runs_dir: Path, *, dry_run: bool = False) -> int:
 
     for idx, gt_file in enumerate(gt_files):
         # Derive PDF filename from ground truth filename
-        pdf_name = gt_file.name.replace(".ground_truth.json", ".pdf")
+        pdf_name = gt_file.name.removesuffix(".ground_truth.json") + ".pdf"
 
         try:
             data = json.loads(gt_file.read_text(encoding="utf-8"))

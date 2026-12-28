@@ -107,3 +107,15 @@ def test_backfill_skips_invalid_stated_area(
     (tmp_path / "valid.ground_truth.json").write_text('{"expected_calls":[]}')
     assert backfill_mod.backfill(tmp_path / "runs") == 1
     assert "NOT BACKFILLABLE: bad.pdf" in capsys.readouterr().out
+
+
+def test_backfill_preserves_embedded_ground_truth_suffix(
+    backfill_mod, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(backfill_mod, "SAMPLE_DEEDS_DIR", tmp_path)
+    source = "地籍.ground_truth.json.copy"
+    (tmp_path / f"{source}.ground_truth.json").write_text('{"expected_calls":[]}')
+    runs = tmp_path / "runs"
+    assert backfill_mod.backfill(runs) == 1
+    manifest = json.loads(next(runs.glob("*.json")).read_text())
+    assert manifest["source_pdf"] == f"{source}.pdf"
