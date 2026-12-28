@@ -1299,3 +1299,24 @@ def test_empty_self_check_cannot_report_success(tmp_path, capsys):
     mod = _load_module()
     assert mod.main(["--self-check", "--sample-dir", str(tmp_path)]) == 2
     assert "No ground truth files" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "field", ["distance_ft", "bearing_azimuth_deg_from_north", "radius_ft", "arc_length_ft"]
+)
+@pytest.mark.parametrize("invalid", [float("nan"), float("inf"), 10**400, True, "1"])
+def test_invalid_measurement_cannot_score_as_exact(field, invalid):
+    mod = _load_module()
+    call = SimpleNamespace(
+        distance_ft=1,
+        bearing_azimuth_deg_from_north=1,
+        curve_dir=None,
+        direction_text="N",
+        radius_ft=1,
+        arc_length_ft=1,
+    )
+    expected = {"bearing_azimuth_deg_from_north": 1, field: invalid}
+    score = mod.compare_calls([call], [expected])
+    assert not score["exact"]
+    assert score["matched"] == 0
+    assert score["mismatches"][0]["issues"]
