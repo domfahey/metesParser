@@ -275,3 +275,8 @@ def test_long_excerpt_remains_available_without_decisions():
     call = CallAudit(course=1, source_excerpt=excerpt, flags=["needs review"])
     html = _gen(_make_audit_context(call_audits=[call]))
     assert "é" * 80 + "&lt;oak &amp; pin&gt;" in html
+
+
+def test_single_verification_preserves_explicit_tract_label():
+    ctx = _make_audit_context(verification_audit=_va("Lot <É>", 400.0))
+    assert "<summary>Verification - Lot &lt;É&gt;</summary>" in _gen(ctx)

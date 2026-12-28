@@ -242,7 +242,7 @@ def _build_verification_section(ctx: AuditContext) -> str:
         )
     if ctx.verification_audit is None:
         return ""
-    return _build_one_verification(ctx.verification_audit, None)
+    return _build_one_verification(ctx.verification_audit, ctx.verification_audit.tract_label)
 
 
 def _build_one_verification(va: VerificationAudit, tract_label: str | None) -> str:
