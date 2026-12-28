@@ -971,6 +971,7 @@ def _assign_batch_csv_names(pdf_files: list[Path]) -> list[tuple[Path, str]]:
         stem_counts[key] = stem_counts.get(key, 0) + 1
 
     used_keys: set[str] = set()
+    next_suffix: dict[str, int] = {}
     assigned: list[tuple[Path, str]] = []
     for pdf_file in pdf_files:
         if stem_counts[pdf_file.stem.casefold()] == 1:
@@ -980,11 +981,13 @@ def _assign_batch_csv_names(pdf_files: list[Path]) -> list[tuple[Path, str]]:
             base = f"{parent_label}_{pdf_file.stem}"
         candidate_stem = base
         exact_key, family_key = csv_namespace_keys(candidate_stem)
-        counter = 2
+        base_key = exact_key
+        counter = next_suffix.get(base_key, 2)
         while exact_key in used_keys or family_key in used_keys:
             candidate_stem = f"{base}_{counter}"
             exact_key, family_key = csv_namespace_keys(candidate_stem)
             counter += 1
+        next_suffix[base_key] = counter
         used_keys.add(exact_key)
         used_keys.add(family_key)
         assigned.append((pdf_file, f"{candidate_stem}.csv"))
