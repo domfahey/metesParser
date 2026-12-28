@@ -14,7 +14,7 @@ from mp_models import is_boundary_tract
 from metesparser.cli import aggregate_tract_closure
 from metesparser.closure_checker import ClosureChecker
 from metesparser.csv_builder import CSVBuilder
-from metesparser.models import ClosureResult, LegalDescription
+from metesparser.models import ClosureResult, LegalDescription, Tract
 from metesparser.pdf_processor import PDFProcessor
 
 # Sample deed PDFs
@@ -32,7 +32,11 @@ SAMPLE_PDFS = [
 
 
 def create_extraction_report(
-    legal_desc: LegalDescription, closure_result: ClosureResult, output_file: Path
+    legal_desc: LegalDescription,
+    closure_result: ClosureResult,
+    output_file: Path,
+    *,
+    tract_results: list[tuple[Tract, ClosureResult]] | None = None,
 ) -> None:
     """Create a human-readable extraction report.
 
@@ -40,6 +44,7 @@ def create_extraction_report(
         legal_desc: LegalDescription object
         closure_result: ClosureResult object
         output_file: Path to output text file
+        tract_results: Original check outcomes before aggregation.
     """
     with open(output_file, "w", encoding="utf-8") as f:
         f.write("=" * 80 + "\n")
@@ -147,17 +152,23 @@ def create_extraction_report(
         )
         f.write(f"Perimeter:          {perimeter}\n\n")
 
-        outcomes = {check.name: check.status for check in closure_result.checks}
-        for label, name, passed in (
-            ("Angle Check", "interior_angles", closure_result.angle_check_passed),
-            ("Curve Consistency", "curve_consistency", closure_result.curve_consistency_passed),
-        ):
-            status = outcomes.get(name, "passed" if passed else "failed")
-            display = {"passed": "✓ PASSED", "failed": "✗ FAILED"}.get(
-                status, status.replace("_", " ").upper()
-            )
-            f.write(f"{label + ':':20}{display}\n")
-        f.write("\n")
+        checks_by_tract = (
+            [(f"[{tract.label}] ", result) for tract, result in tract_results]
+            if tract_results
+            else [("", closure_result)]
+        )
+        for prefix, result in checks_by_tract:
+            outcomes = {check.name: check.status for check in result.checks}
+            for label, name, passed in (
+                ("Angle Check", "interior_angles", result.angle_check_passed),
+                ("Curve Consistency", "curve_consistency", result.curve_consistency_passed),
+            ):
+                status = outcomes.get(name, "passed" if passed else "failed")
+                display = {"passed": "✓ PASSED", "failed": "✗ FAILED"}.get(
+                    status, status.replace("_", " ").upper()
+                )
+                f.write(f"{prefix}{label + ':':20}{display}\n")
+            f.write("\n")
 
         # Warnings
         if closure_result.warnings:
@@ -226,7 +237,9 @@ def main() -> None:
             # Create text report
             report_path = OUTPUT_DIR / f"{output_name}_extraction_report.txt"
             print(f"  - Creating report: {report_path.name}")
-            create_extraction_report(legal_desc, closure_result, report_path)
+            create_extraction_report(
+                legal_desc, closure_result, report_path, tract_results=tract_results
+            )
 
             # Export CSV
             csv_path = OUTPUT_DIR / f"{output_name}.csv"

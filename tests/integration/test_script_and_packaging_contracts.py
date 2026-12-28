@@ -286,3 +286,40 @@ def test_sample_report_does_not_present_aggregate_placeholder_components(tmp_pat
     assert "Misclosure (X)" not in report
     assert "Misclosure (Y)" not in report
     assert "Maximum Misclosure:    20.0000 ft" in report
+
+
+def test_sample_report_preserves_each_tract_check_status(tmp_path: Path, monkeypatch) -> None:
+    from metesparser.models import Tract, TractType
+
+    module = _load_script_module("extract_sample_deeds.py")
+    (tmp_path / "sample.pdf").touch()
+    deed = LegalDescription(
+        tracts=[
+            Tract(
+                label=label,
+                tract_type=TractType.MAIN,
+                role_basis="heading",
+                calls=[
+                    DeedCall(
+                        course=1,
+                        direction_text="north",
+                        bearing_azimuth_deg_from_north=0,
+                        distance_ft=10,
+                    )
+                ],
+            )
+            for label in ("Lot A", "Lot B")
+        ]
+    )
+    monkeypatch.setattr(module, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr(module, "SAMPLE_DEEDS_DIR", tmp_path)
+    monkeypatch.setattr(module, "SAMPLE_PDFS", [("sample.pdf", "sample")])
+    monkeypatch.setattr(
+        module, "PDFProcessor", lambda: SimpleNamespace(process_deed_pdf=lambda p: deed)
+    )
+    monkeypatch.setattr(module.CSVBuilder, "legal_description_to_csv", lambda *args: None)
+    module.main()
+    report = (tmp_path / "sample_extraction_report.txt").read_text()
+    for label in ("Lot A", "Lot B"):
+        assert f"[{label}] Curve Consistency:  NOT APPLICABLE" in report
+        assert f"[{label}] Angle Check:        BLOCKED" in report
