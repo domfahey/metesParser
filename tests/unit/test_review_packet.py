@@ -726,3 +726,13 @@ def test_large_traverse_never_emits_nonfinite_svg_coordinates(lengths):
     else:
         assert "<svg" in plot
         assert "inf" not in plot and "nan" not in plot
+
+
+def test_invalid_course_order_matches_source_after_excluding_tie_ins():
+    calls = [
+        {"is_tie_in": True},
+        {"distance_ft": 5},
+        {"course": 12, "is_exception": "unknown"},
+        {"course": 8, "distance_ft": 3},
+    ]
+    assert "course(s) 2, 12, 8." in generate_traverse_plot({"expected_calls": calls})
