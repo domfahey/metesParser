@@ -300,7 +300,14 @@ def _adapt_markdown(text: str, source: str) -> str:
 
 def _slug(heading: str) -> str:
     """GitHub-style heading anchor."""
-    plain = re.sub(r"[`*_]", "", re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", heading)).strip().lower()
+    # Consume unmatched bracket runs too. Literal brackets are stripped below.
+    end = heading.rfind(")") + 1
+    labels = re.sub(
+        r"\[([^\]]*)\]\([^)]*\)|\[[^\]]*",
+        lambda match: match[1] if match[1] is not None else match[0],
+        heading[:end],
+    )
+    plain = re.sub(r"[`*_]", "", labels + heading[end:]).strip().lower()
     return re.sub(r"\s", "-", re.sub(r"[^\w\s-]", "", plain))
 
 
