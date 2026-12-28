@@ -123,7 +123,8 @@ _UNIT_GROUP = r"(?:feet|ft)"
 # "LESS AND EXCEPT", "SAVE AND EXCEPT", "EXCEPTING AND RESERVING", "EXCEPTING
 # THEREFROM", "excepting thereout and therefrom".
 _STRIP_LEAD = (
-    r"(?:(?:less|save)\s+and\s+|and\s+)?except(?:ing)?"
+    # OCR may join EXCEPT to preceding text. Only the optional prefix needs a boundary.
+    r"(?:\b(?:(?:less|save)\s+)?and\s+)?except(?:ing)?"
     r"(?:\s+and\s+reserving)?(?:\s+(?:thereout\s+and\s+)?therefrom)?"
 )
 # What the strip is taken from: "thereof", "of said lot", "of the above described
@@ -162,8 +163,7 @@ _STRIP_PATTERNS: list[re.Pattern[str]] = [
     # "LESS AND EXCEPT the North 10 feet of said lot conveyed for road purposes"
     # "EXCEPTING THEREFROM the Northerly 10 feet of the above described premises ..."
     re.compile(
-        r"\b"
-        + _STRIP_LEAD
+        _STRIP_LEAD
         + r"\s+(?:the\s+)"
         + _DIRECTION_GROUP
         + r"\s+"

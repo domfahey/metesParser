@@ -432,3 +432,19 @@ def test_unrepresentable_strip_width_keeps_blocking_wording() -> None:
         assert remove_strip_exceptions(clause) == clause
         strips = detect_strip_exceptions(f"{clause}. EXCEPT the West 5 feet.")
         assert [strip["width_ft"] for strip in strips] == [5.0]
+
+
+def test_ocr_joined_strip_blocks_verification_of_closed_square() -> None:
+    from mp_parse import extract_calls
+    from mp_verify import verify_closure
+
+    square = (
+        "BEGINNING at a point; thence North 100 feet; thence East 100 feet; "
+        "thence South 100 feet; thence West 100 feet to the point of beginning."
+    )
+    for prefix in ("Containing 1 acre", "Lot 12"):
+        calls, _ = extract_calls(f"{square} {prefix}EXCEPT the East 20 feet.", strict=False)
+        assert len(calls) == 4
+        assert not verify_closure(calls).is_fully_verified()
+        assert "exception not applied:" in (calls[-1].notes or "")
+        assert "the East 20 feet" in (calls[-1].notes or "")
