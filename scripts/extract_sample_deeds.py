@@ -144,12 +144,17 @@ def create_extraction_report(
         )
         f.write(f"Perimeter:          {perimeter}\n\n")
 
-        f.write(
-            f"Angle Check:        {'✓ PASSED' if closure_result.angle_check_passed else '✗ FAILED'}\n"
-        )
-        f.write(
-            f"Curve Consistency:  {'✓ PASSED' if closure_result.curve_consistency_passed else '✗ FAILED'}\n\n"
-        )
+        outcomes = {check.name: check.status for check in closure_result.checks}
+        for label, name, passed in (
+            ("Angle Check", "interior_angles", closure_result.angle_check_passed),
+            ("Curve Consistency", "curve_consistency", closure_result.curve_consistency_passed),
+        ):
+            status = outcomes.get(name, "passed" if passed else "failed")
+            display = {"passed": "✓ PASSED", "failed": "✗ FAILED"}.get(
+                status, status.replace("_", " ").upper()
+            )
+            f.write(f"{label + ':':20}{display}\n")
+        f.write("\n")
 
         # Warnings
         if closure_result.warnings:

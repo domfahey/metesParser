@@ -180,3 +180,16 @@ def test_generated_ground_truth_round_trips_course_evidence(
     monkeypatch.setattr(generator.CallExtractor, "extract_calls", lambda text: calls)
     data = generator.generate_ground_truth(Path("sample.pdf"), processor)
     assert registry._build_calls(data["expected_calls"]) == calls
+
+
+def test_sample_report_preserves_inapplicable_checks(tmp_path: Path) -> None:
+    module = _load_script_module("extract_sample_deeds.py")
+    calls = [
+        DeedCall(course=1, direction_text="north", bearing_azimuth_deg_from_north=0, distance_ft=10)
+    ]
+    result = module.ClosureChecker.verify_closure(calls)
+    output = tmp_path / "report.txt"
+    module.create_extraction_report(LegalDescription(calls=calls), result, output)
+    report = output.read_text()
+    assert "Curve Consistency:  NOT APPLICABLE" in report
+    assert "Angle Check:        BLOCKED" in report
