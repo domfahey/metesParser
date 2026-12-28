@@ -313,7 +313,8 @@ def _pair(request: ComparisonRequest, pair: ComparisonPair) -> ComparedPair:
         rotation = (
             request.right_to_left_transform.rotation_deg if request.right_to_left_transform else 0
         )
-        theta = math.radians(rotation % 360)
+        rotation %= 360
+        theta = math.radians(rotation)
         bv = (
             b.vector[0] * math.cos(theta) + b.vector[1] * math.sin(theta),
             -b.vector[0] * math.sin(theta) + b.vector[1] * math.cos(theta),

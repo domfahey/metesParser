@@ -449,3 +449,13 @@ def test_exact_matches_do_not_rescan_signatures(monkeypatch):
         ("reordered", (f"b{i}",)) for i in range(n)
     ]
     assert Signature.comparisons < 12 * n
+
+
+def test_many_full_turns_preserve_bearing_and_displacement_agreement():
+    data = request(left=[record("a", bearing=10)], right=[record("b", bearing=90)])
+    data["right_to_left_transform"] = {
+        "rotation_deg": 1e20,  # 280 degrees modulo one turn
+        "source_references": ["explicit rotation"],
+    }
+    pair = run(data).pairs[0]
+    assert pair.displacement.outcome == pair.bearing.outcome == "agree"
