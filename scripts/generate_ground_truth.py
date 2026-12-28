@@ -5,6 +5,7 @@ import json
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
@@ -204,9 +205,16 @@ def main() -> None:
                 processor = PDFProcessor(skip_llm_normalize=False)
             ground_truth = generate_ground_truth(pdf_path, processor)
 
-            # Write JSON
-            with open(output_path, "w", encoding="utf-8") as f:
-                json.dump(ground_truth, f, indent=2, ensure_ascii=False)
+            # Publish only complete JSON and never replace a concurrent review.
+            with TemporaryDirectory(dir=sample_deeds_dir) as staging:
+                staged = Path(staging) / "ground_truth.json"
+                with staged.open("w", encoding="utf-8") as f:
+                    json.dump(ground_truth, f, indent=2, ensure_ascii=False)
+                try:
+                    output_path.hardlink_to(staged)
+                except FileExistsError:
+                    print(f"Skipping {pdf_path.name} (ground truth already exists)")
+                    continue
 
             print(f"  ✅ Saved to: {output_path.name}")
 

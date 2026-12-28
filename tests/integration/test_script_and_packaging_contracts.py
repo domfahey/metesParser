@@ -233,3 +233,29 @@ def test_ground_truth_records_the_ocr_used_for_extraction() -> None:
     data = module.generate_ground_truth(Path("sample.pdf"), processor)
     assert data["raw_ocr_text"] in prompts[0]
     assert len(reads) == 1
+
+
+@pytest.mark.parametrize("concurrent", [True, False])
+def test_ground_truth_publication_never_overwrites_or_leaves_partial_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, concurrent: bool
+) -> None:
+    module = _load_script_module("generate_ground_truth.py")
+    monkeypatch.setattr(module, "__file__", str(tmp_path / "scripts" / "generate_ground_truth.py"))
+    monkeypatch.setattr(module, "PDFProcessor", lambda **kwargs: object())
+    deeds = tmp_path / "sample_deeds"
+    deeds.mkdir()
+    (deeds / "sample.pdf").touch()
+    output = deeds / "sample.ground_truth.json"
+
+    def generate(*args):
+        if concurrent:
+            output.write_text('{"reviewed":true}')
+            return {"reviewed": False}
+        return {"bad": object()}
+
+    monkeypatch.setattr(module, "generate_ground_truth", generate)
+    module.main()
+    if concurrent:
+        assert output.read_text() == '{"reviewed":true}'
+    else:
+        assert not output.exists()
