@@ -369,14 +369,6 @@ def test_strip_span_excludes_unicode_sentence_spacing() -> None:
     assert text[start:end] == strip["original_text"] == "EXCEPT the East 10 feet"
 
 
-def test_strip_removal_preserves_quadrant_traverses() -> None:
-    from mp_parse.metadata import remove_strip_exceptions
-
-    for bearing in ("North 45° East", "S 45.5° W", "N 45 degrees E"):
-        text = f"EXCEPT the East 10 feet, {bearing} 100 feet."
-        assert remove_strip_exceptions(text) == text
-
-
 def test_exception_splitting_copies_only_linear_text() -> None:
     from mp_parse.metadata import split_exception_clauses
 

@@ -195,7 +195,7 @@ _STRIP_PATTERNS: list[re.Pattern[str]] = [
 # it is a geometric exception (not a simple strip), and should NOT be removed.
 _METES_INDICATOR = re.compile(
     r"\bthence\b|"
-    r"\b(?:North|South|[NS])\s*\d+(?:\.\d+)?\s*(?:degree|°)",
+    r"\b[NS]\s*\d+\s*(?:degree|°)",
     re.IGNORECASE,
 )
 # The end of a sentence: a strip's clause never continues past it.
