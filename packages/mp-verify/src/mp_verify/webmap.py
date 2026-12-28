@@ -337,6 +337,7 @@ def _validate_bindings(context: WebMapContext, artifact: WebMapArtifact) -> None
     scene = next((item for item in context.scenes if item.id == artifact.scene_id), None)
     if scene is None:
         raise ValueError("online display scene does not exist")
+    units = dict(context.foot_definitions)
     geometries = {item.calculation_id: item for item in context.geometries}
     placements = {item.id: item for item in context.placements}
     calls = {item.id: item for item in context.calls}
@@ -373,6 +374,8 @@ def _validate_bindings(context: WebMapContext, artifact: WebMapArtifact) -> None
             or props.layer_id is not None
         ):
             raise ValueError("stale online deed feature binding")
+        if units[geometry.calculation_id] == "unknown_ft":
+            raise ValueError("Geographic display requires an explicit foot definition.")
         if props.kind == "recorded_course":
             call = calls.get(props.call_id or "")
             primitive = next(

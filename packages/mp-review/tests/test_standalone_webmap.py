@@ -251,3 +251,19 @@ def test_standalone_partial_calls_never_add_a_bridge_or_unknown_bearing():
     assert not any(f.properties.kind == "closure_gap" for f in artifact.features)
     assert artifact.availability == "partial"
     assert validate_web_map_artifact(value, artifact) == artifact
+
+
+def test_display_requires_known_foot_definition(monkeypatch):
+    from mp_review import webmap
+
+    original = webmap._deed_features
+
+    def assume_feet(geometry, placement, units, *args):
+        return original(geometry, placement, "international_ft", *args)
+
+    monkeypatch.setattr(webmap, "_deed_features", assume_feet)
+    value = standalone(foot="unknown_ft")
+    forged = render(value)
+    assert forged.features
+    with pytest.raises(ValueError, match="foot definition"):
+        validate_web_map_artifact(value, forged)
