@@ -84,3 +84,14 @@ def test_backfill_isolates_malformed_courses(
         (tmp_path / f"{name}.ground_truth.json").write_text(json.dumps({"expected_calls": calls}))
     assert backfill_mod.backfill(tmp_path / "runs") == 1
     assert "NOT BACKFILLABLE: bad.pdf" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("payload", [b"{", b"\xff", b"[]", b"[" * 2000 + b"]" * 2000])
+def test_backfill_skips_invalid_documents(
+    backfill_mod, tmp_path, monkeypatch, capsys, payload
+) -> None:
+    monkeypatch.setattr(backfill_mod, "SAMPLE_DEEDS_DIR", tmp_path)
+    (tmp_path / "bad.ground_truth.json").write_bytes(payload)
+    (tmp_path / "valid.ground_truth.json").write_text('{"expected_calls":[]}')
+    assert backfill_mod.backfill(tmp_path / "runs") == 1
+    assert "NOT BACKFILLABLE: bad.pdf" in capsys.readouterr().out

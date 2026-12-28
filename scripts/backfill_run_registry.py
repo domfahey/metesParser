@@ -102,16 +102,16 @@ def backfill(runs_dir: Path, *, dry_run: bool = False) -> int:
     base_time = datetime.now(UTC)
 
     for idx, gt_file in enumerate(gt_files):
-        data = json.loads(gt_file.read_text(encoding="utf-8"))
-        expected_calls = data.get("expected_calls", [])
-        stated_area_sq_ft = data.get("stated_area_sq_ft")
-
         # Derive PDF filename from ground truth filename
         pdf_name = gt_file.name.replace(".ground_truth.json", ".pdf")
 
         try:
-            calls = _build_calls(expected_calls)
-        except ValueError as exc:
+            data = json.loads(gt_file.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("ground truth must be a JSON object")
+            stated_area_sq_ft = data.get("stated_area_sq_ft")
+            calls = _build_calls(data.get("expected_calls", []))
+        except (ValueError, RecursionError) as exc:
             reason = " ".join(str(exc).split())
             print(f"  NOT BACKFILLABLE: {pdf_name} — {reason}; no run entry written")
             continue
