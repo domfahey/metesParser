@@ -92,3 +92,16 @@ def test_failed_dashboard_preparation_allows_same_destination_retry(tmp_path, mo
         assert dashboard.dashboard_file(source, output)["status"] == "error"
     assert not output.exists()
     assert dashboard.dashboard_file(source, output)["status"] == "needs_review"
+
+
+@pytest.mark.parametrize("suffix", [".", "cache"])
+def test_dashboard_rejects_cache_in_output_before_preparation(tmp_path, suffix):
+    from mp_review.dashboard import dashboard_file
+
+    source = FIXTURES / "dashboard-absolute.json"
+    output = tmp_path / "view"
+    result = dashboard_file(source, output, cache_dir=output / suffix)
+    assert result["status"] == "error"
+    assert "Cache directory must be outside the output directory" in result["errors"][0]["message"]
+    assert not output.exists()
+    assert dashboard_file(source, output, cache_dir=tmp_path / "cache")["status"] == "needs_review"

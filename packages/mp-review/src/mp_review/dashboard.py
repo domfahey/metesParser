@@ -189,6 +189,8 @@ def dashboard_file(
             raise ValueError("Output directory must not already exist or be a symlink")
         source_path = source_path.resolve(strict=True)
         directory = directory.resolve()
+        if cache_dir is not None and Path(cache_dir).resolve().is_relative_to(directory):
+            raise ValueError("Cache directory must be outside the output directory")
         artifact_names = (
             "source.json",
             "dashboard.html",
