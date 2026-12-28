@@ -228,6 +228,23 @@ def test_unicode_lookalikes_are_not_ordinal_enumerators(word):
     assert analyze_course_lists(text).text == text
 
 
+def test_counted_header_matches_its_list_past_intervening_thence() -> None:
+    from mp_parse.course_lists import course_list_count_mismatches
+
+    text = (
+        "THENCE the following three courses along Route 9, thence "
+        "(1) N 10°00'00\" E 20.00 feet, (2) S 10°00'00\" W 20.00 feet: "
+        "(a) N 10°00'00\" E 30.00 feet; (b) S 10°00'00\" W 30.00 feet; "
+        "thence N 10°00'00\" E 10.00 feet; thence S 10°00'00\" W 10.00 feet"
+    )
+    assert course_list_count_mismatches(text) == [(3, 2)]
+    with pytest.raises(ValueError, match="states 3 courses but 2 were found"):
+        _run(text, True)
+    calls, skipped = _run(text, False)
+    assert len(calls) == 6
+    assert [skip.error_type for skip in skipped] == ["CourseCountMismatch"]
+
+
 def test_counted_lists_do_not_rescan_previous_headers(monkeypatch):
     from mp_parse.course_lists import CourseListHeader, analyze_course_lists
 

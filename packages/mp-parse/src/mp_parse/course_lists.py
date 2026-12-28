@@ -313,20 +313,22 @@ def _count_mismatches(
     end is not marked, so "at least" is the honest check); fewer is a mismatch.
     """
     mismatches = []
+    # A bare THENCE can open an intervening list before the header's own list.
+    opened_counts: dict[CourseListHeader, int] = {}
+    for course_list in lists:
+        if course_list.header is not None:
+            opened_counts.setdefault(course_list.header, len(course_list.enumerators))
     current = 0
     for header in headers:
         if header.declared is None:
             continue
-        found: int | None = None
+        found = opened_counts.get(header)
         # Headers and non-overlapping lists are both in source order.
         while current < len(lists) and lists[current].enumerators[-1].start() < header.start:
             current += 1
         if current < len(lists):
-            course_list = lists[current]
-            enumerators = course_list.enumerators
-            if course_list.header == header:
-                found = len(enumerators)
-            elif enumerators[0].start() < header.start < enumerators[-1].start():
+            enumerators = lists[current].enumerators
+            if enumerators[0].start() < header.start < enumerators[-1].start():
                 after = sum(1 for m in enumerators if m.start() > header.start)
                 found = min(header.declared, after)
         if found is None:
