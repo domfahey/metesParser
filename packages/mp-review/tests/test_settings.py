@@ -167,3 +167,15 @@ def test_read_settings_rejects_symlink_escape_unreadable_file_and_missing_output
     # output_path without explicit dir or configured output_dir fails closed
     with pytest.raises(SettingsError, match="--output-dir"):
         output_path({"enabled": True}, None)
+
+
+@pytest.mark.parametrize(
+    "value", [r'"\UFFFFFFFF"', "[" * 1500 + "x" + "]" * 1500], ids=["escape", "nesting"]
+)
+def test_yaml_decoder_limits_are_settings_errors(tmp_path, value):
+    from mp_review.settings import SettingsError, read_settings
+
+    path = tmp_path / "settings.md"
+    path.write_text(f"---\nenabled: {value}\n---", encoding="utf-8")
+    with pytest.raises(SettingsError, match="Invalid settings"):
+        read_settings(path)
