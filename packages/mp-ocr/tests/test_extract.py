@@ -705,3 +705,12 @@ def test_build_audit_context_skip_llm_normalize_provenance_both_override_directi
     assert ctx_explicit_true.run_metadata.prompt_hash == proc_skip_false._compute_prompt_hash(
         "extract_legal_description"
     )
+
+
+def test_experimental_calls_prompt_contains_valid_json_example():
+    stub = _RecordingClient(text_responses=["{}"])
+    PDFProcessor(client=stub, cache=False).extract_calls_ai("deed {{verbatim}}")
+    prompt = stub.text_calls[0][0]
+    assert "deed {{verbatim}}" in prompt
+    example = prompt.split("<json_schema>")[1].split("</json_schema>")[0]
+    assert json.loads(example)["calls"][0]["course"] == 1
