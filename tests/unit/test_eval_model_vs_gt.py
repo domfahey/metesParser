@@ -1278,3 +1278,18 @@ def test_evaluate_deed_triage_internal_signalless_fallback_telemetry(tmp_path: P
     assert summary["triage_fallback_deeds"] == 1
     md = mod.render_markdown_report(summary, [rec])
     assert "| Triage (strict subset / full-PDF fallback) | 0 / 1 |" in md
+
+
+@pytest.mark.parametrize("payload", ["9" * 5000, "[" * 20000 + "]" * 20000])
+def test_unreadable_checkpoint_is_replaced_with_recomputed_score(tmp_path, payload):
+    mod = _load_module()
+    gt = _write_square_reference(tmp_path)
+    (tmp_path / "square.pdf").write_bytes(b"test-pdf")
+    client = _FixtureClient(_SQUARE)
+    checkpoint = tmp_path / "results" / "square.json"
+    checkpoint.parent.mkdir()
+    checkpoint.write_text(payload)
+    score = _evaluate_square(mod, gt, client)
+    assert score["norm"]["exact"]
+    assert json.loads(checkpoint.read_text()) == score
+    assert client.requests == 1

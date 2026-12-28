@@ -560,7 +560,7 @@ def evaluate_deed(
     if not force and result_file.exists():
         try:
             cached = json.loads(result_file.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+        except (OSError, ValueError, RecursionError) as exc:
             print(
                 f"WARN: ignoring unreadable checkpoint {result_file.name}: {exc}",
                 file=sys.stderr,
