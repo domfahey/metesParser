@@ -1137,13 +1137,34 @@ class TestRepoConfigAndMakefile:
         assert data.get("permissions") == {"contents": "read"}
 
         jobs = data["jobs"]
-        assert {
-            "quality-and-type",
-            "root-tests",
-            "package-tests",
-            "plugin-and-corpus",
-            "security-audit",
-        }.issubset(jobs.keys())
+        assert set(jobs) == {"ci"}
+        steps = jobs["ci"]["steps"]
+        steps_by_id = {step["id"]: step for step in steps if "id" in step}
+        steps_by_run = {step["run"].strip(): step for step in steps if "run" in step}
+        uv_guard = "${{ !cancelled() && steps.uv.outcome == 'success' }}"
+        install_guard = "${{ !cancelled() && steps.install.outcome == 'success' }}"
+        assert steps_by_id["uv"]["uses"].startswith("astral-sh/setup-uv@")
+        assert steps_by_id["node"]["uses"].startswith("actions/setup-node@")
+        assert steps_by_id["install"]["run"].startswith("uv sync --frozen")
+        assert steps_by_id["install"]["if"] == uv_guard
+        assert steps_by_run["uv lock --check"]["if"] == uv_guard
+        for cmd in (
+            "make quality",
+            "make type",
+            "make test-cov",
+            "make test-plugin",
+            "make review-corpus",
+        ):
+            assert steps_by_run[cmd]["if"] == install_guard
+        package_guard = (
+            "${{ !cancelled() && steps.install.outcome == 'success' "
+            "&& steps.node.outcome == 'success' }}"
+        )
+        assert steps_by_run["make test-packages-cov"]["if"] == package_guard
+        audit = next(step for step in steps if "uvx pip-audit" in step.get("run", ""))
+        assert audit["if"] == uv_guard
+        assert all(not step.get("continue-on-error", False) for step in steps)
+        assert steps_by_id["node"]["if"] == uv_guard
 
         sha_pin_re = re.compile(r"^[^@]+@[0-9a-f]{40}$")
         all_runs: list[str] = []
