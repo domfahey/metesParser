@@ -511,7 +511,21 @@ def audit_deed(pdf_base: str) -> AuditResult:
     # A description recorded with another deed's pages (e.g. a Schedule C bundled into the
     # previous deed's scan) is audited against that deed's markdown.
     if source := gt.get("legal_description_markdown"):
-        md_text = (SAMPLE_DIR / source).read_text()
+        try:
+            root = SAMPLE_DIR.resolve()
+            reference = Path(source)
+            if reference.is_absolute() or ".." in reference.parts:
+                raise ValueError
+            target = (root / reference).resolve(strict=True)
+            if not target.is_relative_to(root) or not target.is_file():
+                raise ValueError
+            md_text = target.read_text()
+        except (OSError, RuntimeError, TypeError, ValueError):
+            return {
+                "name": pdf_base,
+                "status": "FAIL",
+                "issues": ["Invalid legal_description_markdown"],
+            }
 
     gt_calls = gt.get("expected_calls", [])
     issues: list[str] = []
