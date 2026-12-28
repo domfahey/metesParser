@@ -143,7 +143,7 @@ class CachedLLMClient:
             # Older entries only carry the response text. The cache key identifies
             # the configured model, which may have failed over to a different model.
             return _ResponseText(response, data.get("model"))
-        except (OSError, json.JSONDecodeError, KeyError, TypeError, UnicodeDecodeError):
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
             return None
 
     def _write_cache(
