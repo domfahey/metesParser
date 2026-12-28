@@ -359,3 +359,11 @@ def test_strip_leads_do_not_consume_the_end_of_land() -> None:
     assert remove_strip_exceptions("The land except the East 20 feet.") == "The land"
     text = "Nonsubject to an easement over the West 5 feet."
     assert remove_strip_exceptions(text) == text
+
+
+def test_strip_span_excludes_unicode_sentence_spacing() -> None:
+    from mp_parse.metadata_exceptions import strip_exception_spans
+
+    text = "Lot A. EXCEPT the East 10 feet.\u00a0\u2003Next sentence."
+    ((start, end, strip),) = strip_exception_spans(text)
+    assert text[start:end] == strip["original_text"] == "EXCEPT the East 10 feet"

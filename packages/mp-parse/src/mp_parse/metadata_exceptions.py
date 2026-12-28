@@ -283,7 +283,7 @@ def strip_exception_spans(text: str) -> list[tuple[int, int, _StripException]]:
             results.append(
                 (
                     match.start(),
-                    match.start() + len(match.group(0).rstrip(". \t\n\r")),
+                    match.start() + len(original),
                     _StripException(
                         direction=_normalize_direction(direction_raw),
                         width_ft=width,
