@@ -980,7 +980,7 @@ def _transcript_observations(data: bytes) -> tuple[bool, bool]:
             entries = [
                 json.loads(line) for line in text.replace("\r", "\n").split("\n") if line.strip()
             ]
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (ValueError, RecursionError):
         return False, False
     if not isinstance(entries, list):
         return False, False

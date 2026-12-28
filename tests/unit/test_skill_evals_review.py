@@ -124,3 +124,10 @@ def test_malformed_candidate_manifest_invalidates_only_its_run(tmp_path, data):
     path.write_text(json.dumps(record))
     assert "input manifest is missing or invalid" in validate_run(path)
     assert summarize([path])["groups"][0]["invalid_runs"] == 1
+
+
+@pytest.mark.parametrize("data", [b"[" * 5000 + b"]" * 5000, b"9" * 5000])
+def test_transcript_decoder_limits_do_not_abort_scoring(tmp_path, data):
+    path = make_run(tmp_path)
+    replace_transcript(path, data)
+    assert any("no observed model behavior" in error for error in validate_run(path))
