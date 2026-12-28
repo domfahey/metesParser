@@ -208,7 +208,6 @@ def dashboard_file(
                 parse_constant=_invalid_number,
             )
         )
-        directory.mkdir(parents=True, exist_ok=False)
         prepared, token = _prepare_dashboard_with_token(bundle, cache_dir=cache_dir)
         output = render_dashboard(prepared, validated=token)
         render_manifest = {
@@ -288,6 +287,7 @@ def dashboard_file(
                 },
             }
             result["online_map_availability"] = web_map.artifact.availability
+        directory.mkdir(parents=True, exist_ok=False)
         for name, content in artifacts.items():
             if (directory / name).resolve() == Path(path).resolve():
                 raise ValueError("Output must not overwrite the original input bundle")
