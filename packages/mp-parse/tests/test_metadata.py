@@ -525,3 +525,15 @@ def test_representable_compound_area_avoids_intermediate_overflow(
 
     result = extract_area_statement("Containing 1 acre and " + component)
     assert result and result["value_sq_ft"] == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("opening", ["COMMENCING", "STARTING"])
+def test_unterminated_commencement_scans_once(opening: str) -> None:
+    from time import process_time
+
+    from mp_parse.metadata import extract_poc
+
+    text = (opening + " at a ") * 4000 + "POINT OF BEGINNING"
+    start = process_time()
+    assert extract_poc(text) == ""
+    assert process_time() - start < 0.5

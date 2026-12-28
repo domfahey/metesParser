@@ -89,20 +89,16 @@ def extract_poc(text: str) -> str:
     if not has_later_pob:
         return ""
 
-    poc_patterns = [
-        r"COMMENCING\s+at\s+(.*?)(?:;|THENCE)",
-        r"STARTING\s+at\s+(.*?)(?:,|;|THENCE)",
-    ]
-
-    for pattern in poc_patterns:
-        match = re.search(pattern, text, re.IGNORECASE | re.DOTALL)
+    # A later opener cannot have a terminator if the first has none.
+    for opener, delimiter in (
+        (r"COMMENCING\s+at\s+", r";|THENCE"),
+        (r"STARTING\s+at\s+", r",|;|THENCE"),
+    ):
+        match = re.search(opener, text, re.IGNORECASE)
         if match:
-            poc_text = match.group(1).strip()
-            poc_end_pos = match.end()
-
-            pob_match = re.search(pob_pattern, text[poc_end_pos:], re.IGNORECASE)
-            if pob_match:
-                return poc_text
+            end = re.compile(delimiter, re.IGNORECASE).search(text, match.end())
+            if end and re.compile(pob_pattern, re.IGNORECASE).search(text, end.end()):
+                return text[match.end() : end.start()].strip()
 
     return ""
 
