@@ -953,3 +953,21 @@ def test_added_call_and_tombstone_parse_and_save_under_schema_1_2(bundle, tmp_pa
     tombstone = load_revision(bundle, tmp_path / "removed-inserted")
     assert tombstone.state == "parsed"
     assert all(c.id != "inserted-east" for c in tombstone.current_geometry[0].plot.request.calls)
+
+
+def test_revision_links_secondary_source_pages(bundle):
+    from mp_export.revision_html import render_revision
+
+    data = bundle.model_dump(mode="json")
+    data["documents"][0]["expected_page_count"] = 2
+    data["pages"].append(dict(data["pages"][0], id="page-two", number=2))
+    data["occurrences"][0]["page_ids"].append("page-two")
+    bundle = DashboardBundle.model_validate(data)
+    revision = edit(bundle, distance_ft="101")
+    revision["edits"][0]["source_refs"] = [
+        {"page_id": "page-one", "quote": "North"},
+        {"page_id": "page-two", "quote": "100 feet"},
+    ]
+    html = render_revision(bundle, import_revision(bundle, revision))
+    assert 'href="#page-page-two"' in html
+    assert 'id="page-page-two"' in html

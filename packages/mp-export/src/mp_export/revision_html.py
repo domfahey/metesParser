@@ -160,6 +160,7 @@ def render_revision(
     for record in prepared.prepared_calls:
         if record.page_id:
             page_ids.add(record.page_id)
+        page_ids.update(ref.page_id for ref in record.source_refs)
         refs = "".join(
             f'<li><a href="#page-{_escape(ref.page_id)}">{_escape(ref.page_id)}</a>: {_escape(ref.quote)}</li>'
             for ref in record.source_refs
