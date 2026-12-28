@@ -284,3 +284,27 @@ def test_invalid_overlay_position_is_a_validation_error(bad):
         import_overlay(
             geo([[[0, 0], bad, [1, 1], [0, 0]]]), input_format="geojson", target_crs="EPSG:3857"
         )
+
+
+def test_unique_overlay_ids_preserve_order_without_pairwise_search(monkeypatch):
+    import mp_review.overlays as module
+
+    comparisons = 0
+
+    class CountedID(str):
+        __hash__ = str.__hash__
+
+        def __eq__(self, other):
+            nonlocal comparisons
+            comparisons += 1
+            return super().__eq__(other)
+
+    monkeypatch.setattr(module, "str", CountedID, raising=False)
+    feature = json.loads(geo())["features"][0]
+    ids = tuple(f"地块-{i}" for i in reversed(range(128)))
+    data = {"type": "FeatureCollection", "features": [feature | {"id": i} for i in ids]}
+    result = import_overlay(
+        json.dumps(data).encode(), input_format="geojson", target_crs="EPSG:3857"
+    )
+    assert result.source.feature_ids == ids
+    assert comparisons < 4 * len(ids)

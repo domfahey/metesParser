@@ -160,7 +160,7 @@ def import_overlay(
     )
     validate_scene(scene)
     layers = []
-    ids = []
+    ids: dict[str, None] = {}
     for index, feature in enumerate(features):
         if not isinstance(feature, dict):
             raise ValueError("Feature must be an object")
@@ -177,7 +177,7 @@ def import_overlay(
         feature_id = str(feature.get("id", f"feature-{index}"))
         if feature_id in ids:
             raise ValueError("Duplicate feature IDs")
-        ids.append(feature_id)
+        ids[feature_id] = None
         # Validate topology before transformation too: no repair or antimeridian wrapping.
         depth = 2 if geometry["type"] == "Polygon" else 3
         coords = _coordinates(
