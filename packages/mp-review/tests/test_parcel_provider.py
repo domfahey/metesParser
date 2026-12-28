@@ -352,3 +352,41 @@ def test_provider_http_helper_identifier_schema_and_response_guardrails(monkeypa
             feature_id="999",
             fetch=normal,
         )
+
+
+def test_provider_never_follows_redirects(monkeypatch):
+    import io
+    from urllib.error import HTTPError
+    from urllib.request import HTTPSHandler
+    from urllib.response import addinfourl
+
+    from mp_review.parcel_provider import SERVICE, _get
+
+    requests = []
+
+    def redirect(self, request):
+        requests.append(request.full_url)
+        if len(requests) > 1:
+            pytest.fail("followed provider redirect")
+        response = addinfourl(io.BytesIO(), {"location": "https://other.invalid/"}, SERVICE, 302)
+        response.msg = "Found"
+        return response
+
+    monkeypatch.setattr(HTTPSHandler, "https_open", redirect)
+    with pytest.raises(HTTPError):
+        _get(SERVICE, {"f": "json"})
+
+
+@pytest.mark.parametrize(
+    "malformed",
+    [{"fields": None}, {"extent": []}, {"extent": {"spatialReference": None}}],
+)
+def test_malformed_provider_schema_is_a_request_error(malformed):
+    with pytest.raises(ValueError, match="schema"):
+        fetch_njgin(
+            municipality="0101",
+            block="1",
+            lot="2",
+            target_crs="EPSG:3857",
+            fetch=lambda *_: json.dumps(SCHEMA | malformed).encode(),
+        )

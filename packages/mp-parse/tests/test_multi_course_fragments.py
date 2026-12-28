@@ -218,3 +218,47 @@ def test_count_mismatch_record_excerpt_is_the_header() -> None:
     assert skip.error_type == "CourseCountMismatch"
     assert skip.source_excerpt == "THENCE the following three courses:"
     assert "states 3 courses but 2 were found" in skip.error
+
+
+@pytest.mark.parametrize("word", ["FİRST", "Fırst", "ſecond"])
+def test_unicode_lookalikes_are_not_ordinal_enumerators(word):
+    from mp_parse.course_lists import analyze_course_lists
+
+    text = f"THENCE the following two courses: {word}, N 10 E 20 feet; Second, S 10 W 20 feet"
+    assert analyze_course_lists(text).text == text
+
+
+def test_counted_header_matches_its_list_past_intervening_thence() -> None:
+    from mp_parse.course_lists import course_list_count_mismatches
+
+    text = (
+        "THENCE the following three courses along Route 9, thence "
+        "(1) N 10°00'00\" E 20.00 feet, (2) S 10°00'00\" W 20.00 feet: "
+        "(a) N 10°00'00\" E 30.00 feet; (b) S 10°00'00\" W 30.00 feet; "
+        "thence N 10°00'00\" E 10.00 feet; thence S 10°00'00\" W 10.00 feet"
+    )
+    assert course_list_count_mismatches(text) == [(3, 2)]
+    with pytest.raises(ValueError, match="states 3 courses but 2 were found"):
+        _run(text, True)
+    calls, skipped = _run(text, False)
+    assert len(calls) == 6
+    assert [skip.error_type for skip in skipped] == ["CourseCountMismatch"]
+
+
+def test_counted_lists_do_not_rescan_previous_headers(monkeypatch):
+    from mp_parse.course_lists import CourseListHeader, analyze_course_lists
+
+    comparisons = 0
+    original = CourseListHeader.__eq__
+
+    def counted(left, right):
+        nonlocal comparisons
+        comparisons += 1
+        return original(left, right)
+
+    monkeypatch.setattr(CourseListHeader, "__eq__", counted)
+    text = "THENCE the following two courses: (1) N 10 E 20 feet; (2) S 10 W 20 feet; " * 128
+    result = analyze_course_lists(text + "THENCE the following two courses: (1) N 10 E 20 feet")
+    assert len(result.lists) == 129
+    assert result.mismatches == ((2, 1),)
+    assert comparisons <= 2 * len(result.lists)

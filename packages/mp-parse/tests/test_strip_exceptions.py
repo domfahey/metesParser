@@ -343,3 +343,110 @@ class TestRemoveStripExceptions:
         result = remove_strip_exceptions(text)
         assert "East 20 feet" not in result
         assert "North 10 feet" not in result
+
+
+def test_removal_preserves_identical_prefix_of_longer_exception() -> None:
+    from mp_parse.metadata import remove_strip_exceptions
+
+    first = "Lot A except the East 20 feet in even width."
+    text = first + " Lot B except the East 20 feet."
+    assert remove_strip_exceptions(text) == first + " Lot B"
+
+
+def test_strip_leads_do_not_consume_the_end_of_land() -> None:
+    from mp_parse.metadata import remove_strip_exceptions
+
+    assert remove_strip_exceptions("The land except the East 20 feet.") == "The land"
+    text = "Nonsubject to an easement over the West 5 feet."
+    assert remove_strip_exceptions(text) == text
+
+
+def test_strip_span_excludes_unicode_sentence_spacing() -> None:
+    from mp_parse.metadata_exceptions import strip_exception_spans
+
+    text = "Lot A. EXCEPT the East 10 feet.\u00a0\u2003Next sentence."
+    ((start, end, strip),) = strip_exception_spans(text)
+    assert text[start:end] == strip["original_text"] == "EXCEPT the East 10 feet"
+
+
+def test_exception_splitting_copies_only_linear_text() -> None:
+    from mp_parse.metadata import split_exception_clauses
+
+    class MeteredText(str):
+        copied = 0
+
+        def __getitem__(self, key):
+            value = super().__getitem__(key)
+            if isinstance(key, slice):
+                self.copied += len(value)
+            return value
+
+    text = MeteredText("Main. " + "EXCEPT Lot 1. " * 256)
+    assert len(split_exception_clauses(text)) == 257
+    assert text.copied <= 2 * len(text)
+
+
+def test_strip_overlap_checks_do_not_rescan_earlier_matches(monkeypatch) -> None:
+    from mp_parse import metadata_exceptions as exceptions
+
+    comparisons = 0
+
+    def counted_any(values):
+        nonlocal comparisons
+        for value in values:
+            comparisons += 1
+            if value:
+                return True
+        return False
+
+    monkeypatch.setattr(exceptions, "any", counted_any, raising=False)
+    text = "Subject to an easement over the West 5 feet. EXCEPT the East 10 feet. " * 128
+    strips = exceptions.detect_strip_exceptions(text)
+    assert [strip["direction"] for strip in strips] == ["West", "East"] * 128
+    assert comparisons <= 2 * len(strips)
+
+
+def test_unrepresentable_strip_width_keeps_blocking_wording() -> None:
+    from mp_parse import extract_calls
+    from mp_parse.metadata import detect_strip_exceptions, remove_strip_exceptions
+    from mp_verify import verify_closure
+
+    square = (
+        "BEGINNING at a point; thence North 100 feet; thence East 100 feet; "
+        "thence South 100 feet; thence West 100 feet to the point of beginning."
+    )
+    for width in ("9" * 400, "9" * 5000 + "/2"):
+        clause = f"EXCEPT the East {width} feet"
+        calls, _ = extract_calls(f"{square} {clause}.", strict=False)
+        assert len(calls) == 4
+        assert f"exception not applied: {clause}" in (calls[-1].notes or "")
+        assert not verify_closure(calls).is_fully_verified()
+        assert remove_strip_exceptions(clause) == clause
+        strips = detect_strip_exceptions(f"{clause}. EXCEPT the West 5 feet.")
+        assert [strip["width_ft"] for strip in strips] == [5.0]
+
+
+def test_ocr_joined_strip_blocks_verification_of_closed_square() -> None:
+    from mp_parse import extract_calls
+    from mp_verify import verify_closure
+
+    square = (
+        "BEGINNING at a point; thence North 100 feet; thence East 100 feet; "
+        "thence South 100 feet; thence West 100 feet to the point of beginning."
+    )
+    for prefix in ("Containing 1 acre", "Lot 12"):
+        calls, _ = extract_calls(f"{square} {prefix}EXCEPT the East 20 feet.", strict=False)
+        assert len(calls) == 4
+        assert not verify_closure(calls).is_fully_verified()
+        assert "exception not applied:" in (calls[-1].notes or "")
+        assert "the East 20 feet" in (calls[-1].notes or "")
+
+
+def test_strip_span_excludes_interleaved_periods_and_spaces() -> None:
+    from mp_parse.metadata_exceptions import strip_exception_spans
+
+    wording = "EXCEPT the East 20 feet"
+    for suffix in (" .", ". .", ".\u00a0.\u2003"):
+        text = f"Lot A. {wording}{suffix}"
+        ((start, end, strip),) = strip_exception_spans(text)
+        assert text[start:end] == strip["original_text"] == wording

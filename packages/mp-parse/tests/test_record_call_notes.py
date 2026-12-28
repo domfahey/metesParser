@@ -94,3 +94,31 @@ def test_audit_trail_records_excluded_record_call() -> None:
     first, second = audit.call_audits
     assert [d.value for d in first.decisions if d.field == "record_call"] == [record]
     assert not [d for d in second.decisions if d.field == "record_call"]
+
+
+def test_removing_many_record_spans_copies_source_linearly(monkeypatch: pytest.MonkeyPatch) -> None:
+    from mp_parse.source_text import _SourceText
+    from mp_parse.text_boundaries import _remove_spans
+
+    source = _SourceText("É (R) " * 128 + "終")
+    copied = 0
+    original = _SourceText.__getitem__
+
+    def counted(self, key):
+        nonlocal copied
+        value = original(self, key)
+        if isinstance(key, slice):
+            copied += len(value)
+        return value
+
+    monkeypatch.setattr(_SourceText, "__getitem__", counted)
+    result = _remove_spans(source, [(i, i + 3) for i in range(2, len(source), 6)])
+    assert isinstance(result, _SourceText)
+    assert result.wording() == "É " * 128 + "終"
+    assert copied < 10 * len(source)
+
+
+def test_removals_with_trailing_spaces_never_consume_next_word() -> None:
+    from mp_parse.text_boundaries import _remove_spans
+
+    assert _remove_spans("A(R)    (M)B", [(1, 7), (8, 11)]) == "A B"

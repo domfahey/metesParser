@@ -5,8 +5,9 @@ from __future__ import annotations
 import re
 from bisect import bisect_right
 from collections.abc import Iterator
+from itertools import pairwise
 
-from .source_text import _SourceText
+from .source_text import _join, _SourceText
 
 # Sentence-boundary markers where the legal description ends and post-description
 # metadata begins.  The pattern requires ". " before the keyword so that phrases
@@ -248,13 +249,18 @@ def _unmatched_close(text: str, start: int) -> int | None:
 
 
 def _remove_spans(text: str, spans: list[tuple[int, int]]) -> str:
-    """Return ``text`` with ``spans`` replaced by one space each (later spans first)."""
+    """Return ``text`` with ``spans`` replaced by one space each."""
     merged: list[tuple[int, int]] = []
     for s, e in sorted(spans):
         if merged and s <= merged[-1][1]:
             merged[-1] = (merged[-1][0], max(e, merged[-1][1]))
         else:
             merged.append((s, e))
-    for s, e in reversed(merged):
-        text = text[:s].rstrip() + " " + text[e:].lstrip()
-    return text
+    if not merged:
+        return text
+    parts = [text[: merged[0][0]].rstrip()]
+    for (_, end), (start, _) in pairwise(merged):
+        if gap := text[end:start].strip():
+            parts.append(gap)
+    parts.append(text[merged[-1][1] :].lstrip())
+    return _join(" ", parts)

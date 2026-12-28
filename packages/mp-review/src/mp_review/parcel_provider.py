@@ -15,7 +15,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any, cast
 from urllib.parse import urlencode
-from urllib.request import urlopen
+from urllib.request import HTTPRedirectHandler, build_opener
 
 from .overlays import MAX_IMPORT_BYTES, import_overlay
 from .source_handoff import _json_object
@@ -25,6 +25,15 @@ FIELDS = ("OBJECTID", "PAMS_PIN", "PCL_MUN", "PCLBLOCK", "PCLLOT", "PCLQCODE", "
 DISCLAIMER = (
     "Assessment/context evidence only: NJGIN parcels are not survey data or legal boundaries."
 )
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    # Retained evidence identifies the fixed service as the response origin.
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+urlopen = build_opener(_NoRedirect).open
 
 
 def _get(url: str, params: dict[str, Any]) -> bytes:
@@ -89,8 +98,14 @@ def fetch_njgin(
         return cast(dict[str, Any], value)
 
     schema = request(SERVICE, {"f": "json"})
-    names = {f.get("name") for f in schema.get("fields", []) if isinstance(f, dict)}
-    sr = schema.get("extent", {}).get("spatialReference", {})
+    fields = schema.get("fields")
+    extent = schema.get("extent")
+    sr = extent.get("spatialReference") if isinstance(extent, dict) else None
+    if not isinstance(fields, list) or not isinstance(sr, dict):
+        raise ValueError("NJGIN schema changed: missing fields or spatial reference")
+    names = {
+        f.get("name") for f in fields if isinstance(f, dict) and isinstance(f.get("name"), str)
+    }
     wkid = sr.get("latestWkid", sr.get("wkid"))
     if (
         not set(FIELDS) <= names

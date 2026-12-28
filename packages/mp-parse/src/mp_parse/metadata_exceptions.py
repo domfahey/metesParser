@@ -27,9 +27,6 @@ def _is_lot_qualifier_except(text: str, match: re.Match[str]) -> bool:
     if re.search(r"ING$", matched_text, re.IGNORECASE):
         return False
 
-    # Look at the text following the EXCEPT keyword
-    after = text[match.end() :]
-
     # Lot qualifier pattern: "except the [direction] [number] [unit] (of|in|thereof)"
     # Examples:
     #   "except the South 43.65 feet of said Lot"
@@ -37,7 +34,7 @@ def _is_lot_qualifier_except(text: str, match: re.Match[str]) -> bool:
     #   "except the Easterly 25 feet thereof"
     #   "except the Westerly 10.5 feet in even width"
     lot_qualifier_pattern = re.compile(
-        r"^\s+the\s+"
+        r"\s+the\s+"
         r"(?:North|South|East|West)"
         r"(?:erly|wardly)?"
         rf"\s+{LENGTH_NUMBER}"
@@ -46,7 +43,7 @@ def _is_lot_qualifier_except(text: str, match: re.Match[str]) -> bool:
         r"\s+(?:of\b|in\b|thereof\b|deeded\b|taken\b|conveyed\b|dedicated\b|for\b)",
         re.IGNORECASE,
     )
-    return bool(lot_qualifier_pattern.match(after))
+    return bool(lot_qualifier_pattern.match(text, match.end()))
 
 
 # "...must all qualify except in the case of a spouse" (a deed form): a condition, not land
@@ -126,7 +123,8 @@ _UNIT_GROUP = r"(?:feet|ft)"
 # "LESS AND EXCEPT", "SAVE AND EXCEPT", "EXCEPTING AND RESERVING", "EXCEPTING
 # THEREFROM", "excepting thereout and therefrom".
 _STRIP_LEAD = (
-    r"(?:(?:less|save)\s+and\s+|and\s+)?except(?:ing)?"
+    # OCR may join EXCEPT to preceding text. Only the optional prefix needs a boundary.
+    r"(?:\b(?:(?:less|save)\s+)?and\s+)?except(?:ing)?"
     r"(?:\s+and\s+reserving)?(?:\s+(?:thereout\s+and\s+)?therefrom)?"
 )
 # What the strip is taken from: "thereof", "of said lot", "of the above described
@@ -179,7 +177,7 @@ _STRIP_PATTERNS: list[re.Pattern[str]] = [
     ),
     # "Subject to an Easement for Private Road Purposes over the West 30 Feet thereof"
     re.compile(
-        r"subject\s+to\s+(?:an?\s+)?(?P<purpose>[^.]*?)"
+        r"\bsubject\s+to\s+(?:an?\s+)?(?P<purpose>[^.]*?)"
         + r"\s+over\s+(?:the\s+)"
         + _DIRECTION_GROUP
         + r"\s+"
@@ -233,25 +231,26 @@ def _clean_purpose(raw: str | None) -> str | None:
     return cleaned
 
 
-def strip_exception_spans(text: str) -> list[tuple[int, int, _StripException]]:
-    """Return each uniform-width strip with its span, in text order.
-
-    The span covers the strip's wording ("except the East 20 feet deeded for
-    roadway"), not the clause punctuation after it. See ``detect_strip_exceptions``.
-    """
+def _strip_matches(text: str) -> list[tuple[int, int, re.Match[str]]]:
+    """Retain the wording for blocking notes even if the width cannot be represented."""
     if not text:
         return []
 
-    results: list[tuple[int, int, _StripException]] = []
+    results: list[tuple[int, int, re.Match[str]]] = []
 
     for pattern in _STRIP_PATTERNS:
+        # finditer already yields disjoint matches. Only earlier patterns take priority.
+        prior_count = len(results)
+        prior = 0
         for match in pattern.finditer(text):
-            span = (match.start(), match.end())
-            # Avoid duplicate matches from overlapping patterns
-            if any(span[0] < end and start < span[1] for start, end, _ in results):
+            while prior < prior_count and results[prior][1] <= match.start():
+                prior += 1
+            if prior < prior_count and results[prior][0] < match.end():
                 continue
 
-            original = match.group(0).strip().rstrip(".")
+            end = match.end()
+            while end > match.start() and (text[end - 1] == "." or text[end - 1].isspace()):
+                end -= 1
 
             # Guard: a THENCE or quadrant bearing inside the strip's own clause makes
             # it a geometric exception, not a simple strip. A later sentence (the
@@ -271,28 +270,32 @@ def strip_exception_spans(text: str) -> list[tuple[int, int, _StripException]]:
             if _METES_INDICATOR.search(clause):
                 continue
 
-            direction_raw = match.group("dir")
+            results.append((match.start(), end, match))
+
+        results.sort(key=lambda item: item[0])
+    return results
+
+
+def strip_exception_spans(text: str) -> list[tuple[int, int, _StripException]]:
+    """Return each uniform-width strip with its span, in text order.
+
+    The span covers the strip's wording ("except the East 20 feet deeded for
+    roadway"), not the clause punctuation after it. See ``detect_strip_exceptions``.
+    """
+    results = []
+    for start, end, match in _strip_matches(text):
+        try:
             width = parse_number(match.group("width"))
-
-            # Extract purpose -- not all patterns define this named group
-            purpose_raw = None
-            if "purpose" in pattern.groupindex:
-                purpose_raw = match.group("purpose")
-
-            results.append(
-                (
-                    match.start(),
-                    match.start() + len(match.group(0).rstrip(". \t\n\r")),
-                    _StripException(
-                        direction=_normalize_direction(direction_raw),
-                        width_ft=width,
-                        purpose=_clean_purpose(purpose_raw),
-                        original_text=original,
-                    ),
-                )
-            )
-
-    return sorted(results, key=lambda item: item[0])
+        except ValueError:
+            continue
+        strip = _StripException(
+            direction=_normalize_direction(match.group("dir")),
+            width_ft=width,
+            purpose=_clean_purpose(match.groupdict().get("purpose")),
+            original_text=text[start:end],
+        )
+        results.append((start, end, strip))
+    return results
 
 
 def detect_strip_exceptions(text: str) -> list[_StripException]:
@@ -332,24 +335,18 @@ def remove_strip_exceptions(text: str) -> str:
     if not text:
         return ""
 
-    strips = detect_strip_exceptions(text)
-    if not strips:
+    spans = strip_exception_spans(text)
+    if not spans:
         return text
 
-    result = text
-    for strip in strips:
-        original = strip["original_text"]
-        # Remove the matched text.  Also remove leading punctuation/whitespace
-        # (comma, semicolon, period) that attached to the strip.
-        # Build a pattern that matches optional leading punct + the literal text.
-        escaped = re.escape(original)
-        # Allow for trailing period or whitespace that wasn't captured
-        removal_pattern = re.compile(
-            r"[,;\s]*" + escaped + r"[.\s]*",
-            re.IGNORECASE,
-        )
-        result = removal_pattern.sub(" ", result, count=1)
-
-    # Clean up any trailing/leading whitespace artifacts
-    result = re.sub(r"\s{2,}", " ", result).strip()
-    return result
+    parts = []
+    cursor = 0
+    for start, end, _ in spans:
+        while start > cursor and (text[start - 1].isspace() or text[start - 1] in ",;"):
+            start -= 1
+        parts.append(text[cursor:start])
+        cursor = end
+        while cursor < len(text) and (text[cursor].isspace() or text[cursor] == "."):
+            cursor += 1
+    parts.append(text[cursor:])
+    return re.sub(r"\s{2,}", " ", " ".join(parts)).strip()

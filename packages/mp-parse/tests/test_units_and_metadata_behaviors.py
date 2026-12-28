@@ -386,3 +386,16 @@ class TestMetadataExtractionVariants:
         assert len(spans) == 1
         assert spans[0][2]["direction"] == "West"
         assert spans[0][2]["width_ft"] == 30.0
+
+
+def test_oversized_sec_number_does_not_hide_later_section():
+    text = "SEC " + "9" * 5000 + ", SEC 036"
+    assert extract_plss_metadata(text)["section"] == "036"
+
+
+def test_witness_tree_decimal_measurements_preserve_clause_order():
+    from mp_parse.metadata import extract_witness_trees
+
+    first = "a white oak, 14.5 inches diameter, bears N 35° W, 12.25 links distant"
+    second = "a black walnut bears S 15° W, .75 feet"
+    assert extract_witness_trees(f"{first}. {second}.") == [first, second]

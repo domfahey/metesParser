@@ -227,7 +227,7 @@ def _opening_after(text: str, start: int, end: int | None = None) -> int | None:
                 (
                     m
                     for m in _BEGINNING_PATTERN.finditer(text, start, end)
-                    if not _REACHED_BEFORE.search(text, max(0, m.start() - 40), m.start())
+                    if not _reached_before(text, m.start())
                 ),
                 None,
             ),
@@ -436,18 +436,36 @@ def _label_key(label: str) -> str:
 
 
 # A point of beginning reached ("to the point of beginning at ..."), not an opening.
+_REACHED_MODIFIER = re.compile(r"a|the|said|aforesaid|original|true|initial", re.IGNORECASE)
 _REACHED_BEFORE = re.compile(
-    r"\b(?:to|being)\s+(?:(?:a|the|said|aforesaid|original|true|initial)\s+)*$", re.IGNORECASE
+    rf"\b(?:to|being)\s+(?:(?:{_REACHED_MODIFIER.pattern})\s+)*$", re.IGNORECASE
 )
+
+
+def _reached_before(text: str, end: int) -> bool:
+    """Look back through just the possible modifiers, including OCR spacing."""
+    pos = end
+    while pos and text[pos - 1].isspace():
+        while pos and text[pos - 1].isspace():
+            pos -= 1
+        stop = pos
+        while pos and text[pos - 1].isalpha():
+            pos -= 1
+        if not _REACHED_MODIFIER.fullmatch(text, pos, stop):
+            break
+    return _REACHED_BEFORE.search(text, pos, end) is not None
 
 
 def _beginning_starts(text: str) -> list[re.Match[str]]:
     """Keep POB openings; exclude references reached 'to' or 'being' the POB."""
-    return [
-        match
-        for match in _BEGINNING_PATTERN.finditer(text)
-        if not _REACHED_BEFORE.search(text[: match.start()])
-    ]
+    openings = []
+    previous_end = 0
+    for match in _BEGINNING_PATTERN.finditer(text):
+        # A reaching phrase cannot span another "BEGINNING at/in".
+        if not _REACHED_BEFORE.search(text, previous_end, match.start()):
+            openings.append(match)
+        previous_end = match.end()
+    return openings
 
 
 _THENCE_WORD = re.compile(r"\bTHENCE\b", re.IGNORECASE)

@@ -488,6 +488,7 @@ class _Validator:
                     uncertainty_id=uncertainty.id,
                 )
         chunks = []
+        cursor, line = 0, 1
         valid_spans = transcript is not None
         for span in candidate.spans:
             page = pages.get(span.page_id)
@@ -512,10 +513,11 @@ class _Validator:
                 )
                 valid_spans = False
                 continue
-            try:
-                transcript[: span.start_byte].decode("utf-8")
-                transcript[: span.end_byte].decode("utf-8")
-            except UnicodeDecodeError:
+            # The transcript already decoded, so only continuation bytes split characters.
+            if any(
+                offset < len(transcript) and transcript[offset] & 0xC0 == 0x80
+                for offset in (span.start_byte, span.end_byte)
+            ):
                 self.finding(
                     "span_character_boundary",
                     "Offsets must lie on UTF-8 character boundaries.",
@@ -525,8 +527,10 @@ class _Validator:
                 )
                 valid_spans = False
                 continue
-            start_line = transcript.count(b"\n", 0, span.start_byte) + 1
-            end_line = transcript.count(b"\n", 0, span.end_byte - 1) + 1
+            # Spans are ordered and disjoint. A final LF belongs to the line it ends.
+            start_line = line + transcript.count(b"\n", cursor, span.start_byte)
+            end_line = start_line + transcript.count(b"\n", span.start_byte, span.end_byte - 1)
+            cursor, line = span.end_byte - 1, end_line
             if (span.start_line, span.end_line) != (start_line, end_line):
                 self.finding(
                     "span_line_mismatch",
@@ -549,10 +553,10 @@ class _Validator:
                 valid_spans = False
             chunks.append(transcript[span.start_byte : span.end_byte])
         if valid_spans and selected is not None:
-            reconstructed = chunks[0]
+            parts = [chunks[0]]
             for separator, chunk in zip(candidate.separators, chunks[1:], strict=True):
-                reconstructed += separator.encode("utf-8") + chunk
-            if reconstructed != selected:
+                parts.extend((separator.encode("utf-8"), chunk))
+            if b"".join(parts) != selected:
                 self.finding(
                     "selected_bytes_mismatch",
                     "Selected text must equal ordered transcript spans and explicit separators byte for byte.",

@@ -422,3 +422,29 @@ def test_aliquot_fraction_is_not_an_initial_course(prefix: str, is_course: bool)
     from mp_parse.calls import _is_initial_course_prefix
 
     assert _is_initial_course_prefix(prefix) is is_course
+
+
+@pytest.mark.parametrize("gap", [" ", "   ", "\t   ", " " * 80])
+@pytest.mark.parametrize("fraction", ["1/2", "1⁄2", "½"])
+def test_decimal_followed_by_fraction_never_yields_fragment(gap, fraction):
+    for unit in (" feet", "′"):
+        assert read_course_length(f"10.5{gap}{fraction}{unit}").value == 0
+        assert read_course_length(f"10{gap}{fraction}{unit}").value == 10.5
+
+
+@pytest.mark.parametrize(
+    "number", ["9" * 400, "9" * 400 + "/2", "9" * 400 + "½", "9" * 400 + ",50"]
+)
+def test_overflowing_lengths_are_invalid_numbers(number):
+    with pytest.raises(ValueError):
+        parse_number(number)
+
+
+def test_overflowing_fraction_retains_course_numbers_in_recovery():
+    text = f"Thence N 45° E {'9' * 400}/2 feet; thence due south 10 feet."
+    with pytest.raises(ValueError, match="Malformed course 1"):
+        extract_calls(text)
+    skipped = []
+    calls, _ = extract_calls(text, strict=False, skipped_courses=skipped)
+    assert [record.course for record in skipped] == [1]
+    assert [(call.course, call.distance_ft) for call in calls] == [(2, 10)]

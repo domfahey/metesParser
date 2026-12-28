@@ -55,7 +55,11 @@ def extract_plss_metadata(text: str) -> dict[str, str | None]:
         keyword = section_match.group(1)
         sec_num = section_match.group(2)
         if keyword != "SECTION":
-            if not (1 <= int(sec_num) <= 36):
+            try:
+                number = int(sec_num)
+            except ValueError:  # Exceeds Python's integer conversion limit.
+                continue
+            if not 1 <= number <= 36:
                 continue
             if _PLSS_SEC_LENGTH_FOLLOW.match(text_upper, section_match.end()):
                 continue
@@ -149,7 +153,7 @@ def extract_witness_trees(text: str) -> list[str]:
     """
     trees: list[str] = []
 
-    for clause in re.split(r"[;.]", text):
+    for clause in re.split(r";|\.(?!\d)", text):
         species = _WITNESS_TREE_SPECIES.search(clause)
         if species is None:
             continue
