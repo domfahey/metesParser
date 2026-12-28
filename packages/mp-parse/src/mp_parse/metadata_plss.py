@@ -153,7 +153,7 @@ def extract_witness_trees(text: str) -> list[str]:
     """
     trees: list[str] = []
 
-    for clause in re.split(r"[;.]", text):
+    for clause in re.split(r";|\.(?!\d)", text):
         species = _WITNESS_TREE_SPECIES.search(clause)
         if species is None:
             continue
