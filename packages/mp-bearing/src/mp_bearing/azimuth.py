@@ -287,16 +287,16 @@ def azimuth_to_quadrant(azimuth: float) -> str:
     degrees = int(angle)
     remainder = (angle - degrees) * 60
     minutes = int(remainder)
-    seconds = (remainder - minutes) * 60
+    seconds = round((remainder - minutes) * 60, 1)
 
-    if seconds >= 59.95:
+    if seconds >= 60:
         seconds = 0.0
         minutes += 1
         if minutes >= 60:
             minutes = 0
             degrees += 1
 
-    if seconds < 0.5:
+    if seconds == 0:
         return f"{cardinal1} {degrees}\u00b0{minutes:02d}' {cardinal2}"
     else:
         return f"{cardinal1} {degrees}\u00b0{minutes:02d}'{seconds:04.1f}\" {cardinal2}"
