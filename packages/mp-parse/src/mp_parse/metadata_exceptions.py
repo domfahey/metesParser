@@ -27,9 +27,6 @@ def _is_lot_qualifier_except(text: str, match: re.Match[str]) -> bool:
     if re.search(r"ING$", matched_text, re.IGNORECASE):
         return False
 
-    # Look at the text following the EXCEPT keyword
-    after = text[match.end() :]
-
     # Lot qualifier pattern: "except the [direction] [number] [unit] (of|in|thereof)"
     # Examples:
     #   "except the South 43.65 feet of said Lot"
@@ -37,7 +34,7 @@ def _is_lot_qualifier_except(text: str, match: re.Match[str]) -> bool:
     #   "except the Easterly 25 feet thereof"
     #   "except the Westerly 10.5 feet in even width"
     lot_qualifier_pattern = re.compile(
-        r"^\s+the\s+"
+        r"\s+the\s+"
         r"(?:North|South|East|West)"
         r"(?:erly|wardly)?"
         rf"\s+{LENGTH_NUMBER}"
@@ -46,7 +43,7 @@ def _is_lot_qualifier_except(text: str, match: re.Match[str]) -> bool:
         r"\s+(?:of\b|in\b|thereof\b|deeded\b|taken\b|conveyed\b|dedicated\b|for\b)",
         re.IGNORECASE,
     )
-    return bool(lot_qualifier_pattern.match(after))
+    return bool(lot_qualifier_pattern.match(text, match.end()))
 
 
 # "...must all qualify except in the case of a spouse" (a deed form): a condition, not land

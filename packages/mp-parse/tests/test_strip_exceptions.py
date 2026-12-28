@@ -375,3 +375,20 @@ def test_strip_removal_preserves_quadrant_traverses() -> None:
     for bearing in ("North 45° East", "S 45.5° W", "N 45 degrees E"):
         text = f"EXCEPT the East 10 feet, {bearing} 100 feet."
         assert remove_strip_exceptions(text) == text
+
+
+def test_exception_splitting_copies_only_linear_text() -> None:
+    from mp_parse.metadata import split_exception_clauses
+
+    class MeteredText(str):
+        copied = 0
+
+        def __getitem__(self, key):
+            value = super().__getitem__(key)
+            if isinstance(key, slice):
+                self.copied += len(value)
+            return value
+
+    text = MeteredText("Main. " + "EXCEPT Lot 1. " * 256)
+    assert len(split_exception_clauses(text)) == 257
+    assert text.copied <= 2 * len(text)
