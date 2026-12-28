@@ -16,6 +16,7 @@ from .units import (
     LENGTH_UNIT,
     NUMERIC_DASHES,
     UNIT_TOKEN,
+    VULGAR_FRACTIONS,
     is_foot_mark,
     normalize_unit_token,
     parse_number,
@@ -479,6 +480,7 @@ _SPACED_MINUS_LENGTH_BEFORE = re.compile(
     r")\.?)$",
     re.IGNORECASE,
 )
+_FRACTION_START = re.compile(rf"[{VULGAR_FRACTIONS}]|\d+[/⁄]")
 _PARTIAL_LENGTH_PREFIX = re.compile(rf"\d\s*[{re.escape(NUMERIC_DASHES)}/⁄]\s*$")
 _ATTACHED_LENGTH_LEAD = re.compile(r"\b(?:distance|length)\s+of$", re.IGNORECASE)
 _ATTACHED_BEARING = re.compile(
@@ -491,6 +493,13 @@ def _is_malformed_length_prefix(text: str, start: int) -> bool:
     """Reject fragments of malformed ranges, fractions, negatives, and exponents."""
     if start <= 0:
         return False
+    # Fixed-width number guards cannot see a preceding decimal across a long gap.
+    if text[start - 1].isspace() and _FRACTION_START.match(text, start):
+        previous = start - 1
+        while previous >= 0 and text[previous].isspace():
+            previous -= 1
+        if previous >= 0 and text[previous].isdecimal():
+            return True
     prefix_start = max(0, start - 32)
     if text[start - 1].isalpha() and not (
         _ATTACHED_LENGTH_LEAD.search(text, prefix_start, start)

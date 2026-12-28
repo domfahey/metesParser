@@ -422,3 +422,11 @@ def test_aliquot_fraction_is_not_an_initial_course(prefix: str, is_course: bool)
     from mp_parse.calls import _is_initial_course_prefix
 
     assert _is_initial_course_prefix(prefix) is is_course
+
+
+@pytest.mark.parametrize("gap", [" ", "   ", "\t   ", " " * 80])
+@pytest.mark.parametrize("fraction", ["1/2", "1⁄2", "½"])
+def test_decimal_followed_by_fraction_never_yields_fragment(gap, fraction):
+    for unit in (" feet", "′"):
+        assert read_course_length(f"10.5{gap}{fraction}{unit}").value == 0
+        assert read_course_length(f"10{gap}{fraction}{unit}").value == 10.5
