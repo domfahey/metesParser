@@ -479,3 +479,13 @@ def test_area_separator_does_not_backtrack_across_padding() -> None:
     for separator in (" ", ", ", " and ", " , and "):
         result = extract_area_statement("Containing 2 acres" + separator + "1 rood")
         assert result and result["value_sq_ft"] == 98010
+
+
+@pytest.mark.parametrize("fragment", ["1/0", "1⁄00", "3 1/0", "1 / 0"])
+def test_area_never_reports_a_partial_sum_for_zero_denominators(fragment: str) -> None:
+    from mp_parse.metadata import extract_area_statement
+
+    text = f"Containing 2 acres and {fragment} perches"
+    assert extract_area_statement(text) is None
+    invalid = extract_area_statement(text + "; containing -2 acres")
+    assert invalid and invalid["value_sq_ft"] < 0

@@ -43,7 +43,9 @@ _AREA_COMPONENT = re.compile(
 # "2 acres and 50 feet": a further joined value that is not a read area unit. The
 # area is then unavailable, never reported without it.
 _UNREAD_AREA_COMPONENT = re.compile(
-    rf"\s*(?:,\s*)?and\s+(?:[-\u2212][ \t]*)?(?:{LENGTH_NUMBER}|(?:\d+(?:\.\d+)?|\.\d+)[eE][+\-\u2212]?\d+)\s*[a-z]",
+    rf"\s*(?:,\s*)?and\s+(?:[-\u2212][ \t]*)?(?:{LENGTH_NUMBER}|"
+    r"(?:\d+(?:\.\d+)?|\.\d+)[eE][+\-\u2212]?\d+|"
+    r"(?:\d+(?:\s+|\s*-\s*))?\d+\s*[/\u2044]\s*\d+)\s*[a-z]",
     re.IGNORECASE,
 )
 _SPACED_MINUS_TRIGGER = re.compile(
