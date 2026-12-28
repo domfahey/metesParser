@@ -261,3 +261,13 @@ class TestNormalizeLegalDescriptionIntegration:
     )
     def test_assessor_expansion_through_full_pipeline(self, raw: str, expected: str) -> None:
         assert normalize_legal_description(raw) == expected
+
+
+def test_repeated_dotted_minute_tokens_have_bounded_cost():
+    from time import process_time
+
+    text = ("thence N 1" + "m.1" * 16 + "X; ") * 48
+    start = process_time()
+    expand_assessor_abbreviations(text)
+    assert process_time() - start < 0.5
+    assert "due North" not in expand_assessor_abbreviations("thence N 1m.1 E")
