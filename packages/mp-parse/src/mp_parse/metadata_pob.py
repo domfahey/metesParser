@@ -134,9 +134,9 @@ def extract_basis_of_bearing(text: str) -> str | None:
         Basis of bearing string or None if not found
     """
     patterns = [
-        (r"basis\s+of\s+bearings?\s*:\s*(.+?)(?:\.|$)", re.IGNORECASE),
-        (r"bearings?\s+(?:are\s+)?based\s+on\s+(.+?)(?:\.|$)", re.IGNORECASE),
-        (r"bearings?\s+referenced\s+to\s+(.+?)(?:\.|$)", re.IGNORECASE),
+        (r"basis\s+of\s+bearings?\s*:\s*(.+?)(?:\.(?!\d)|$)", re.IGNORECASE),
+        (r"bearings?\s+(?:are\s+)?based\s+on\s+(.+?)(?:\.(?!\d)|$)", re.IGNORECASE),
+        (r"bearings?\s+referenced\s+to\s+(.+?)(?:\.(?!\d)|$)", re.IGNORECASE),
         (
             r"bearings?\s+(?:herein\s+)?are\s+(magnetic|assumed|true\s+north|grid\s+north)(?:\b.*?)(?:\.|$)",
             re.IGNORECASE,

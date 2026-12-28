@@ -561,3 +561,13 @@ def test_pob_keeps_abbreviations_before_the_corner() -> None:
     assert extract_pob(f"BEGINNING at {corner}; THENCE north") == corner
     assert extract_pob("POB at Lot B. Subject to easements.") == "Lot B"
     assert extract_pob("BEGINNING at a pin on Main St. THENCE north") == "a pin on Main St."
+
+
+@pytest.mark.parametrize(
+    "prefix", ["Basis of bearings:", "Bearings based on", "Bearing referenced to"]
+)
+def test_basis_retains_decimal_bearings(prefix: str) -> None:
+    from mp_parse.metadata import extract_basis_of_bearing
+
+    basis = "the line N 12.75° E between pins 1 and 2"
+    assert extract_basis_of_bearing(f"{prefix} {basis}. Other text.") == basis
