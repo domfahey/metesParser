@@ -5,6 +5,7 @@ import json
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
@@ -91,13 +92,17 @@ def generate_ground_truth(pdf_path: Path, processor: PDFProcessor) -> dict[str, 
         },
     )
 
-    # Extract text
-    print("Step 1/5: Extracting raw text from PDF...")
-    raw_text = processor.extract_text_from_pdf(str(pdf_path))
-
-    # Extract legal description
-    print("Step 2/5: Extracting legal description...")
-    legal_desc_text = processor.extract_legal_description(str(pdf_path))
+    print("Steps 1–2/5: Extracting raw text and legal description from PDF...")
+    if hasattr(processor, "pop_audit_stage_records"):
+        legal_desc_text = processor.extract_legal_description(str(pdf_path), audit=True)
+        stages = processor.pop_audit_stage_records()
+        raw_text = next(
+            stage.response for stage in stages if stage.stage == "extract_text_from_pdf"
+        )
+    else:
+        # Legacy processors supply the two stages independently.
+        raw_text = processor.extract_text_from_pdf(str(pdf_path))
+        legal_desc_text = processor.extract_legal_description(str(pdf_path))
 
     # Normalize
     print("Step 3/5: Normalizing text...")
@@ -151,26 +156,7 @@ def generate_ground_truth(pdf_path: Path, processor: PDFProcessor) -> dict[str, 
         )
         print(f"  ✓ Area: {area_text}")
 
-    # Convert calls to dict
-    expected_calls = []
-    for call in calls:
-        expected_calls.append(
-            {
-                "course": call.course,
-                "direction_text": call.direction_text,
-                "bearing_quadrant": call.bearing_quadrant,
-                "bearing_azimuth_deg_from_north": call.bearing_azimuth_deg_from_north,
-                "distance_ft": call.distance_ft,
-                "curve_dir": call.curve_dir,
-                "radius_ft": call.radius_ft,
-                "delta_deg": call.delta_deg,
-                "arc_length_ft": call.arc_length_ft,
-                "along": call.along,
-                "to": call.to,
-                "monument_type": call.monument_type,
-                "notes": call.notes,
-            }
-        )
+    expected_calls = [call.model_dump(mode="json") for call in calls]
 
     # Build ground truth
     ground_truth = {
@@ -219,9 +205,16 @@ def main() -> None:
                 processor = PDFProcessor(skip_llm_normalize=False)
             ground_truth = generate_ground_truth(pdf_path, processor)
 
-            # Write JSON
-            with open(output_path, "w", encoding="utf-8") as f:
-                json.dump(ground_truth, f, indent=2, ensure_ascii=False)
+            # Publish only complete JSON and never replace a concurrent review.
+            with TemporaryDirectory(dir=sample_deeds_dir) as staging:
+                staged = Path(staging) / "ground_truth.json"
+                with staged.open("w", encoding="utf-8") as f:
+                    json.dump(ground_truth, f, indent=2, ensure_ascii=False)
+                try:
+                    output_path.hardlink_to(staged)
+                except FileExistsError:
+                    print(f"Skipping {pdf_path.name} (ground truth already exists)")
+                    continue
 
             print(f"  ✅ Saved to: {output_path.name}")
 

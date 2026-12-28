@@ -73,3 +73,49 @@ def test_backfill_skips_deed_missing_distance(
     assert len(manifests) == 1
     assert "-good-" in manifests[0]
     assert "-bad-" not in manifests[0]
+
+
+@pytest.mark.parametrize("bad_calls", [[{}], [None], {}, "", False, None])
+def test_backfill_isolates_malformed_courses(
+    backfill_mod, tmp_path, monkeypatch, capsys, bad_calls
+) -> None:
+    monkeypatch.setattr(backfill_mod, "SAMPLE_DEEDS_DIR", tmp_path)
+    for name, calls in (("bad", bad_calls), ("valid", [])):
+        (tmp_path / f"{name}.ground_truth.json").write_text(json.dumps({"expected_calls": calls}))
+    assert backfill_mod.backfill(tmp_path / "runs") == 1
+    assert "NOT BACKFILLABLE: bad.pdf" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("payload", [b"{", b"\xff", b"[]", b"[" * 2000 + b"]" * 2000])
+def test_backfill_skips_invalid_documents(
+    backfill_mod, tmp_path, monkeypatch, capsys, payload
+) -> None:
+    monkeypatch.setattr(backfill_mod, "SAMPLE_DEEDS_DIR", tmp_path)
+    (tmp_path / "bad.ground_truth.json").write_bytes(payload)
+    (tmp_path / "valid.ground_truth.json").write_text('{"expected_calls":[]}')
+    assert backfill_mod.backfill(tmp_path / "runs") == 1
+    assert "NOT BACKFILLABLE: bad.pdf" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("area", [-1, True, pytest.param(10**400, id="overflow")])
+def test_backfill_skips_invalid_stated_area(
+    backfill_mod, tmp_path, monkeypatch, capsys, area
+) -> None:
+    monkeypatch.setattr(backfill_mod, "SAMPLE_DEEDS_DIR", tmp_path)
+    bad = {"expected_calls": [CALL_WITH_DISTANCE], "stated_area_sq_ft": area}
+    (tmp_path / "bad.ground_truth.json").write_text(json.dumps(bad))
+    (tmp_path / "valid.ground_truth.json").write_text('{"expected_calls":[]}')
+    assert backfill_mod.backfill(tmp_path / "runs") == 1
+    assert "NOT BACKFILLABLE: bad.pdf" in capsys.readouterr().out
+
+
+def test_backfill_preserves_embedded_ground_truth_suffix(
+    backfill_mod, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(backfill_mod, "SAMPLE_DEEDS_DIR", tmp_path)
+    source = "地籍.ground_truth.json.copy"
+    (tmp_path / f"{source}.ground_truth.json").write_text('{"expected_calls":[]}')
+    runs = tmp_path / "runs"
+    assert backfill_mod.backfill(runs) == 1
+    manifest = json.loads(next(runs.glob("*.json")).read_text())
+    assert manifest["source_pdf"] == f"{source}.pdf"

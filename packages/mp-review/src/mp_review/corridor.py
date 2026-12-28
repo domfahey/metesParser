@@ -139,7 +139,8 @@ def replay_corridor(directory: Path | str) -> CorridorResult:
             if (
                 expected is None
                 or _sha(data) != expected
-                or _payload(data) != model.model_dump(mode="json")
+                # Python container equality treats false as 0 and true as 1.
+                or _json(_payload(data)) != _json(model.model_dump(mode="json"))
             ):
                 raise ValueError("Corridor prepared plot differs from fresh geometry")
     if manifest.boundary_html_sha256 is not None:

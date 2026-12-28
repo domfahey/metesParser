@@ -70,10 +70,7 @@ def delta_uncertainty_rad(
         if delta_deg is None:
             return STATED_ANGLE_HALF_UNIT_RAD
         return angle_half_unit_rad(delta_deg)
-    return (
-        STATED_LENGTH_HALF_UNIT_FT / radius_ft
-        + abs(arc_length_ft) * STATED_LENGTH_HALF_UNIT_FT / radius_ft**2
-    )
+    return (STATED_LENGTH_HALF_UNIT_FT / radius_ft) * (1 + abs(arc_length_ft) / radius_ft)
 
 
 def bearing_difference_uncertainty_rad(*angles_deg: float) -> float:
@@ -148,6 +145,23 @@ def tangent_chord_deflection(tangent_az: float, chord_az: float, curve_dir: str)
     return -deflection if curve_dir == "left" else deflection
 
 
+def arc_sweep_rad(arc_length_ft: float, radius_ft: float) -> float:
+    """Preserve the full-circle boundary across multiplication and division."""
+    circumference = math.tau * radius_ft
+    if arc_length_ft == circumference:
+        return math.tau
+    sweep = arc_length_ft / radius_ft
+    if arc_length_ft > circumference and sweep == math.tau:
+        return math.nextafter(math.tau, math.inf)
+    return sweep
+
+
+def _middle_ordinate(radius: float, delta_rad: float) -> float:
+    # The half-angle identity retains the offset even when cos(delta/2) rounds to 1.
+    sine = math.sin(delta_rad / 4)
+    return radius * sine * (2 * sine)
+
+
 def calculate_curve_properties(
     radius_ft: float,
     *,
@@ -195,7 +209,7 @@ def calculate_curve_properties(
         arc = radius_ft * delta_rad
         chord = 2 * radius_ft * math.sin(delta_rad / 2)
     elif arc_length_ft is not None:
-        delta_rad = arc_length_ft / radius_ft
+        delta_rad = arc_sweep_rad(arc_length_ft, radius_ft)
         delta_deg = math.degrees(delta_rad)
 
         if delta_deg > 360:
@@ -209,14 +223,14 @@ def calculate_curve_properties(
     else:
         raise ValueError("Must provide either delta_deg or arc_length_ft")
 
+    middle_ordinate_ft = _middle_ordinate(radius_ft, delta_rad)
     cos_half = math.cos(delta_rad / 2)
     if abs(cos_half) < 1e-10:
         tangent_length_ft = float("inf")
         external_distance_ft = float("inf")
     else:
         tangent_length_ft = radius_ft * math.tan(delta_rad / 2)
-        external_distance_ft = radius_ft * (1.0 / cos_half - 1.0)
-    middle_ordinate_ft = radius_ft * (1.0 - math.cos(delta_rad / 2))
+        external_distance_ft = middle_ordinate_ft / cos_half
 
     return {
         "radius_ft": radius_ft,
@@ -371,7 +385,7 @@ def calculate_missing_curve_elements(
     if radius_ft is not None and delta_deg is not None:
         pass
     elif radius_ft is not None and arc_length_ft is not None:
-        delta_deg = math.degrees(arc_length_ft / radius_ft)
+        delta_deg = math.degrees(arc_sweep_rad(arc_length_ft, radius_ft))
         if not (0.0 < delta_deg <= 360.0):
             raise ValueError(
                 f"Computed delta angle {delta_deg:.2f}° exceeds 360° "
@@ -421,14 +435,14 @@ def calculate_missing_curve_elements(
         arc_length_ft = radius_ft * delta_rad  # type: ignore[operator]
     if chord_length_ft is None:
         chord_length_ft = 2 * radius_ft * math.sin(delta_rad / 2)  # type: ignore[operator]
+    middle_ordinate_ft = _middle_ordinate(radius_ft, delta_rad)  # type: ignore[arg-type]
     cos_half = math.cos(delta_rad / 2)
     if abs(cos_half) < 1e-10:
         tangent_length_ft = float("inf")
         external_distance_ft = float("inf")
     else:
         tangent_length_ft = radius_ft * math.tan(delta_rad / 2)  # type: ignore[operator]
-        external_distance_ft = radius_ft * (1.0 / cos_half - 1.0)  # type: ignore[operator]
-    middle_ordinate_ft = radius_ft * (1.0 - math.cos(delta_rad / 2))  # type: ignore[operator]
+        external_distance_ft = middle_ordinate_ft / cos_half
 
     return {
         "radius_ft": radius_ft,  # type: ignore[dict-item]

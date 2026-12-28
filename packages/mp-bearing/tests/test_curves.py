@@ -263,3 +263,26 @@ def test_curve_rounding_uncertainties_tolerances_and_deflection() -> None:
     assert tangent_chord_deflection(350.0, 10.0, "right") == pytest.approx(20.0)
     assert tangent_chord_deflection(350.0, 10.0, "left") == pytest.approx(-20.0)
     assert tangent_chord_deflection(10.0, 350.0, "left") == pytest.approx(20.0)
+
+
+@pytest.mark.parametrize("solver", [calculate_curve_properties, calculate_missing_curve_elements])
+def test_shallow_arc_offsets_do_not_round_to_zero(solver) -> None:
+    result = solver(radius_ft=1e12, arc_length_ft=10000)
+    # Both offsets approach R * theta**2 / 8 as theta approaches zero.
+    assert result["middle_ordinate_ft"] == pytest.approx(1.25e-5, rel=1e-12)
+    assert result["external_distance_ft"] == pytest.approx(1.25e-5, rel=1e-12)
+
+
+@pytest.mark.parametrize("solver", [calculate_curve_properties, calculate_missing_curve_elements])
+@pytest.mark.parametrize("radius", [13.0, 19.0, 100.0])
+def test_full_circle_round_trip_respects_circumference_boundary(solver, radius):
+    arc = solver(radius_ft=radius, delta_deg=360)["arc_length_ft"]
+    assert solver(radius_ft=radius, arc_length_ft=arc)["delta_deg"] == 360
+    with pytest.raises(ValueError, match="exceeds 360"):
+        solver(radius_ft=radius, arc_length_ft=math.nextafter(arc, math.inf))
+
+
+@pytest.mark.parametrize("radius", [1e-200, 1e160])
+def test_sweep_uncertainty_avoids_squaring_extreme_radii(radius):
+    uncertainty = delta_uncertainty_rad(arc_length_ft=radius, radius_ft=radius)
+    assert math.isclose(uncertainty, 2 * STATED_LENGTH_HALF_UNIT_FT / radius)

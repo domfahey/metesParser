@@ -148,3 +148,64 @@ def test_unrepresentable_short_step_stays_unresolved():
     assert len(geometry.primitives) == 1
     assert "precision" in geometry.unresolved[0].reason
     assert geometry.misclosure_ft is None
+
+
+def shallow_arc() -> PlotRequest:
+    return PlotRequest(
+        title="Shallow arc",
+        calls=(
+            PlotCall(
+                id="arc",
+                call=DeedCall(
+                    course=1,
+                    direction_text="right arc",
+                    distance_ft=10000,
+                    bearing_azimuth_deg_from_north=0,
+                    curve_dir="right",
+                    radius_ft=1e12,
+                    delta_deg=math.degrees(1e-8),
+                ),
+            ),
+        ),
+    )
+
+
+def test_shallow_segment_retains_area_in_plot_and_traverse():
+    from mp_models import Point
+    from mp_verify.closure_metrics import calculate_area
+
+    request = shallow_arc()
+    geometry = prepare_plot(request).geometry
+    arc = geometry.primitives[0]
+    points = [Point(x=x, y=y) for x, y in (arc.start, arc.end)]
+    # Segment area tends to arc length squared times sweep in radians / 12.
+    expected = pytest.approx(1 / 12, rel=1e-12)
+    assert geometry.area_sq_ft == expected
+    assert calculate_area(points, calls=[request.calls[0].call]) == expected
+
+
+def test_shallow_arc_samples_preserve_curvature_and_endpoints():
+    from mp_verify.plot import arc_point
+
+    arc = prepare_plot(shallow_arc()).geometry.primitives[0]
+    assert arc_point(arc, 0.5) == pytest.approx((1.25e-5, 5000), abs=1e-12)
+    assert arc_point(arc, 0) == arc.start
+    assert arc_point(arc, 1) == arc.end
+
+
+@pytest.mark.parametrize("radius", [13.0, 19.0])
+def test_full_circle_arc_length_has_valid_traverse_sweep(radius):
+    from mp_verify.tangents import curve_sweep
+
+    call = DeedCall(
+        course=1,
+        direction_text="right arc",
+        distance_ft=radius * math.tau,
+        bearing_azimuth_deg_from_north=0,
+        curve_dir="right",
+        radius_ft=radius,
+        arc_length_ft=radius * math.tau,
+    )
+    assert curve_sweep(call) == 360
+    too_long = math.nextafter(radius * math.tau, math.inf)
+    assert curve_sweep(call.model_copy(update={"arc_length_ft": too_long})) is None

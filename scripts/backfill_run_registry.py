@@ -40,8 +40,12 @@ DEFAULT_RUNS_DIR = Path(__file__).parent.parent / "output" / "runs"
 
 def _build_calls(expected_calls: list[dict[str, Any]]) -> list[DeedCall]:
     """Build DeedCall objects from ground truth expected_calls."""
+    if not isinstance(expected_calls, list):
+        raise ValueError("expected_calls must be a list")
     calls: list[DeedCall] = []
     for raw in expected_calls:
+        if not isinstance(raw, dict) or "course" not in raw:
+            raise ValueError("each expected call must be an object with a course")
         calls.append(
             DeedCall(
                 course=raw["course"],
@@ -59,6 +63,7 @@ def _build_calls(expected_calls: list[dict[str, Any]]) -> list[DeedCall]:
                 non_tangent=raw.get("non_tangent", False),
                 radial_bearing=raw.get("radial_bearing"),
                 is_indefinite=raw.get("is_indefinite", False),
+                quality=raw.get("quality"),
                 notes=raw.get("notes"),
                 curve_dir=raw.get("curve_dir"),
                 radius_ft=raw.get("radius_ft"),
@@ -97,14 +102,25 @@ def backfill(runs_dir: Path, *, dry_run: bool = False) -> int:
     base_time = datetime.now(UTC)
 
     for idx, gt_file in enumerate(gt_files):
-        data = json.loads(gt_file.read_text(encoding="utf-8"))
-        expected_calls = data.get("expected_calls", [])
-        stated_area_sq_ft = data.get("stated_area_sq_ft")
-
         # Derive PDF filename from ground truth filename
-        pdf_name = gt_file.name.replace(".ground_truth.json", ".pdf")
+        pdf_name = gt_file.name.removesuffix(".ground_truth.json") + ".pdf"
 
-        if not expected_calls:
+        try:
+            data = json.loads(gt_file.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("ground truth must be a JSON object")
+            stated_area_sq_ft = data.get("stated_area_sq_ft")
+            calls = _build_calls(data.get("expected_calls", []))
+            if calls:
+                closure_result = ClosureChecker.verify_closure(
+                    calls,
+                    stated_area_sq_ft=stated_area_sq_ft if stated_area_sq_ft is not None else 0.0,
+                )
+        except (ValueError, RecursionError, OverflowError) as exc:
+            reason = " ".join(str(exc).split())
+            print(f"  NOT BACKFILLABLE: {pdf_name} — {reason}; no run entry written")
+            continue
+        if not calls:
             # 0-call deeds (e.g., missing Schedule C) still get a manifest
             # so comparisons don't produce false regressions
             manifest = RunManifest(
@@ -127,17 +143,6 @@ def backfill(runs_dir: Path, *, dry_run: bool = False) -> int:
                 parser_version=metesparser.__version__,
             )
         else:
-            try:
-                calls = _build_calls(expected_calls)
-            except ValueError as exc:
-                reason = " ".join(str(exc).split())
-                print(f"  NOT BACKFILLABLE: {pdf_name} — {reason}; no run entry written")
-                continue
-            closure_result = ClosureChecker.verify_closure(
-                calls,
-                stated_area_sq_ft=stated_area_sq_ft if stated_area_sq_ft is not None else 0.0,
-            )
-
             manifest = RunManifest(
                 run_id=str(uuid.uuid4()),
                 timestamp_utc=base_time + timedelta(seconds=idx),

@@ -30,18 +30,16 @@ _LineDerivatives = tuple[float, float, float, float]
 
 def _ranks(values: list[float]) -> list[int]:
     """Dense descending ranks; floating-equivalent projections keep equal evidence tied."""
-    groups: list[float] = []
-    for value in sorted(values, reverse=True):
-        if not groups or not math.isclose(value, groups[-1], rel_tol=1e-10, abs_tol=1e-12):
-            groups.append(value)
-    return [
-        next(
-            i
-            for i, group in enumerate(groups, 1)
-            if math.isclose(value, group, rel_tol=1e-10, abs_tol=1e-12)
-        )
-        for value in values
-    ]
+    ranks = [0] * len(values)
+    leader = None
+    rank = 0
+    for index in sorted(range(len(values)), key=values.__getitem__, reverse=True):
+        value = values[index]
+        if leader is None or not math.isclose(value, leader, rel_tol=1e-10, abs_tol=1e-12):
+            leader = value
+            rank += 1
+        ranks[index] = rank
+    return ranks
 
 
 def _curve_evidence(call: DeedCall) -> bool:

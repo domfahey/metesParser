@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from itertools import pairwise
 
 from mp_models import DeedCall, Point
 
@@ -33,6 +34,16 @@ class _TraverseMetrics:
     warnings: list[str]
 
 
+def circular_segment_area(radius: float, theta: float) -> float:
+    """Unsigned segment area for a positive sweep in radians."""
+    if theta < 0.01:
+        # Expand theta - sin(theta) before subtraction loses the cubic term.
+        square = theta * theta
+        length = radius * theta
+        return length * (length * theta) / 12 * (1 - square / 20 + square * square / 840)
+    return radius**2 * (theta - math.sin(theta)) / 2.0
+
+
 def calculate_area(points: list[Point], *, calls: list[DeedCall] | None = None) -> float:
     """Calculate polygon area, including circular segments when calls are supplied.
 
@@ -49,15 +60,15 @@ def calculate_area(points: list[Point], *, calls: list[DeedCall] | None = None) 
     if len(points) < 2:
         raise ValueError(f"Cannot calculate area with {len(points)} points (need at least 3)")
 
-    area = 0.0
-    n = len(points)
-
-    for i in range(n):
-        j = (i + 1) % n
-        area += points[i].x * points[j].y
-        area -= points[j].x * points[i].y
-
-    area /= 2.0
+    # Translate before multiplying to avoid cancellation at large grid coordinates.
+    origin = points[0]
+    area = (
+        math.fsum(
+            (a.x - origin.x) * (b.y - origin.y) - (b.x - origin.x) * (a.y - origin.y)
+            for a, b in pairwise(points)
+        )
+        / 2.0
+    )
     curved_area = 0.0
     for call in calls or []:
         # Only an arc whose start is fixed (stated tangent, chord and sweep, or a
@@ -67,7 +78,7 @@ def calculate_area(points: list[Point], *, calls: list[DeedCall] | None = None) 
             continue
         assert call.radius_ft is not None
         theta = math.radians(delta)
-        segment = call.radius_ft**2 * (theta - math.sin(theta)) / 2.0
+        segment = circular_segment_area(call.radius_ft, theta)
         # Shoelace uses positive counterclockwise area; left arcs add area.
         curved_area += segment if call.curve_dir == "left" else -segment
     if len(points) < 3 and curved_area == 0.0:

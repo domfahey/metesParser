@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+from collections import Counter
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -312,7 +313,8 @@ def _pair(request: ComparisonRequest, pair: ComparisonPair) -> ComparedPair:
         rotation = (
             request.right_to_left_transform.rotation_deg if request.right_to_left_transform else 0
         )
-        theta = math.radians(rotation % 360)
+        rotation %= 360
+        theta = math.radians(rotation)
         bv = (
             b.vector[0] * math.cos(theta) + b.vector[1] * math.sin(theta),
             -b.vector[0] * math.sin(theta) + b.vector[1] * math.cos(theta),
@@ -367,7 +369,27 @@ def _structural(request: ComparisonRequest) -> tuple[StructuralDifference, ...]:
     ]
     ls, rs = signatures
     results = []
-    anchors = [(i, rs.index(s)) for i, s in enumerate(ls) if ls.count(s) == rs.count(s) == 1]
+    counts = Counter(ls)
+    positions: dict[str, list[int]] = {}
+    for j, signature in enumerate(rs):
+        positions.setdefault(signature, []).append(j)
+    anchors = [
+        (i, positions[s][0])
+        for i, s in enumerate(ls)
+        if counts[s] == 1 and len(positions.get(s, ())) == 1
+    ]
+    # An inversion has a greater earlier index or a smaller later one.
+    inversions: set[int] = set()
+    highest = -1
+    for i, j in anchors:
+        if j < highest:
+            inversions.add(i)
+        highest = max(highest, j)
+    lowest = len(rs)
+    for i, j in reversed(anchors):
+        if j > lowest:
+            inversions.add(i)
+        lowest = min(lowest, j)
 
     def add(
         kind: Literal[
@@ -400,10 +422,10 @@ def _structural(request: ComparisonRequest) -> tuple[StructuralDifference, ...]:
         )
 
     for i, s in enumerate(ls):
-        matches = [j for j, other in enumerate(rs) if s == other]
+        matches = positions.get(s, [])
         for j in matches:
-            if ls.count(s) == len(matches) == 1:
-                reordered = any((i - k) * (j - other) < 0 for k, other in anchors)
+            if counts[s] == len(matches) == 1:
+                reordered = i in inversions
                 add(
                     "reordered" if reordered else "anchor",
                     (i,),
@@ -428,7 +450,7 @@ def _structural(request: ComparisonRequest) -> tuple[StructuralDifference, ...]:
                 "no exact content counterpart; not evidence of a definitive omission",
             )
     for j, s in enumerate(rs):
-        if s not in ls:
+        if s not in counts:
             add(
                 "unmatched_right",
                 (),
@@ -437,7 +459,7 @@ def _structural(request: ComparisonRequest) -> tuple[StructuralDifference, ...]:
             )
     # Same ordinal unmatched calls yield a transparent textual suggestion, not an alignment cost.
     for i in range(min(len(left), len(right))):
-        if ls[i] not in rs and rs[i] not in ls:
+        if ls[i] not in positions and rs[i] not in counts:
             a, b = _content(left[i]), _content(right[i])
             fields = tuple(sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k)))
             add(

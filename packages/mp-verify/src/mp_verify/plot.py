@@ -32,6 +32,7 @@ from mp_models.plot import (
 from mp_models.plot_request import PlotCall, PlotRequest, PreparedPlot
 
 from .checks import radial_chord_issue, radial_tangent_issue, tangent_chord_issue
+from .closure_metrics import circular_segment_area
 from .tangents import (
     chord_is_feasible,
     is_spiral,
@@ -305,7 +306,7 @@ def _analytic_area(primitives: tuple[PlotPrimitive, ...], origin: XY) -> float:
             assert primitive.radius_ft is not None and primitive.sweep_deg is not None
             theta = math.radians(primitive.sweep_deg)
             sign = 1 if primitive.curve_dir == "left" else -1
-            signed += sign * primitive.radius_ft**2 * (theta - math.sin(theta)) / 2
+            signed += sign * circular_segment_area(primitive.radius_ft, theta)
     if not math.isfinite(signed):
         raise ValueError("nonfinite plot area arithmetic")
     return abs(signed)
@@ -486,6 +487,18 @@ def arc_point(primitive: PlotPrimitive, fraction: float) -> XY:
         raise ValueError("arc_point requires an arc")
     if not math.isfinite(fraction) or not 0 <= fraction <= 1:
         raise ValueError("fraction must be in [0,1]")
+    if fraction == 0:
+        return primitive.start
+    if fraction == 1:
+        return primitive.end
+    if primitive.sweep_deg * fraction < 0.5:
+        # A short chord avoids subtracting nearly equal radius-scale coordinates.
+        assert primitive.radius_ft is not None and primitive.start_tangent_deg is not None
+        half = primitive.sweep_deg * fraction / 2
+        chord = primitive.radius_ft * (2 * math.sin(math.radians(half)))
+        bearing = primitive.start_tangent_deg + (half if primitive.curve_dir == "right" else -half)
+        dx, dy = calculate_deltas(bearing, chord)
+        return _finite((primitive.start[0] + dx, primitive.start[1] + dy))
     angle = math.radians(primitive.sweep_deg * fraction) * (
         1 if primitive.curve_dir == "left" else -1
     )

@@ -9,12 +9,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from mp_models import is_boundary_tract
+from mp_models import is_boundary_tract, tract_kind
 
 from metesparser.cli import aggregate_tract_closure
 from metesparser.closure_checker import ClosureChecker
 from metesparser.csv_builder import CSVBuilder
-from metesparser.models import ClosureResult, LegalDescription
+from metesparser.models import ClosureResult, LegalDescription, Tract
 from metesparser.pdf_processor import PDFProcessor
 
 # Sample deed PDFs
@@ -32,7 +32,11 @@ SAMPLE_PDFS = [
 
 
 def create_extraction_report(
-    legal_desc: LegalDescription, closure_result: ClosureResult, output_file: Path
+    legal_desc: LegalDescription,
+    closure_result: ClosureResult,
+    output_file: Path,
+    *,
+    tract_results: list[tuple[Tract, ClosureResult]] | None = None,
 ) -> None:
     """Create a human-readable extraction report.
 
@@ -40,6 +44,7 @@ def create_extraction_report(
         legal_desc: LegalDescription object
         closure_result: ClosureResult object
         output_file: Path to output text file
+        tract_results: Original check outcomes before aggregation.
     """
     with open(output_file, "w", encoding="utf-8") as f:
         f.write("=" * 80 + "\n")
@@ -79,7 +84,7 @@ def create_extraction_report(
         f.write(f"Aliquot: {legal_desc.aliquot or '(None)'}\n\n")
 
         # Calls
-        report_calls = legal_desc.calls or legal_desc.all_calls
+        report_calls = legal_desc.all_calls
         f.write("=" * 80 + "\n")
         f.write(f"EXTRACTED CALLS ({len(report_calls)} total)\n")
         f.write("=" * 80 + "\n\n")
@@ -122,7 +127,18 @@ def create_extraction_report(
         f.write("CLOSURE VERIFICATION\n")
         f.write("=" * 80 + "\n\n")
 
-        if closure_result.misclosure_available:
+        # Match aggregate_tract_closure: without a boundary it evaluates every tract.
+        tracts = [tract for tract, _ in tract_results] if tract_results else legal_desc.tracts
+        boundary_count = sum(is_boundary_tract(t.tract_type) for t in tracts)
+        evaluated_count = (
+            boundary_count + sum(tract_kind(t.tract_type) == "exception" for t in tracts)
+            if boundary_count
+            else len(tracts)
+        )
+        if closure_result.misclosure_available and evaluated_count > 1:
+            # The aggregate retains the maximum distance, not a single vector.
+            f.write(f"Maximum Misclosure: {closure_result.misclosure_ft:10.4f} ft\n")
+        elif closure_result.misclosure_available:
             f.write(f"Misclosure (X):     {closure_result.misclosure_x_ft:10.4f} ft\n")
             f.write(f"Misclosure (Y):     {closure_result.misclosure_y_ft:10.4f} ft\n")
             f.write(f"Total Misclosure:   {closure_result.misclosure_ft:10.4f} ft\n")
@@ -144,12 +160,23 @@ def create_extraction_report(
         )
         f.write(f"Perimeter:          {perimeter}\n\n")
 
-        f.write(
-            f"Angle Check:        {'✓ PASSED' if closure_result.angle_check_passed else '✗ FAILED'}\n"
+        checks_by_tract = (
+            [(f"[{tract.label}] ", result) for tract, result in tract_results]
+            if tract_results
+            else [("", closure_result)]
         )
-        f.write(
-            f"Curve Consistency:  {'✓ PASSED' if closure_result.curve_consistency_passed else '✗ FAILED'}\n\n"
-        )
+        for prefix, result in checks_by_tract:
+            outcomes = {check.name: check.status for check in result.checks}
+            for label, name, passed in (
+                ("Angle Check", "interior_angles", result.angle_check_passed),
+                ("Curve Consistency", "curve_consistency", result.curve_consistency_passed),
+            ):
+                status = outcomes.get(name, "passed" if passed else "failed")
+                display = {"passed": "✓ PASSED", "failed": "✗ FAILED"}.get(
+                    status, status.replace("_", " ").upper()
+                )
+                f.write(f"{prefix}{label + ':':20}{display}\n")
+            f.write("\n")
 
         # Warnings
         if closure_result.warnings:
@@ -218,7 +245,9 @@ def main() -> None:
             # Create text report
             report_path = OUTPUT_DIR / f"{output_name}_extraction_report.txt"
             print(f"  - Creating report: {report_path.name}")
-            create_extraction_report(legal_desc, closure_result, report_path)
+            create_extraction_report(
+                legal_desc, closure_result, report_path, tract_results=tract_results
+            )
 
             # Export CSV
             csv_path = OUTPUT_DIR / f"{output_name}.csv"
