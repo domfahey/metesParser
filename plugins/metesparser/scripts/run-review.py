@@ -44,6 +44,13 @@ def validate_runtime(runtime: Path) -> tuple[str | None, str | None]:
         encoded_hashes = json.dumps(hashes, sort_keys=True).encode("utf-8")
         if hashlib.sha256(encoded_hashes).hexdigest() != fingerprint:
             raise ValueError("fingerprint does not match the runtime SHA256 map")
+        required = {"pyproject.toml", "uv.lock"}
+        required.update(
+            path.relative_to(runtime).as_posix() for path in (runtime / "wheels").glob("*.whl")
+        )
+        missing = required.difference(hashes)
+        if missing:
+            raise ValueError(f"Missing runtime hashes for {', '.join(sorted(missing))}")
         root = runtime.resolve()
         for relative_path, expected in hashes.items():
             if not isinstance(relative_path, str) or not isinstance(expected, str):
