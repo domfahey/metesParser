@@ -19,7 +19,7 @@ from mp_models import (
     split_notes,
 )
 
-from .metadata import strip_exception_spans
+from .metadata_exceptions import _strip_matches
 from .record_calls import _noted_record_calls
 
 logger = structlog.get_logger(__name__)
@@ -90,7 +90,7 @@ def _set_aside_non_boundary_text(
     set_aside: list[tuple[int, int, str]] = []
     # Every strip's clause is read in the text as given; the strips are blanked after.
     blanks: list[tuple[int, int]] = []
-    for start, strip_end, strip in strip_exception_spans(text):
+    for start, strip_end, _ in _strip_matches(text):
         # A strip inside a course never takes the course's destination with it.
         end = stated_clause_end(text, strip_end, start)
         lead = start
@@ -99,7 +99,7 @@ def _set_aside_non_boundary_text(
         stop = _set_aside_stop(text, lead, end)
         prefix = (
             SEPARATE_EASEMENT_NOTE_PREFIX
-            if strip["original_text"].lower().startswith("subject")
+            if text[start:strip_end].lower().startswith("subject")
             else UNAPPLIED_EXCEPTION_NOTE_PREFIX
         )
         set_aside.append((start, end, prefix))

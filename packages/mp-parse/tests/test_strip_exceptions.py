@@ -412,3 +412,23 @@ def test_strip_overlap_checks_do_not_rescan_earlier_matches(monkeypatch) -> None
     strips = exceptions.detect_strip_exceptions(text)
     assert [strip["direction"] for strip in strips] == ["West", "East"] * 128
     assert comparisons <= 2 * len(strips)
+
+
+def test_unrepresentable_strip_width_keeps_blocking_wording() -> None:
+    from mp_parse import extract_calls
+    from mp_parse.metadata import detect_strip_exceptions, remove_strip_exceptions
+    from mp_verify import verify_closure
+
+    square = (
+        "BEGINNING at a point; thence North 100 feet; thence East 100 feet; "
+        "thence South 100 feet; thence West 100 feet to the point of beginning."
+    )
+    for width in ("9" * 400, "9" * 5000 + "/2"):
+        clause = f"EXCEPT the East {width} feet"
+        calls, _ = extract_calls(f"{square} {clause}.", strict=False)
+        assert len(calls) == 4
+        assert f"exception not applied: {clause}" in (calls[-1].notes or "")
+        assert not verify_closure(calls).is_fully_verified()
+        assert remove_strip_exceptions(clause) == clause
+        strips = detect_strip_exceptions(f"{clause}. EXCEPT the West 5 feet.")
+        assert [strip["width_ft"] for strip in strips] == [5.0]

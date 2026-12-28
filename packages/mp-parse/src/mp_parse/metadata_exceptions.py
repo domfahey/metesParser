@@ -231,16 +231,12 @@ def _clean_purpose(raw: str | None) -> str | None:
     return cleaned
 
 
-def strip_exception_spans(text: str) -> list[tuple[int, int, _StripException]]:
-    """Return each uniform-width strip with its span, in text order.
-
-    The span covers the strip's wording ("except the East 20 feet deeded for
-    roadway"), not the clause punctuation after it. See ``detect_strip_exceptions``.
-    """
+def _strip_matches(text: str) -> list[tuple[int, int, re.Match[str]]]:
+    """Retain the wording for blocking notes even if the width cannot be represented."""
     if not text:
         return []
 
-    results: list[tuple[int, int, _StripException]] = []
+    results: list[tuple[int, int, re.Match[str]]] = []
 
     for pattern in _STRIP_PATTERNS:
         # finditer already yields disjoint matches. Only earlier patterns take priority.
@@ -272,28 +268,31 @@ def strip_exception_spans(text: str) -> list[tuple[int, int, _StripException]]:
             if _METES_INDICATOR.search(clause):
                 continue
 
-            direction_raw = match.group("dir")
-            width = parse_number(match.group("width"))
-
-            # Extract purpose -- not all patterns define this named group
-            purpose_raw = None
-            if "purpose" in pattern.groupindex:
-                purpose_raw = match.group("purpose")
-
-            results.append(
-                (
-                    match.start(),
-                    match.start() + len(original),
-                    _StripException(
-                        direction=_normalize_direction(direction_raw),
-                        width_ft=width,
-                        purpose=_clean_purpose(purpose_raw),
-                        original_text=original,
-                    ),
-                )
-            )
+            results.append((match.start(), match.start() + len(original), match))
 
         results.sort(key=lambda item: item[0])
+    return results
+
+
+def strip_exception_spans(text: str) -> list[tuple[int, int, _StripException]]:
+    """Return each uniform-width strip with its span, in text order.
+
+    The span covers the strip's wording ("except the East 20 feet deeded for
+    roadway"), not the clause punctuation after it. See ``detect_strip_exceptions``.
+    """
+    results = []
+    for start, end, match in _strip_matches(text):
+        try:
+            width = parse_number(match.group("width"))
+        except ValueError:
+            continue
+        strip = _StripException(
+            direction=_normalize_direction(match.group("dir")),
+            width_ft=width,
+            purpose=_clean_purpose(match.groupdict().get("purpose")),
+            original_text=text[start:end],
+        )
+        results.append((start, end, strip))
     return results
 
 
