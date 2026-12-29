@@ -16,8 +16,8 @@ from mp_models import AMBIGUOUS_DECIMAL_DEGREES_NOTE as AMBIGUOUS_DECIMAL_DEGREE
 from mp_models import DeedCall, split_notes
 
 from .metadata import read_course_length
-from .normalizer import standardize_cardinal_directions
-from .units import normalize_unit_token
+from .normalizer import is_course_length, standardize_cardinal_directions
+from .units import LENGTH_NUMBER, LENGTH_UNIT, normalize_unit_token
 
 # Keep existing parser aliases for the shared bearing grammar.
 PACKED_DMS_PATTERN = dms.PACKED_DMS_PATTERN
@@ -271,6 +271,83 @@ def _has_out_of_range_bearing(text: str) -> bool:
     return False
 
 
+_DUE_CARDINAL = re.compile(r"\bdue\s+(?:north|south|east|west|[NSEW])\b", re.IGNORECASE)
+_CARDINAL_WORD = r"(?:(?:north|south)(?:east|west)?|east|west)(?:erly|ward(?:ly)?|ern)?\b|[NSEW]\b"
+# A street, side or owner after a compass word names a boundary ("by West Street",
+# "by Eastman's lot", "Due North Drive"), not a direction.
+_NAME = (
+    r"[\s.]*(?:street|st|road|rd|avenue|ave|boulevard|blvd|drive|dr|lane|ln|highway|hwy"
+    r"|way|court|ct|place|pl|trail|parkway|pkwy|circle|terrace|turnpike|pike|farms?|row"
+    r"|alley|square|plaza|path|bank|branch|fork|end|creek|river|run|brook|side|line|main"
+    r"|[A-Za-z]+'s)\b"
+)
+# "due North East", "due north-east", "due N.E.", "due north by east": a compound
+# direction, not the due direction it starts with. After "by" or "and", a capitalised
+# name ("by East Market Street", "and E. J. Brown") is a boundary, not a direction.
+_COMPOUND_AFTER_DUE = re.compile(
+    rf"[\s.,:+|\u00d7\-\u2010-\u2015\u2212/&(]*(?:(?:or|then)\s+)?(?:{_CARDINAL_WORD})(?!{_NAME})"
+    rf"|[\s.,]*(?:and|by)\s+(?:{_CARDINAL_WORD})(?!{_NAME})(?![\s.]+(?-i:[A-Z]))",
+    re.IGNORECASE,
+)
+_NAME_AFTER_DUE = re.compile(_NAME, re.IGNORECASE)
+_LENGTH = re.compile(rf"{LENGTH_NUMBER}\s*(?:\([^()]{{0,40}}\)\s*)?{LENGTH_UNIT}", re.IGNORECASE)
+_DEGREES = re.compile(r"\d\s*(?:[\u00b0\u00ba\u02da]|degrees?\b|deg\b)", re.IGNORECASE)
+# "due North of a stone", "due North thereof": the phrase locates a point.
+# ("due North of 100 feet" is an awkward own bearing.)
+_LOCATES_AFTER = re.compile(r"[\s.]*,?\s*(?:of\b(?!\s*\d)|thereof\b|therefrom\b)", re.IGNORECASE)
+# Words that make the due direction another line's or an offset from it ("at right
+# angles to due East", "10 degrees east of due North", "parallel with the line which
+# runs due North", "concave due North").
+_GOVERNED_BEFORE = re.compile(
+    r"\b(?:of|from|to|with|not|concave|convex)(?:\s+(?:a|an|the|said))?"
+    r"(?:\s+(?:line|fence|meridian|course)(?:\s+(?:which|that))?"
+    r"(?:\s+(?:runs?|running|bears?|bearing|lies|lying))?)?\s*,?\s*$",
+    re.IGNORECASE,
+)
+# The course's end point, directly before the due direction ("100 feet to a point due
+# North and 20 feet from a stone", "to a stake 20 feet due North of the corner").
+_TERMINUS_BEFORE = re.compile(
+    r"(?<!\bnext\s)\b(?:un)?to\s+(?!the\s+(?:right|left|rear)\b)"
+    r"(?:(?:a|an|the|said|another|two|three)\s+)?(?:[\w.\-]+\s+){0,2}?(?:point|stake|pin|pipe"
+    r"|stone|corner|monument|post|tree|oak|marker|nail|spike|bound|hub|iron|rod|mark)s?\b"
+    rf"(?:\s+(?:lying|being|situated?|located|which\s+is|that\s+is|distant)|\s+{_LENGTH.pattern})*"
+    r"\s*,?\s*$",
+    re.IGNORECASE,
+)
+
+
+def _due_direction(text: str, match: re.Match[str]) -> str:
+    """Return the due direction if it is the course's own, else the phrase verbatim.
+
+    A due direction is not the course's own when it locates a point ("of", "thereof"),
+    follows the course's "to a point ..." clause, is governed by an angle or offset
+    word, starts a compound direction or a street name, or is followed by degrees or
+    by a number that is not a length. A phrase that is not converted leaves the
+    azimuth empty.
+    """
+    before = text[: match.start()]
+    after = text[match.end() :]
+    to_length = _LENGTH.search(after)
+    ahead = after[: to_length.start()] if to_length else after
+    disqualified_before = _TERMINUS_BEFORE.search(before) or _GOVERNED_BEFORE.search(before)
+    digit = re.match(r"[\s.,]*(?=\d)", after)
+    number_after = digit is not None and not is_course_length(after, digit.end())
+    if not (
+        disqualified_before
+        or _LOCATES_AFTER.match(after)
+        or _COMPOUND_AFTER_DUE.match(after)
+        or _NAME_AFTER_DUE.match(after)
+        or _DEGREES.search(ahead.split(";")[0])
+        or number_after
+    ):
+        return match.group(0).lower()
+    # Keep the wording that disqualifies it, so the phrase is never a bare "due North".
+    start = disqualified_before.start() if disqualified_before else match.start()
+    clause = re.match(r"[^;]{0,40}", after)
+    phrase = text[start : match.end() + (len(clause.group(0)) if clause else 0)].strip()
+    return phrase if due_cardinal_to_azimuth(phrase) is None else text.strip()
+
+
 def extract_direction(text: str, *, strict: bool = True) -> str:
     """Extract direction/bearing from call text.
 
@@ -297,13 +374,9 @@ def extract_direction(text: str, *, strict: bool = True) -> str:
 
     # "due {cardinal}" check -- must come before simple cardinal so "due North"
     # is captured as the full phrase, not truncated to "north".
-    due_cardinal_match = re.search(
-        r"\bdue\s+(north|south|east|west|N|S|E|W)\b",
-        text,
-        re.IGNORECASE,
-    )
+    due_cardinal_match = _DUE_CARDINAL.search(text)
     if due_cardinal_match:
-        return due_cardinal_match.group(0).lower()
+        return _due_direction(text, due_cardinal_match)
 
     # Compound compass point check (32-point system) -- must come before
     # simple cardinal check so "North by East" is not truncated to "North"
