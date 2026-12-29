@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-29
-- Source: PR #99; addresses a limit recorded in [ADR 0010](0010-fail-closed-on-neighbour-bearings-for-curve-tangents.md)
+- Source: PR #105; addresses a limit recorded in [ADR 0010](0010-fail-closed-on-neighbour-bearings-for-curve-tangents.md)
 
 ## Context
 
