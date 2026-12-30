@@ -299,3 +299,165 @@ def test_a_tie_after_the_curve_is_never_the_tangent(tie):
     calls = _calls(f"{CURVE}, {tie}")
     assert calls[0].bearing_azimuth_deg_from_north is None
     assert not verify_closure(calls).is_fully_verified()
+
+
+@pytest.mark.parametrize(
+    "tie",
+    [
+        "the tangent bearing being N 45°40' E 20 feet from a stone",
+        "the tangent bearing being N 45°40' E, 20 feet from a stone",
+        "the tangent of which is N 45°40' E 20 feet from a stone",
+        "the tangent of which is N 45°40' E, said point lying 20 feet from a stone",
+    ],
+)
+def test_tangent_wording_with_a_tie_length_stays_a_tie(tie):
+    calls = _calls(f"{CURVE}, {tie}")
+    assert calls[0].bearing_azimuth_deg_from_north is None
+    assert NEIGHBOUR in (calls[0].notes or "")
+    assert not verify_closure(calls).is_fully_verified()
+
+
+def test_own_tangent_before_the_curve_elements_is_read():
+    curve = CURVE.replace("right with", "right, the tangent of which is N 45°40' E, with")
+    calls = _calls(curve)
+    assert calls[0].bearing_azimuth_deg_from_north == pytest.approx(45 + 40 / 60)
+    assert verify_closure(calls).is_fully_verified()
+
+
+@pytest.mark.parametrize(
+    "ending",
+    [
+        "to the beginning of a curve, the tangent of which is N 45°40' E 25.54 feet",
+        "to the beginning of a curve, the tangent of which is N 45°40' E",
+        "to a point of curvature, the tangent bearing being N 45°40' E",
+        "to a point on a curve to the right having a radius of 50 feet, "
+        "the tangent of which is N 45°40' E",
+    ],
+)
+@pytest.mark.parametrize("bearing", ["N 10°00' E", "due North"])
+def test_straight_course_ending_at_a_curve_keeps_its_own_bearing(ending, bearing):
+    calls, _tracts = extract_calls(
+        f"BEGINNING at a pin; THENCE {bearing} 100 feet {ending}; THENCE due East 50 feet; "
+        "THENCE S 20° W 120 feet to the point of beginning."
+    )
+    if bearing == "due North":
+        assert calls[0].bearing_azimuth_deg_from_north == pytest.approx(0.0)
+        return
+    assert [(call.bearing_azimuth_deg_from_north, call.distance_ft) for call in calls] == [
+        (pytest.approx(10.0), pytest.approx(100.0)),
+        (pytest.approx(90.0), pytest.approx(50.0)),
+        (pytest.approx(200.0), pytest.approx(120.0)),
+    ]
+
+
+@pytest.mark.parametrize(
+    "negation",
+    [
+        "non-tangent",
+        "non\u2010tangent",
+        "non\u2011tangent",
+        "non\u2012tangent",
+        "non\u2013tangent",
+        "non\u2014tangent",
+        "non\u2212tangent",
+        "non tangent",
+        "non - tangent",
+        "nontangent",
+        "not tangent",
+        "not  tangent",
+        "Non\u2011Tangent",
+        "non.tangent",
+        "non/tangent",
+        "non\u00adtangent",
+        "un-tangent",
+        "no tangent",
+        "not a tangent",
+        "not being tangent",
+    ],
+)
+def test_every_spelling_of_non_tangent_is_not_a_tangent_label(tmp_path, negation):
+    curve = CURVE.replace("a curve to the right", f"a {negation} curve to the right N 45°40' E")
+    _assert_blocked(_calls(curve), tmp_path)
+
+
+@pytest.mark.parametrize(
+    "ending",
+    [
+        "to a point of reverse curve, the tangent bearing being N 74° E",
+        "to a point of tangency, the tangent of which is N 74°19' E",
+        "to a point on a non-tangent curve, the tangent of which is N 80° E",
+    ],
+)
+def test_tangent_stated_at_the_end_of_a_curve_is_not_its_course_bearing(ending):
+    calls = _calls(f"{CURVE} {ending}")
+    assert calls[0].bearing_azimuth_deg_from_north is None
+    assert not verify_closure(calls).is_fully_verified()
+
+
+TANGENT = "N 45°40'33.80\" E"
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "the forward tangent of which is",
+        "the forward tangent bears",
+        "forward tangent bearing",
+        "the ahead tangent of which is",
+        "the leaving tangent bearing being",
+        "the exit tangent bearing is",
+        "the ending tangent of which is",
+        "the terminal tangent of which is",
+        "the final tangent bearing being",
+        "the second tangent of which is",
+        "the tangent at the end of which is",
+        "the tangent at the P.T. being",
+        "the tangent at the point of tangency bears",
+        "tangent ahead bearing",
+        "tangent out",
+    ],
+)
+def test_tangent_at_the_end_of_a_curve_is_not_its_start_tangent(label):
+    calls = _calls(f"{CURVE}, {label} {TANGENT}")
+    assert calls[0].bearing_azimuth_deg_from_north is None
+    assert not verify_closure(calls).is_fully_verified()
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "the tangent of the adjoining curve is",
+        "the tangent line of Smith's curve is",
+        "the tangent of the next curve bears",
+        "the tangent of the last course is",
+        "the tangent bearing of the preceding curve being",
+        "the tangent of said other curve is",
+        "the tangent of said road bears",
+        "Smith's tangent bearing",
+        "said stone having a tangent bearing of",
+    ],
+)
+def test_tangent_of_another_curve_or_object_is_not_this_curves_tangent(label):
+    calls = _calls(f"{CURVE}, {label} {TANGENT}")
+    assert calls[0].bearing_azimuth_deg_from_north is None
+    assert not verify_closure(calls).is_fully_verified()
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "the tangent of which is",
+        "the tangent of said curve bears",
+        "the tangent of the curve bears",
+        "tangent bearing being",
+        "having a tangent bearing of",
+        "the initial tangent of which is",
+        "the back tangent bearing",
+        "the beginning tangent bearing being",
+        "tangent to the last course bearing",
+    ],
+)
+def test_own_and_start_tangent_labels_are_read(label):
+    calls = _calls(f"{CURVE}, {label} {TANGENT}")
+    assert calls[0].bearing_azimuth_deg_from_north == pytest.approx(45.676056, abs=1e-5)
+    assert verify_closure(calls).is_fully_verified()

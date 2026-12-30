@@ -19,7 +19,13 @@ from .dms_forms import (
     _ends_with,
     extract_direction,
 )
-from .record_calls import _CONCAVITY_CLAUSE, _ROLE_WINDOW, _CourseBearing, _is_tie_or_adjoiner
+from .record_calls import (
+    _CONCAVITY_CLAUSE,
+    _ROLE_WINDOW,
+    _CourseBearing,
+    _is_tie_or_adjoiner,
+    _names_another_tangent,
+)
 from .units import LENGTH_UNIT
 
 # Any stated angle: a number with a degree mark or word, with the cardinals and
@@ -83,8 +89,13 @@ _TANGENT_LABEL = re.compile(
     r"\s*+(?:(?:of|is|being|bears?)\b|[:=])?\s*+",
     re.IGNORECASE,
 )
-# The word "tangent", not negated, earlier in the same clause as a bearing.
-_TANGENT_CLAUSE_BEFORE = re.compile(r"(?<!non[-\s])(?<!not\s)\btangent\b[^,;]*$", re.IGNORECASE)
+# The word "tangent" in the clause before a bearing, with its negation when it has one:
+# "non", "not", "no" or "un" joined to it by any marks or spaces ("non\u2011tangent",
+# "nontangent", "non/tangent"), or by "a" or "being" ("not a tangent", "not being tangent").
+_TANGENT_WORD = re.compile(
+    r"(?:\b(?P<negation>non|not|no|un)(?:[^A-Za-z0-9]*+|\s++(?:a|be|being)\s++)|\b)tangent\b",
+    re.IGNORECASE,
+)
 # "a 5\u00b0 curve" names the curve by its degree of curvature.
 _CURVE_NAME_AFTER = re.compile(
     rf"\s*(?:(?:non-?\s?tangent|tangent|circular|simple|compound|reverse)\s+)*{CURVE_WORD}\b",
@@ -217,8 +228,7 @@ def _stray_bearing(direction: str, text: str) -> str | None:
     strays = [
         (start, end)
         for start, end in _course_bearing_spans(text)
-        if start >= head_end
-        and not _TANGENT_CLAUSE_BEFORE.search(text[max(0, start - _ROLE_WINDOW) : start])
+        if start >= head_end and not _clause_says_tangent(text, start)
     ]
     if not strays:
         return None
@@ -226,6 +236,17 @@ def _stray_bearing(direction: str, text: str) -> str | None:
     for start, end in strays:
         own = own[:start] + " " * (end - start) + own[end:]
     return None if extract_direction(own) == direction else text[slice(*strays[0])]
+
+
+def _clause_says_tangent(text: str, start: int) -> bool:
+    """Return True when the clause before ``start`` says "tangent" without negating it.
+
+    A tangent at the curve's end, or of another curve or object, does not count.
+    """
+    if _names_another_tangent(text, start):
+        return False
+    clause = re.split(r"[,;]", text[max(0, start - _ROLE_WINDOW) : start])[-1]
+    return any(word.group("negation") is None for word in _TANGENT_WORD.finditer(clause))
 
 
 def _conflicting_chord_bearing(chord_bearings: tuple[str, ...]) -> str | None:

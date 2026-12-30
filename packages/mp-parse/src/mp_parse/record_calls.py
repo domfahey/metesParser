@@ -143,7 +143,7 @@ def _course_bearing(
     the caller.
     """
     prepared = _prepare_course_text(call_text, curve_info, normalize_segments=normalize_segments)
-    pairs = _bearing_pairs(prepared.normalized)
+    pairs = _bearing_pairs(prepared.normalized, curve=_describes_curve(curve_info))
     courses = [pair for pair in pairs if pair.complete and pair.boundary]
     text = prepared.normalized
     others = [pair for pair in pairs if not pair.boundary]
@@ -290,8 +290,9 @@ def _in_parentheses(text: str, position: int) -> bool:
 
 
 # "the tangent of which is N 45 E", "the tangent bearing being N 45 E": "which is" and
-# "being" here state a tangent, not a tie, once the fragment has named a curve. A bare
-# "tangent being" stays a tie ("to the point of tangent being N 45 E 20 feet from a stone").
+# "being" here state the tangent of the curve a call describes, not a tie
+# (``_states_own_tangent``). A bare "tangent being" stays a tie ("to the point of
+# tangent being N 45 E 20 feet from a stone").
 _OWN_TANGENT_BEFORE = re.compile(
     r"\btangent(?:\s+(?:line|bearing|direction|course))*\s+(?:of|to)\s+which\s+is\s*$"
     r"|\btangent\s+(?:bearing|direction|course)\s+(?:is|being)\s*$",
@@ -302,17 +303,74 @@ _OWN_TANGENT_BEFORE = re.compile(
 def _is_tie_or_adjoiner(text: str, start: int) -> bool:
     """Return True when the wording before ``start`` makes its pair a tie or adjoiner line."""
     before = text[max(0, start - _ROLE_WINDOW) : start]
-    if _OWN_TANGENT_BEFORE.search(before) and CURVE_KEYWORD_PATTERN.search(text, 0, start):
-        return False
     return bool(_ADJOINER_BEFORE.search(before) or _TIE_BEFORE.search(before))
 
 
-def _bearing_pairs(text: str) -> list[_BearingPair]:
+# A tangent that is not the direction at the start of the curve a call describes: the
+# tangent at the curve's end ("the forward tangent of which is", "the tangent at the
+# P.T."), or one owned by something else ("the tangent of the adjoining curve",
+# "Smith's tangent", "said stone having a tangent bearing of"). After "tangent of" only
+# "which" and "said/the/this curve/arc" name the call's own curve.
+_OTHER_TANGENT = re.compile(
+    r"\b(?:forward|ahead|leaving|exit(?:ing)?|outgoing|departing|end(?:ing)?|terminal|final"
+    r"|second|next|last|preceding|previous|following|adjoining|adjacent|other)\s+tangent\b"
+    r"|\btangent\s+(?:ahead|forward|out)\b"
+    r"|\btangent\b[^,;]*?\b(?:at|to)\s+(?:(?:the|its|said)\s+)?"
+    r"(?:end|terminus|termination|p\.?\s?t\b|point\s+of\s+tangen(?:cy|t))"
+    r"|\btangent(?:\s+(?:line|bearing|direction|course))*\s+of\s+"
+    r"(?!which\b|(?:the|said|this)\s+(?:curve|arc)\b)[A-Za-z]"
+    r"|['\u2019]s\s+tangent\b"
+    r"|\b(?:said|the|a|an|that)\s+(?!curve\b|arc\b|right\b|left\b)[A-Za-z]+\s+having\s+an?\s+tangent\b",
+    re.IGNORECASE,
+)
+
+
+def _names_another_tangent(text: str, start: int) -> bool:
+    """Return True when the clause before ``start`` labels a tangent that is not the
+    start tangent of the curve the call describes (``_OTHER_TANGENT``)."""
+    clause = re.split(r"[,;]", text[max(0, start - _ROLE_WINDOW) : start])[-1]
+    return bool(_OTHER_TANGENT.search(clause))
+
+
+_DESTINATION = re.compile(r"\bto\s+(?:a|an|the|said|its)\s+(?!(?:right|left)\b)", re.IGNORECASE)
+_DIRECT_LENGTH_GAP = re.compile(
+    r"[\s,]*(?:(?:and|for|a\s+distance\s+of|distant)\s+)*", re.IGNORECASE
+)
+
+
+def _states_own_tangent(
+    text: str, start: int, bearing_end: int, length: re.Match[str] | None
+) -> bool:
+    """Return True when the bearing at ``start`` is labelled as a curve's own tangent.
+
+    A tangent bearing has no length. A length stated directly after the bearing, or
+    one followed by tie wording ("20 feet from a stone"), makes the pair a tie. Once
+    the call has named a destination ("to a point of reverse curve, the tangent of
+    which is ...", "to a point on a curve ..., the tangent of which is ..."), "which"
+    may be the point or the next curve, so the pair keeps its tie role.
+    """
+    if not _OWN_TANGENT_BEFORE.search(text[max(0, start - _ROLE_WINDOW) : start]):
+        return False
+    if _names_another_tangent(text, start):
+        return False
+    if _DESTINATION.search(_CONCAVITY_CLAUSE.sub(" ", text[:start])):
+        return False
+    if length is None:
+        return True
+    gap = text[bearing_end : length.start()]
+    return not (
+        _DIRECT_LENGTH_GAP.fullmatch(gap)
+        or _TIE_AFTER.match(text[length.end() : length.end() + _ROLE_WINDOW])
+    )
+
+
+def _bearing_pairs(text: str, *, curve: bool = False) -> list[_BearingPair]:
     """Return every course-form bearing in normalized course text with its role.
 
     A pair is complete when a length follows the bearing before the next bearing.
     ``text`` has had its record calls (``_scan_record_calls``) and its chord and
-    radial clauses removed. A later BEGINNING/COMMENCING clause opens another
+    radial clauses removed. With ``curve``, the call describes a curve, whose own
+    labelled tangent is not a tie (``_states_own_tangent``). A later BEGINNING/COMMENCING clause opens another
     description, whose bearings are ties to its point of beginning, so reading
     stops there.
     """
@@ -326,7 +384,8 @@ def _bearing_pairs(text: str) -> list[_BearingPair]:
         length = _LENGTH_TOKEN.search(text, bearing_end, segment_end)
         end = length.end() if length else bearing_end
         complete = length is not None
-        boundary = not _is_tie_or_adjoiner(text, start) and (
+        own_tangent = curve and _states_own_tangent(text, start, bearing_end, length)
+        boundary = (own_tangent or not _is_tie_or_adjoiner(text, start)) and (
             index == 0 or not (complete and _TIE_AFTER.match(text[end : end + _ROLE_WINDOW]))
         )
         pairs.append(_BearingPair(start, end, complete, boundary))
