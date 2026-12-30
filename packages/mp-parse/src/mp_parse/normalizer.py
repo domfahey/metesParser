@@ -13,7 +13,7 @@ from re import Match
 from mp_bearing.dms import COMMA_WORD_DMS
 
 from .source_text import _sub
-from .units import LENGTH_NUMBER, LENGTH_UNIT, NUMERIC_DASHES, VULGAR_FRACTIONS
+from .units import LENGTH_NUMBER, LENGTH_UNIT, NUMERIC_DASHES, UNIT_TOKEN, VULGAR_FRACTIONS
 
 # Any bearing form in the deed's own wording (symbols, words, dashes, d/m units).
 # Possessive quantifiers keep long digit runs from backtracking.
@@ -403,8 +403,13 @@ _TH_OCR_SPLIT_AFTER = re.compile(
 # number ("N 45o E", "N 45 1/2 degrees E", "N 22½° E", "N 45:30 E") is a quadrant
 # bearing the parser could not read; calling it due North or South would invent
 # a bearing, so the text is left to fail closed.
+# A unit word ("feet", "ft", "chains") is always a length. "m" and the foot marks can
+# also be a bearing's minutes ("N 1m.1 E"), so they count only when no run of digits
+# and marks ending in E or W follows.
 _LENGTH_AHEAD = re.compile(
-    rf"{LENGTH_NUMBER}\s*(?:\([^()]{{0,40}}\)\s*)?{LENGTH_UNIT}(?![\s.,]*+(?:\d[\d.,\s'\u2032\"\u2033-]*+)?(?:E|W|East|West)\b)",
+    rf"{LENGTH_NUMBER}\s*+(?:\([^()]{{0,40}}\)\s*+)?(?:(?:{UNIT_TOKEN}|metres?)\b"
+    r"(?![\s.,]*+(?:E|W|East|West)\b[\s.]*+\d)"
+    rf"|(?:{LENGTH_UNIT})(?![\s.,]*+(?:\d[\d.,\s'\u2032\"\u2033-]*+)?(?:E|W|East|West)\b))",
     re.IGNORECASE,
 )
 # A foot mark alone is also a misread degree mark ("N 45' 30 E"), and a number with
@@ -412,20 +417,32 @@ _LENGTH_AHEAD = re.compile(
 # course clearly continues after it ("S 100' to a pin", "S 289.81; thence").
 _FOOT_MARK_END = re.compile(r"['\u2032]\s*$")
 _BARE_NUMBER = re.compile(LENGTH_NUMBER)
+# Inches after a foot mark ("S 100' 6\" to a pin") continue the length.
 _COURSE_CONTINUES = re.compile(
-    r"\s*(?:$|[;)]|[.,]?\s*(?:$|(?:to|along|by|with|more|thence|unto|in|on|being|from"
-    r"|binding|running|crossing|through|over|feet|foot|ft)\b|and\b))",
+    r"\s*+(?:$|[;)]|[.,]?+\s*+(?:$|(?:to|along|by|with|more|thence|unto|in|on|being|from"
+    r"|binding|running|crossing|through|over|feet|foot|ft)\b|and\b"
+    r"|(?P<inches>\d++(?:\.\d++)?+\s*+(?:\"|\u2033|inch(?:es)?\b|in\.))))",
     re.IGNORECASE,
 )
 # "N 45' to E", "N 45; E", "N 45 and 30 E": a compass letter after the continuation
 # means the number was a bearing's degrees.
-_COMPASS_NEXT = re.compile(r"\s*(?:[\d.,'\u2032\"\u2033\-]+\s*)?(?:E|W|East|West)\b", re.IGNORECASE)
+_COMPASS_NEXT = re.compile(
+    r"\s*+(?:[\d.,'\u2032\"\u2033\-]++\s*+)?(?:E|W|East|West)\b", re.IGNORECASE
+)
 # "thence S 100 & E 50 feet": a second bare course follows a number with no unit.
-_SECOND_BARE_COURSE = re.compile(r"\s*(?:&|and)\s+(?:E|W|East|West)\s+\d", re.IGNORECASE)
+_SECOND_BARE_COURSE = re.compile(r"\s*+(?:&|and)\s++(?:E|W|East|West)\s++\d", re.IGNORECASE)
 
 
 def is_course_length(text: str, pos: int) -> bool:
-    """Whether the number at ``pos`` is the course's length, not part of a bearing."""
+    """Whether the number at ``pos`` is the course's length, not part of a bearing.
+
+    Only the next 120 characters are read; a cut-off window ends in a sentinel so it is
+    never taken for the end of the text.
+    """
+    start = max(0, pos - 1)
+    end = pos + 120
+    text = text[start:end] + ("\x00" if end < len(text) else "")
+    pos -= start
     length = _LENGTH_AHEAD.match(text, pos)
     if length is not None and not _FOOT_MARK_END.search(length.group(0)):
         return True
@@ -436,6 +453,11 @@ def is_course_length(text: str, pos: int) -> bool:
     if bare and _SECOND_BARE_COURSE.match(text, length.end()):
         return True
     continues = _COURSE_CONTINUES.match(text, length.end())
+    if continues is not None and continues.group("inches"):
+        # "S 100' 6\" to a pin" continues; "N 45' 30\" to E" is minutes and seconds.
+        continues = _COURSE_CONTINUES.match(text, continues.end())
+        if continues is not None and continues.group("inches"):
+            return False
     return continues is not None and not _COMPASS_NEXT.match(text, continues.end())
 
 

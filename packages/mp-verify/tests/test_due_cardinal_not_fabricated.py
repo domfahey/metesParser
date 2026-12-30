@@ -109,6 +109,11 @@ UNREAD_QUADRANTS = [
     "N 45' and 30' E 100 feet",
     "N 1m.1 E 100 feet",  # "m" is a minutes mark here, not metres
     "N 45 m 30 s E 100 feet",
+    "N 45' 30\" E 100 feet",  # minutes and seconds, not feet and inches
+    "N 45' 30 inches E 100 feet",
+    "N 45 feet E 100 feet",
+    "N 45' 30\" to E 100 feet",
+    "N 45' 30\"; E 100 feet",
 ]
 
 # A compound direction is not the due direction it starts with.
@@ -134,6 +139,8 @@ COMPOUND_DUE = [
     "northeasterly, not due North, 100 feet",
     "due North: East 100 feet",
     "due North + East 100 feet",
+    "due North, East 100 feet",
+    "due North, E. 100 feet",
     "due North or East 100 feet",
     "due North then East 100 feet",
     "due Northeastern 100 feet",
@@ -168,6 +175,10 @@ RELATIVE_DUE = [
     "parallel with the line which runs due North 100 feet",
     "measured from the meridian due North 100 feet",
     "making an angle of 45 degrees with due North 100 feet",
+    "10 degrees east of a bearing of due North 100 feet",
+    "variation from a course of due North 100 feet",
+    "due North, delta 45 degrees East 100 feet",
+    "due North a central angle of 45 degrees East 100 feet",
 ]
 
 
@@ -243,6 +254,22 @@ def test_unstated_due_direction_gives_no_azimuth_and_does_not_verify(first_cours
         ("THENCE due North and E. J. Brown 100 feet", 0.0),
         ("THENCE due North 100' feet to a pin", 0.0),
         ("THENCE S 100' feet to a pin", 180.0),
+        # Review of PR #105: wordings that state the course's own due direction.
+        ("THENCE on a bearing of due North 100 feet to a pin", 0.0),
+        ("THENCE in a direction of due North 100 feet to a pin", 0.0),
+        ("THENCE with said line due North 100 feet to a pin", 0.0),
+        ("THENCE with the fence due North 100 feet to a pin", 0.0),
+        ("THENCE along the line of said fence due North 100 feet to a pin", 0.0),
+        ("THENCE due East 100 feet W of the barn", 90.0),
+        ("THENCE S 100 ft E of the barn", 180.0),
+        ("THENCE due North 100 feet, E. Smith's line", 0.0),
+        ("THENCE due North 100' 6\" to a pin", 0.0),
+        ("THENCE S 100' 6\" to a pin", 180.0),
+        ("THENCE S 100' 6 inches to a pin", 180.0),
+        ("THENCE due North, East of the road, 100 feet to a pin", 0.0),
+        ("THENCE due North, Easterly along the road, 100 feet to a pin", 0.0),
+        ("THENCE due North, West Elm Street being the line, 100 feet to a pin", 0.0),
+        ("THENCE due North, E. J. Brown's line, 100 feet to a pin", 0.0),
         ("THENCE S 10°30' W 100 feet to a pin", 190.5),
     ],
 )
@@ -261,6 +288,20 @@ def test_stated_due_direction_is_still_read(course: str, azimuth: float) -> None
 )
 def test_curve_due_phrase_that_is_not_its_tangent_gives_no_azimuth(curve: str) -> None:
     assert _package("THENCE " + curve + " to a pin")[0].bearing_azimuth_deg_from_north is None
+
+
+@pytest.mark.parametrize(
+    "curve",
+    [
+        "along a curve to the right, from a tangent bearing due North, with a central angle of "
+        "30 degrees, radius 100 feet, arc length 52.36 feet",
+        "due North, along a curve to the right with a delta of 30°00'00\" and a radius of 100 feet",
+        "along a curve to the right, from a tangent bearing of due North, radius 100 feet, "
+        "arc length 52.36 feet",
+    ],
+)
+def test_curve_with_its_own_due_tangent_keeps_it(curve: str) -> None:
+    assert _package("THENCE " + curve + " to a pin")[0].bearing_azimuth_deg_from_north == 0.0
 
 
 def test_due_square_still_verifies() -> None:
@@ -296,6 +337,9 @@ def test_relative_due_phrase_is_kept_verbatim_with_a_note() -> None:
         "to a point" + " " * 20000 + "due North",
         "due North" + ".,:+|-" * 5000 + "x",
         "due North " + "1" * 20000,
+        "to a point" + " " * 20000 + "x due North",
+        "of the" + " " * 20000 + "x due North",
+        "with the line" + " " * 20000 + "x due North",
     ],
 )
 def test_due_direction_patterns_do_not_backtrack(text: str) -> None:
@@ -305,4 +349,16 @@ def test_due_direction_patterns_do_not_backtrack(text: str) -> None:
 
     start = time.perf_counter()
     extract_direction(text)
+    assert time.perf_counter() - start < 1.0
+
+
+def test_course_length_check_does_not_backtrack_on_space_runs() -> None:
+    import time
+
+    from mp_parse.normalizer import expand_assessor_abbreviations, is_course_length
+
+    text = "thence S 100" + " " * 20000 + "x"
+    start = time.perf_counter()
+    is_course_length(text, text.index("100"))
+    expand_assessor_abbreviations(text)
     assert time.perf_counter() - start < 1.0

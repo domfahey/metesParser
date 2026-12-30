@@ -285,7 +285,12 @@ _NAME = (
 # direction, not the due direction it starts with. After "by" or "and", a capitalised
 # name ("by East Market Street", "and E. J. Brown") is a boundary, not a direction.
 _COMPOUND_AFTER_DUE = re.compile(
-    rf"[\s.,:+|\u00d7\-\u2010-\u2015\u2212/&(]*(?:(?:or|then)\s+)?(?:{_CARDINAL_WORD})(?!{_NAME})"
+    rf"[\s.:+|\u00d7\-\u2010-\u2015\u2212/&(]*(?:(?:or|then)\s+)?(?:{_CARDINAL_WORD})(?!{_NAME})"
+    # After a comma a compass word may begin a description ("due North, East of the
+    # road, 100 feet"); it is part of the direction when a number, the clause end or
+    # the next words of the course follow it ("due North, East 100 feet").
+    rf"|[\s.]*,[\s.,]*(?:(?:or|then)\s+)?(?:{_CARDINAL_WORD})"
+    r"(?=[\s.,]*(?:\d|$|;|(?:to|thence|feet)\b))"
     rf"|[\s.,]*(?:and|by)\s+(?:{_CARDINAL_WORD})(?!{_NAME})(?![\s.]+(?-i:[A-Z]))",
     re.IGNORECASE,
 )
@@ -298,20 +303,40 @@ _LOCATES_AFTER = re.compile(r"[\s.]*,?\s*(?:of\b(?!\s*\d)|thereof\b|therefrom\b)
 # Words that make the due direction another line's or an offset from it ("at right
 # angles to due East", "10 degrees east of due North", "parallel with the line which
 # runs due North", "concave due North").
+# "on a bearing of due North" and "a tangent bearing of due North" state the
+# direction; a line the course follows ("with said line due North") is not one whose
+# direction is quoted unless a verb says so ("with the line which runs due North").
+_ARTICLE = r"(?:\s++(?:a|an|the|said))?"
+_LINE = r"\s++(?:line|fence|meridian|course)"
 _GOVERNED_BEFORE = re.compile(
-    r"\b(?:of|from|to|with|not|concave|convex)(?:\s+(?:a|an|the|said))?"
-    r"(?:\s+(?:line|fence|meridian|course)(?:\s+(?:which|that))?"
-    r"(?:\s+(?:runs?|running|bears?|bearing|lies|lying))?)?\s*,?\s*$",
+    r"(?:\b(?<!bearing\s)(?<!direction\s)(?<!course\s)(?<!tangent\s)of"
+    rf"|\b(?:from|to|with|not|concave|convex)){_ARTICLE}\s*+,?\s*+$"
+    rf"|\b(?:to|from){_ARTICLE}{_LINE}\s*+,?\s*+$"
+    rf"|\b(?:of|from|to|with){_ARTICLE}\s++(?:bearing|course|direction)\s++of\s*+,?\s*+$"
+    rf"|\b(?:of|from|to|with){_ARTICLE}{_LINE}(?:\s++(?:which|that))?"
+    r"\s++(?:runs?|running|bears?|bearing|lies|lying)\s*+,?\s*+$",
     re.IGNORECASE,
 )
+# A curve's central angle is not degrees stated for its tangent.
+_CURVE_ANGLE = re.compile(
+    r"\b(?:central\s+angle|delta(?:\s+angle)?|deflection\s+angle)\b[^;,]*", re.IGNORECASE
+)
+_COMPASS_WORD = re.compile(r"\b(?:[NSEW]|North|South|East|West)\b", re.IGNORECASE)
+
+
+def _drop_curve_angle(angle: re.Match[str]) -> str:
+    """Blank a curve's angle, unless a compass word shows it is really a bearing."""
+    return angle.group(0) if _COMPASS_WORD.search(angle.group(0), 5) else " "
+
+
 # The course's end point, directly before the due direction ("100 feet to a point due
 # North and 20 feet from a stone", "to a stake 20 feet due North of the corner").
 _TERMINUS_BEFORE = re.compile(
     r"(?<!\bnext\s)\b(?:un)?to\s+(?!the\s+(?:right|left|rear)\b)"
     r"(?:(?:a|an|the|said|another|two|three)\s+)?(?:[\w.\-]+\s+){0,2}?(?:point|stake|pin|pipe"
     r"|stone|corner|monument|post|tree|oak|marker|nail|spike|bound|hub|iron|rod|mark)s?\b"
-    rf"(?:\s+(?:lying|being|situated?|located|which\s+is|that\s+is|distant)|\s+{_LENGTH.pattern})*"
-    r"\s*,?\s*$",
+    rf"(?:\s++(?:lying|being|situated?|located|which\s+is|that\s+is|distant)|\s++{_LENGTH.pattern})*+"
+    r"\s*+,?\s*+$",
     re.IGNORECASE,
 )
 
@@ -325,8 +350,10 @@ def _due_direction(text: str, match: re.Match[str]) -> str:
     by a number that is not a length. A phrase that is not converted leaves the
     azimuth empty.
     """
-    before = text[: match.start()]
-    after = text[match.end() :]
+    # Only the wording just before the due direction can disqualify it.
+    window = max(0, match.start() - 200)
+    before = text[window : match.start()]
+    after = text[match.end() : match.end() + 300]
     to_length = _LENGTH.search(after)
     ahead = after[: to_length.start()] if to_length else after
     disqualified_before = _TERMINUS_BEFORE.search(before) or _GOVERNED_BEFORE.search(before)
@@ -337,12 +364,12 @@ def _due_direction(text: str, match: re.Match[str]) -> str:
         or _LOCATES_AFTER.match(after)
         or _COMPOUND_AFTER_DUE.match(after)
         or _NAME_AFTER_DUE.match(after)
-        or _DEGREES.search(ahead.split(";")[0])
+        or _DEGREES.search(_CURVE_ANGLE.sub(_drop_curve_angle, ahead.split(";")[0]))
         or number_after
     ):
         return match.group(0).lower()
     # Keep the wording that disqualifies it, so the phrase is never a bare "due North".
-    start = disqualified_before.start() if disqualified_before else match.start()
+    start = window + disqualified_before.start() if disqualified_before else match.start()
     clause = re.match(r"[^;]{0,40}", after)
     phrase = text[start : match.end() + (len(clause.group(0)) if clause else 0)].strip()
     return phrase if due_cardinal_to_azimuth(phrase) is None else text.strip()
