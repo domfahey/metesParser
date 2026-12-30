@@ -214,7 +214,7 @@ _EW = r"(?:E|W|(?i:east|west))"
 # A quadrant-shaped token in any notation: cardinal, a number with degree, minute or
 # second marks or words only, cardinal.
 _BEARING_SHAPE = re.compile(
-    rf"(?<![A-Za-z0-9]){_N}\.?\s*\d(?:[\d\s.\-\u00b0\u00ba\u02da'\u2018\u2019\u2032\"\u201c\u201d\u2033]"
+    rf"(?<![A-Za-z0-9]){_N}\.?\s*\d(?:[\d\s.\-\u00b0\u00ba\u02da'\u2018\u2019\u2032\u02b9\"\u201c\u201d\u2033\u02ba]"
     rf"|(?i:degrees?|deg|minutes?|min|seconds?|sec|and|[dms])){{0,40}}?{_EW}(?![A-Za-z])"
 )
 
@@ -235,7 +235,7 @@ _OUT_OF_RANGE_BEARING = re.compile(
     rf"(?P<rest>[^;,]{{0,40}}?)\s*(?<![A-Za-z]){_EW}(?![A-Za-z])"
 )
 _BEARING_PART = re.compile(
-    r"\s*(?P<num>\d+(?:\.\d+)?)\s*(?P<mark>['\u2032\u2019]|\"|\u2033|\u201d|(?i:minutes?|min\b\.?"
+    r"\s*(?P<num>\d+(?:\.\d+)?)\s*(?P<mark>['\u2032\u02b9\u2019]|\"|\u2033|\u02ba|\u201d|(?i:minutes?|min\b\.?"
     r"|seconds?|sec\b\.?))?\s*-?"
 )
 

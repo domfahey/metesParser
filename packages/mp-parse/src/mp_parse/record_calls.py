@@ -40,6 +40,13 @@ from .metadata import (
     read_course_length,
     split_outside_brackets,
 )
+from .pair_roles import (
+    _COURSE_DIRECTION_WORD,
+    _NAMED_ADJOINER_BEFORE,
+    _REFERENCE_BEFORE,
+    _ROLE_WINDOW,
+    _is_line_being_run,
+)
 from .source_text import _split, _sub
 from .text_boundaries import _trim_clause_tail
 from .units import UNIT_TOKEN, VULGAR_FRACTIONS
@@ -56,6 +63,9 @@ class _CourseBearing(NamedTuple):
     distance_text: str = ""
     # The directions those tie/adjoiner pairs state, never a curve's tangent (ADR 0010).
     tie_directions: tuple[str, ...] = ()
+    # ``direction`` was read from one of those pairs: the fragment states no complete
+    # boundary course, so they were not removed before reading (ADR 0013).
+    borrowed: bool = False
 
 
 class _PreparedCourse(NamedTuple):
@@ -128,6 +138,11 @@ def _course_bearing(
         text = _without_pairs(text, others)
     # Concavity wording names the side of the curve's centre, never the travel direction.
     direction = extract_direction(_CONCAVITY_CLAUSE.sub(" ", text))
+    # Bearings are read in text order, so the first pair stating it is where it was read.
+    stated = [extract_direction(prepared.normalized[pair.start : pair.end]) for pair in pairs]
+    source = next(
+        (pair for pair, said in zip(pairs, stated, strict=True) if said == direction), None
+    )
     return _CourseBearing(
         direction,
         _verbatim_course_direction(direction, prepared.candidates, prepared.normalized_candidates),
@@ -135,7 +150,8 @@ def _course_bearing(
         # Read with bearings normalized (a bearing's "30m" minutes is never a
         # length), without tie/adjoiner pairs, whose lengths are never course lengths.
         _without_pairs(prepared.normalized, others),
-        tuple(extract_direction(prepared.normalized[pair.start : pair.end]) for pair in others),
+        tuple(said for pair, said in zip(pairs, stated, strict=True) if not pair.boundary),
+        not courses and source is not None and not source.boundary,
     )
 
 
@@ -236,7 +252,6 @@ def _boundary_course_reading(
 # ADJOINER pair describes a neighbouring line ("which line bears S 45 E 300 feet").
 # Their wording stays in the call text; they are only excluded from course reading.
 # Record calls never reach this reading: they are blanked first (``_scan_record_calls``).
-_ROLE_WINDOW = 120
 # Shared with the course-length roles (``read_course_length``). "... 2 feet
 # from|of <object>" is applied only to a pair after the first: a fragment's first
 # pair is its course unless a prefix marks it.
@@ -285,15 +300,26 @@ def _bearing_pairs(text: str) -> list[_BearingPair]:
         text = text[: preamble.start()]
     bearings = _course_bearing_spans(text)
     ends = [start for start, _ in bearings[1:]] + [len(text)] if bearings else []
-    pairs = []
-    for index, ((start, bearing_end), segment_end) in enumerate(zip(bearings, ends, strict=True)):
+    pairs: list[_BearingPair] = []
+    first = True
+    for (start, bearing_end), segment_end in zip(bearings, ends, strict=True):
+        before = text[max(0, start - _ROLE_WINDOW) : start]
+        if _REFERENCE_BEFORE.search(before):
+            pairs.append(_BearingPair(start, bearing_end, False, False))
+            continue
         length = _LENGTH_TOKEN.search(text, bearing_end, segment_end)
         end = length.end() if length else bearing_end
         complete = length is not None
-        boundary = not _is_tie_or_adjoiner(text, start) and (
-            index == 0 or not (complete and _TIE_AFTER.match(text[end : end + _ROLE_WINDOW]))
+        neighbour = _is_tie_or_adjoiner(text, start) or _NAMED_ADJOINER_BEFORE.search(before)
+        boundary = not neighbour and (
+            first or not (complete and _TIE_AFTER.match(text[end : end + _ROLE_WINDOW]))
         )
         pairs.append(_BearingPair(start, end, complete, boundary))
+        first = False
+    if len(pairs) == 1 and not pairs[0].boundary:
+        pair = pairs[0]
+        if _is_line_being_run(text, pair.start, bearings[0][1], pair.end, complete=pair.complete):
+            pairs = [pair._replace(boundary=True)]
     return pairs
 
 
@@ -309,9 +335,12 @@ def _bearing_pairs(text: str) -> list[_BearingPair]:
 # under the usual rules. Their wording is kept verbatim in notes.
 _RECORD_BEFORE = re.compile(
     r"(?<![A-Za-z])(?:per\s+(?:deed|record)|of\s+record|(?:(?:in|from|by|as\s+in)\s+(?:the\s+|said\s+)?"
-    r"(?:prior|previous|former|earlier|original|old)\s+)?(?:deed|record)|[(\[]R[)\]])\s*[:=]?\s*$",
+    r"(?:prior|previous|former|earlier|original|old)\s+)?(?:deed|record)|[(\[]R[)\]]"
+    # An old bearing ("formerly N 45 E"), never an owner recital ("now or formerly").
+    r"|(?<!\bor\s)(?<!\bor\s\s)(?<!\band\s)(?<!\band\s\s)formerly)\s*[:=]?\s*$",
     re.IGNORECASE,
 )
+_FORMERLY = re.compile(r"formerly\b", re.IGNORECASE)
 _RECORD_AFTER = re.compile(
     _LENGTH_RUN
     + r"(?:(?:per|by)\s+(?:deed|record)\b|of\s+record\b|(?P<mark>[(\[](?:R|record|deed)[)\]]))",
@@ -341,18 +370,6 @@ _GROUP_MEASURED_LABEL = re.compile(
 )
 # A road width ("(formerly X Avenue - 100.00 feet wide)") is never a record call.
 _GROUP_WIDTH = re.compile(r"(?<![A-Za-z])(?:wide|in\s+width)(?![A-Za-z])", re.IGNORECASE)
-# The course's own direction word beside a labelled pair ("thence Northeasterly 100
-# feet per deed N 44 E"): a compass word ending -erly/-ward(ly), a "due" direction,
-# or a compass word opening the course. A line or road name ("the Westerly line of",
-# "North Street") is not a direction.
-_COURSE_DIRECTION_WORD = re.compile(
-    r"(?:(?<![A-Za-z])(?:(?:north|south)(?:[\s-]*(?:east|west))?|east|west)"
-    r"(?:erly|wardly|wards?)|\bdue\s+(?:north|south|east|west)"
-    r"|(?:^|\bthence\b)\s*,?\s*(?:(?:north|south)(?:[\s-]*(?:east|west))?|east|west|N[EW]|S[EW]))"
-    r"(?![A-Za-z])(?!\s+(?:lines?|sides?|corners?|boundary|edge|most|half|part|portion|end"
-    r"|face|of|street|avenue|road|lane|drive)\b)",
-    re.IGNORECASE,
-)
 
 
 class _RecordStatement(NamedTuple):
@@ -485,6 +502,7 @@ def _record_statements(text: str, limit: int) -> list[_RecordStatement]:
     """
     bearings = list(VERBATIM_BEARING.finditer(text, 0, limit))
     openers = _reference_openers(text[:limit])
+    curve = CURVE_KEYWORD_PATTERN.search(text) is not None
     statements: list[_RecordStatement] = []
     pair_lengths: set[int] = set()
     first_course = True
@@ -498,6 +516,8 @@ def _record_statements(text: str, limit: int) -> list[_RecordStatement]:
         before = text[max(0, start - _ROLE_WINDOW) : start]
         label = "plain"
         record_before = _RECORD_BEFORE.search(before)
+        if record_before and _FORMERLY.match(record_before.group(0)) and curve:
+            record_before = None  # curves are read as before ADR 0013
         if record_before and statements and record_before.group(0).lstrip()[:1] in ("(", "["):
             # "N 45 W (R) N 45 10 W (M)", "N 45 W 100 feet (R) N 45 10 W (M)": a mark that
             # ends the previous record statement labels it, not this bearing.
@@ -559,6 +579,19 @@ def _states_own_direction(text: str, limit: int, records: list[_RecordStatement]
     return bool(_COURSE_DIRECTION_WORD.search(text))
 
 
+def _record_end(text: str, record: _RecordStatement, rival_length: bool) -> int:
+    """Return where a record-labelled bearing's record call ends."""
+    if not record.length:
+        return record.end
+    if rival_length and record.length[0] >= record.end:
+        return record.length[1]
+    if not rival_length and record.length[1] == record.end and _FORMERLY.match(text, record.start):
+        # "N 45 E, formerly N 44 E, 100 feet": "formerly" labels an old bearing, so the
+        # length after it is the course's unless the course states its own.
+        return record.start + len(text[record.start : record.length[0]].rstrip(" ,"))
+    return record.end
+
+
 def _record_spans(
     text: str, limit: int, statements: list[_RecordStatement]
 ) -> list[tuple[int, int]]:
@@ -583,13 +616,7 @@ def _record_spans(
             # "N 45 E (R) 100.5 feet (M) N 46 E 100 feet": beside a rival with its
             # own length, the length after the mark is the record's, not the course's.
             rival_length = any(s.length for s in rivals)
-            spans.extend(
-                (
-                    s.start,
-                    s.length[1] if rival_length and s.length and s.length[0] >= s.end else s.end,
-                )
-                for s in records
-            )
+            spans.extend((s.start, _record_end(text, s, rival_length)) for s in records)
         elif kind == "course" and measured_length:
             spans.extend((s.length[0], s.end) for s in records if s.length)
     course_length = measured_length or any(

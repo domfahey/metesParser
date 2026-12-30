@@ -19,7 +19,7 @@ from .units import LENGTH_NUMBER, LENGTH_UNIT, NUMERIC_DASHES, VULGAR_FRACTIONS
 # Possessive quantifiers keep long digit runs from backtracking.
 VERBATIM_BEARING = re.compile(
     r"(?<![A-Za-z])(?:North|South|N|S)\.?(?![A-Za-z])\s*+\d++(?:\.\d++)?"
-    r"(?:\s*+(?:[\u00b0\u00ba'\u2032\u2019\"\u2033\u201d-]|degrees?(?![a-z])|deg(?![a-z])\.?"
+    r"(?:\s*+(?:[\u00b0\u00ba'\u2032\u02b9\u2019\"\u2033\u02ba\u201d-]|degrees?(?![a-z])|deg(?![a-z])\.?"
     r"|d(?![a-z])|minutes?(?![a-z])|min(?![a-z])\.?|m(?![a-z])|seconds?(?![a-z])"
     r"|sec(?![a-z])\.?|s(?![a-z])|\d++(?:\.\d++)?))*+"
     r"\s*+,?\s*+(?:East|West|E|W)(?![A-Za-z])",
@@ -57,9 +57,9 @@ def normalize_dms_symbols(text: str) -> str:
     """
     text = _sub(r"[°º\u00B0\u00BA]", "°", text)
 
-    text = _sub(r"[''\u2018\u2019`\u2032]", "'", text)
+    text = _sub(r"[''\u2018\u2019`\u2032\u02b9]", "'", text)
 
-    text = _sub(r"[" "\u201c\u201d\u2033]", '"', text)
+    text = _sub(r"[" "\u201c\u201d\u2033\u02ba]", '"', text)
 
     return text
 

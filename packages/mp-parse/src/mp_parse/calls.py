@@ -98,7 +98,7 @@ from .curve_extract import _runs_along_radial as _runs_along_radial
 from .curve_extract import _stated_unread_bearing as _stated_unread_bearing
 from .curve_extract import _without_reference_bearings as _without_reference_bearings
 from .curve_extract import extract_curve_info as extract_curve_info
-from .curve_tangents import _resolve_curve_tangent
+from .curve_tangents import _resolve_course_direction
 from .dms_forms import _BEARING_PART as _BEARING_PART
 from .dms_forms import _CARDINAL_ONLY_PATTERN as _CARDINAL_ONLY_PATTERN
 from .dms_forms import _COMMA_WORD_DMS as _COMMA_WORD_DMS
@@ -161,10 +161,11 @@ from .normalizer import (
     _join_decimal_wraps,
 )
 from .normalizer import normalize_legal_description as normalize_legal_description
+from .pair_roles import _COURSE_DIRECTION_WORD as _COURSE_DIRECTION_WORD
+from .pair_roles import _ROLE_WINDOW as _ROLE_WINDOW
 from .record_calls import _ADJOINER_BEFORE as _ADJOINER_BEFORE
 from .record_calls import _CONCAVITY_CLAUSE as _CONCAVITY_CLAUSE
 from .record_calls import _CONCAVITY_DIRECTION as _CONCAVITY_DIRECTION
-from .record_calls import _COURSE_DIRECTION_WORD as _COURSE_DIRECTION_WORD
 from .record_calls import _GROUP_MEASURED_LABEL as _GROUP_MEASURED_LABEL
 from .record_calls import _GROUP_RECORD_LABEL as _GROUP_RECORD_LABEL
 from .record_calls import _GROUP_RECORD_WORD as _GROUP_RECORD_WORD
@@ -179,7 +180,6 @@ from .record_calls import _MEASURED_AFTER as _MEASURED_AFTER
 from .record_calls import _RECORD_AFTER as _RECORD_AFTER
 from .record_calls import _RECORD_BEFORE as _RECORD_BEFORE
 from .record_calls import _RECORD_MARK_AFTER as _RECORD_MARK_AFTER
-from .record_calls import _ROLE_WINDOW as _ROLE_WINDOW
 from .record_calls import _THENCE_SEPARATOR as _THENCE_SEPARATOR
 from .record_calls import _TIE_AFTER as _TIE_AFTER
 from .record_calls import _TIE_BEFORE as _TIE_BEFORE
@@ -960,14 +960,12 @@ def _extract_call(
     if course_bearing.complete_courses >= 2:
         # Never keep only the first of several courses.
         raise MultipleCoursesError(MULTIPLE_COURSES_ERROR)
-    raw_direction = course_bearing.direction
-    unread_tangent = None
-    if _describes_curve(curve_info):
-        raw_direction, unread_tangent = _resolve_curve_tangent(
-            raw_direction, course_bearing.distance_text, course_bearing.tie_directions
-        )
+    raw_direction, unread_tangent = _resolve_course_direction(
+        course_bearing, is_curve=_describes_curve(curve_info)
+    )
     # direction_text keeps the deed's wording; the normalized form is for parsing only.
-    direction_text = course_bearing.text if raw_direction else call_text.strip()
+    kept = raw_direction == course_bearing.direction
+    direction_text = (course_bearing.text if kept else raw_direction) or call_text.strip()
 
     bearing_quadrant = None
     azimuth = None
@@ -1033,6 +1031,7 @@ def _extract_call(
         and not _has_out_of_range_bearing(reading)
         and not has_curve_geometry
         and not has_boundary_endpoint
+        and not unread_tangent
         and not detect_meander(call_text)
     ):
         return None, raw_direction
@@ -1086,6 +1085,7 @@ def _extract_call(
         or has_curve
         or along
         or is_meander
+        or unread_tangent
         or re.search(r"\b[NS]\s+\d+\u00b0", reading)
         or _has_out_of_range_bearing(reading)
     )

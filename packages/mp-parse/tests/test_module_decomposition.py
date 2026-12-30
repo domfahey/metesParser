@@ -46,6 +46,7 @@ EXTRACTED_SUBMODULES = (
     "source_alignment",
     "call_audit",
     "curve_tangents",
+    "pair_roles",
 )
 
 

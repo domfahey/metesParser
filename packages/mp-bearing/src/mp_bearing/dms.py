@@ -26,8 +26,11 @@ COMPACT_DMS_BEARING = re.compile(
 # Markers may run into the closing cardinal, even in mixed symbol and word forms.
 MARK_END = r"(?!(?!(?:East|West|E|W)\b)[a-z])"
 DEGREE_MARK = rf"(?:\u00b0|\u00ba|\u02da|{_DEGREE_WORD}){MARK_END}"
-MINUTE_MARK = rf"(?:'|\u2019|\u2032|minutes?|min\.?|m){MARK_END}"
-SECOND_MARK = rf"(?:\"|\u2033|\u201d|''|\u2019\u2019|seconds?|sec\.?|s){MARK_END}"
+# U+02B9 and U+02BA are the modifier-letter primes some PDFs carry for U+2032/U+2033.
+MINUTE_MARK = rf"(?:'|\u2019|\u2032|\u02b9|minutes?|min\.?|m){MARK_END}"
+SECOND_MARK = (
+    rf"(?:\"|\u2033|\u02ba|\u201d|''|\u2019\u2019|\u02b9\u02b9|seconds?|sec\.?|s){MARK_END}"
+)
 MARKED_DMS_BEARING = re.compile(
     rf"\b(N|S|North|South)\.?\s*(\d{{1,3}})\s*{DEGREE_MARK}\s*"
     rf"(?:(\d{{1,2}})\s*{MINUTE_MARK}\s*)?"
@@ -37,8 +40,9 @@ MARKED_DMS_BEARING = re.compile(
 
 # The minute mark makes the hyphen a degree separator (N 45-30'-15" E).
 HYPHEN_MARKED_DMS_BEARING = re.compile(
-    r"\b([NS])\.?\s*(\d{1,3})\s*-\s*(\d{1,2})\s*(?:'|\u2019|\u2032)\s*-?\s*"
-    r"(?:(\d{1,2}(?:\.\d+)?)\s*(?:\"|\u2033|\u201d|''|\u2019\u2019)\s*)?([EW])\b",
+    r"\b([NS])\.?\s*(\d{1,3})\s*-\s*(\d{1,2})\s*(?:'|\u2019|\u2032|\u02b9)\s*-?\s*"
+    r"(?:(\d{1,2}(?:\.\d+)?)\s*(?:\"|\u2033|\u02ba|\u201d|''|\u2019\u2019|\u02b9\u02b9)\s*)?"
+    r"([EW])\b",
     re.IGNORECASE,
 )
 
@@ -60,7 +64,7 @@ _LEGACY_STRUCTURED_QUADRANT = re.compile(
     re.IGNORECASE,
 )
 
-_STRUCTURED_DMS_SYMBOLS = str.maketrans("º˚‘’`′“”″", "°°''''\"\"\"")
+_STRUCTURED_DMS_SYMBOLS = str.maketrans("º˚‘’`′ʹ“”″ʺ", "°°'''''\"\"\"\"")
 
 
 def compact_dms_parts(match: re.Match[str]) -> tuple[str | None, str | None]:

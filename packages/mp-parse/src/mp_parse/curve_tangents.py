@@ -6,7 +6,11 @@ import re
 from typing import NamedTuple
 
 from mp_bearing import due_cardinal_to_azimuth, parse_quadrant_bearing, quadrant_to_azimuth
-from mp_models import NEIGHBOUR_BEARING_NOT_TANGENT_NOTE_PREFIX, UNREAD_TANGENT_BEARING_NOTE_PREFIX
+from mp_models import (
+    NEIGHBOUR_BEARING_NOT_COURSE_NOTE_PREFIX,
+    NEIGHBOUR_BEARING_NOT_TANGENT_NOTE_PREFIX,
+    UNREAD_TANGENT_BEARING_NOTE_PREFIX,
+)
 
 from .curve_extract import CURVE_KEYWORD_PATTERN, CURVE_WORD
 from .dms_forms import (
@@ -19,7 +23,8 @@ from .dms_forms import (
     _ends_with,
     extract_direction,
 )
-from .record_calls import _CONCAVITY_CLAUSE, _ROLE_WINDOW, _is_tie_or_adjoiner
+from .pair_roles import _COURSE_DIRECTION_WORD, _ROLE_WINDOW
+from .record_calls import _CONCAVITY_CLAUSE, _CourseBearing, _is_tie_or_adjoiner
 
 # Any stated angle: a number with a degree mark or word, with the cardinals and
 # minutes around it when stated, or an azimuth. Minute marks are deliberately open
@@ -146,6 +151,35 @@ def _resolve_curve_tangent(
     ):
         return "", f"{NEIGHBOUR_BEARING_NOT_TANGENT_NOTE_PREFIX}{direction!r}"
     return direction, None
+
+
+def _resolve_course_direction(course: _CourseBearing, *, is_curve: bool) -> tuple[str, str | None]:
+    """Return the direction a course may keep and a blocking note, if any.
+
+    A curve's tangent is resolved by ``_resolve_curve_tangent``. A straight course
+    whose direction was read from a tie, adjoining or reference line's bearing
+    (``_CourseBearing.borrowed``) loses it (ADR 0013): the bearing is the other
+    line's. The course keeps a compass word of its own ("Northeasterly 100 feet to a
+    pin, said pin being N 45 E ..."), which stays cardinal only. A bearing left once
+    those pairs are removed is not taken instead: it may be another tie the parser
+    does not recognise. The note quotes the bearing as the neighbour's.
+    """
+    if is_curve:
+        return _resolve_curve_tangent(course.direction, course.distance_text, course.tie_directions)
+    if not course.borrowed:
+        return course.direction, None
+    rest = _CONCAVITY_CLAUSE.sub(" ", course.distance_text)
+    # A line or road name ("the south line of Smith") is not the course's direction.
+    word = (
+        None if _is_bearing_form(extract_direction(rest)) else _COURSE_DIRECTION_WORD.search(rest)
+    )
+    note = f"{NEIGHBOUR_BEARING_NOT_COURSE_NOTE_PREFIX}{course.direction!r}"
+    return (word.group(0).split()[-1].lower() if word else ""), note
+
+
+def _is_bearing_form(direction: str) -> bool:
+    """Return True for a quadrant, packed or due bearing, as opposed to a compass word."""
+    return bool(_course_bearing_spans(direction))
 
 
 def _azimuth_of(direction: str) -> float | None:

@@ -9,7 +9,7 @@ import re
 from decimal import Decimal, InvalidOperation
 
 QUADRANT_PATTERN = re.compile(
-    r"\b(North|South|N|S)(?>\s*)([0-8]?[0-9]|90)[°º](?>\s*)(?:([0-5]?[0-9])['′],?(?>\s*)|,(?>\s*))?(?:([0-5]?[0-9](?:\.\d+)?)[\"″](?>\s*))?(East|West|E|W)(?![A-Za-z_])",
+    r"\b(North|South|N|S)(?>\s*)([0-8]?[0-9]|90)[°º](?>\s*)(?:([0-5]?[0-9])['′ʹ],?(?>\s*)|,(?>\s*))?(?:([0-5]?[0-9](?:\.\d+)?)[\"″ʺ](?>\s*))?(East|West|E|W)(?![A-Za-z_])",
     re.IGNORECASE,
 )
 
