@@ -252,7 +252,11 @@ def _audit_single_call(
         )
 
     # --- Flags ---
-    is_due = due_cardinal_to_azimuth(raw_direction) is not None if raw_direction else False
+    is_due = (
+        bool(raw_direction)
+        and due_cardinal_to_azimuth(raw_direction) is not None
+        and call.bearing_azimuth_deg_from_north is not None
+    )
     cardinal_only = False
     if raw_direction and not call.bearing_quadrant and not is_due:
         if _CARDINAL_ONLY_PATTERN.fullmatch(raw_direction.strip()):

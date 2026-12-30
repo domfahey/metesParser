@@ -10,7 +10,7 @@ import mp_bearing.azimuth as package_azimuth
 import mp_bearing.curves as package_curves
 import mp_bearing.deltas as package_deltas
 import mp_models
-from mp_models import split_notes
+from mp_models import UNACCOUNTED_BEARING_NOTE_PREFIX, split_notes
 
 from .models import DeedCall, Point
 
@@ -144,6 +144,8 @@ class BearingConverter:
     @classmethod
     def enrich_call_with_azimuth(cls, call: DeedCall) -> DeedCall:
         """Add azimuth to a DeedCall if bearing_quadrant or 'due {cardinal}' is present."""
+        if UNACCOUNTED_BEARING_NOTE_PREFIX in (call.notes or ""):
+            return call  # removed on purpose: only a reviewer supplies it
         if call.bearing_quadrant and call.bearing_azimuth_deg_from_north is None:
             azimuth = cls.bearing_to_azimuth(call.bearing_quadrant)
             if azimuth is not None:

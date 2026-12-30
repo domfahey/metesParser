@@ -91,13 +91,18 @@ def test_bare_cardinal_course_still_reads_due_south() -> None:
         "THENCE S 100' to a pin",
         "THENCE S 100-1/2 feet to a pin",
         "THENCE S 100½ feet to a pin",
-        "THENCE S 100 & E 50 feet to a pin",
     ],
 )
 def test_distance_forms_still_read_as_due_south(text: str) -> None:
-    """Thousands groups, foot marks, fractions and a following "& E" stay due South."""
+    """Thousands groups, foot marks and fractions stay due South."""
     calls = extract_calls(text)[0]
     assert calls[0].bearing_azimuth_deg_from_north == 180.0
+
+
+def test_two_due_courses_joined_by_an_ampersand_are_not_one_course() -> None:
+    """Read as due South 50 feet: the first course's direction with the second's length."""
+    call = extract_calls("THENCE S 100 & E 50 feet to a pin")[0][0]
+    assert call.bearing_azimuth_deg_from_north is None
 
 
 def test_thousands_distance_on_a_later_course_still_reads_as_due_north() -> None:
