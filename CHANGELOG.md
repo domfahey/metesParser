@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Documentation drift:** the architecture, API, developer, contributing and plugin guides now match the code: `extract_calls()` returns `(flat_calls, tracts)`, closure diagnosis, description comparison and the browser scenario calculator cover supported circular arcs, `call.quality` is not populated by verification, the `metesparser` CLI lists `export` and `batch`, the unit table includes `us_survey_feet`, and monolith `models.py` is mirrored by hand.
 - **CI security audit:** ignores Pillow advisory GHSA-rr9w-vmjp-9cg9 (CVE-2026-137940) until a fixed release exists. It concerns `ImageMath` integer division, which neither this project nor its Pillow-using dependencies call. See [TESTING.md](docs/TESTING.md#ci-jobs-and-security-audit).
 - **Review engine 3.0.1 (`mp-review`):** `ENGINE_VERSION` is now 3.0.1 because the bearing fixes below change parse results, so reviews saved by the 3.0.0 engine inspect as stale and must be re-run. Package versions: `mp-review`, `mp-parse` and `mp-verify` 3.0.1, `mp-bearing` 1.2.1, `mp-models` 2.2.0, `mp-ocr` 2.0.1; installing `mp-review` or the root package brings in all that it uses.
 

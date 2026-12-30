@@ -365,7 +365,7 @@ Users requested ability to parse deeds using chains (1 chain = 66 ft).
 
 ## Testing
 ```bash
-uv run pytest tests/unit/test_text_parser.py::TestDistanceExtraction -v --no-cov
+uv run pytest tests/unit/test_call_extractor.py::TestDistanceExtraction -v --no-cov
 ```
 
 ## Breaking Changes

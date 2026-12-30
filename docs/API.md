@@ -43,7 +43,8 @@ from metesparser.bearing_converter import BearingConverter
 
 # Parse quadrant bearing
 parsed = BearingConverter.parse_quadrant_bearing("S 56°40' W")
-# Returns: ("S", 56.667, "W")
+# Returns: ("S", 56.666666666666664, "W"); None when the text is not a
+# readable quadrant bearing (for example "S 56 40' W", with no degree mark)
 
 # Convert to azimuth
 azimuth = BearingConverter.quadrant_to_azimuth("S", 56.667, "W")
@@ -51,14 +52,14 @@ azimuth = BearingConverter.quadrant_to_azimuth("S", 56.667, "W")
 
 # Calculate deltas
 dx, dy = BearingConverter.calculate_deltas(azimuth=45.0, distance_ft=100.0)
-# Returns: (70.71, 70.71)
+# Returns about (70.711, 70.711), unrounded
 
 # Curve properties
 props = BearingConverter.calculate_curve_properties(
     radius_ft=50.0,
     delta_deg=90.0
 )
-# Returns: {"radius_ft": 50.0, "delta_deg": 90.0, "arc_length_ft": 78.54, ...}
+# Returns unrounded values: {"radius_ft": 50.0, "delta_deg": 90.0, "arc_length_ft": 78.5398..., ...}
 ```
 
 ### CallExtractor
@@ -465,9 +466,10 @@ result = ClosureChecker.verify_closure(calls)
 # Overall confidence score (0.0 - 1.0)
 print(f"Confidence: {result.confidence_score:.2f}")
 
-# Per-call quality (high / medium / low)
+# Per-call quality (high / medium / low). Verification does not populate
+# `call.quality`; compute the rating on demand.
 for call in calls:
-    print(f"Course {call.course}: quality={call.quality}")
+    print(f"Course {call.course}: quality={ClosureChecker.score_call_quality(call)}")
 
 # Enhanced closure summary with precision ratio
 summary = ClosureChecker.get_closure_summary(result)
