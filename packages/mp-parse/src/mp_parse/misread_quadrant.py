@@ -23,32 +23,43 @@ from mp_models import (
 )
 
 from .dms_forms import _DUE_COURSE_BEARING
+from .units import VULGAR_FRACTIONS
 
 _I = re.IGNORECASE
 _WINDOW = 120  # characters read on either side of a due direction
 _QUOTED = 60
 
-_NUMBER = r"\d+(?:,\d{3})*(?:\.\d+)?"
+_NUMBER = r"(?:\d+,\d{1,2}(?!\d)|\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)"
+_SLASHED = r"\d+\s*[/⁄]\s*\d+"
 _SMALL_NUMBER = (
     r"(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve"
     r"|(?:thir|four|fif|six|seven|eigh|nine)teen"
     r"|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|half)"
 )
 _FRACTION = (
-    r"(?:\s*[-&]?\s*(?:and\s+)?(?:\d+\s*[/⁄]\s*\d+|[¼½¾⅛⅜⅝⅞])"
+    rf"(?:\s*[-&]?\s*(?:and\s+)?(?:{_SLASHED}|[{VULGAR_FRACTIONS}])"
     r"|\s+and\s+(?:(?:a|an|one|two|three)[\s-]+)?(?:half|quarters?|fourths?|thirds?)\b)?"
 )
-_LEADING_NUMBER = re.compile(rf"[\s,.:;]*(?P<value>{_NUMBER}){_FRACTION}", _I)
+_LEADING_NUMBER = re.compile(
+    rf"(?:[\s,:;]|\.(?!\d))*(?:(?P<fraction>{_SLASHED})|(?P<value>{_NUMBER}){_FRACTION})", _I
+)
+_ZERO_ANGLE = re.compile(  # "due North 0°00'00\" 100 feet" states due North twice
+    r"[\s,]*0+\s*(?:[°º˚]|degrees?\b)(?:\s*0+\s*(?:['’′]|minutes?\b))?"
+    r"(?:\s*0+\s*(?:[\"”″]|seconds?\b))?",
+    _I,
+)
 _APPROXIMATELY = r"(?:\s*,?\s*\(?\s*(?:more\s+or\s+less|plus\s+or\s+minus|\+\s?/\s?-|±)\s*\)?)?"
 _UNIT = re.compile(
     rf"\s*(?:\([^()]{{0,60}}\)\s*)?{_APPROXIMATELY}\s*-?\s*"
-    r"(?:(?:lineal|linear|english|american|french|survey|u\.?\s?s\.?|measured|full)\s+){0,3}"
+    r"(?:(?:lineal|linear|english|american|french|survey|engineer|u\.?\s?s\.?|measured|full)\s+){0,3}"
     r"(?:feet|foot|ft|chains?|chs?|links?|lks?|rods?|rds?|poles?|perch(?:es)?|yards?|yds?"
-    r"|met(?:er|re)s?|m|miles?|varas?|arpents?|furlongs?|inch(?:es)?|in)(?![A-Za-z])\.?",
+    r"|met(?:er|re)s?|m|miles?|varas?|arpents?|toises?|furlongs?|inch(?:es)?|in)(?![A-Za-z])\.?",
     _I,
 )
 _FOOT_MARK = re.compile(r"\s*['’′´ʹ](?!['’′´ʹ])")
-_INCHES = re.compile(rf"\s*-?\s*{_NUMBER}{_FRACTION}\s*(?:[\"”″ʺ]|''|’’|in(?:ch(?:es)?)?\b\.?)", _I)
+_INCHES = re.compile(
+    rf"\s*-?\s*(?:{_SLASHED}|{_NUMBER}{_FRACTION})\s*(?:[\"”″ʺ]|''|’’|in(?:ch(?:es)?)?\b\.?)", _I
+)
 # After a number with no unit, the course may only end or go on to its endpoint.
 _NO_UNIT_NEEDED = re.compile(
     rf"\s*(?:\([^()]{{0,60}}\)\s*)?{_APPROXIMATELY}\s*,?\s*"
@@ -61,7 +72,7 @@ _ANGLE_GOES_ON = re.compile(
 )
 
 _PLACE = (
-    r"(?:['’]?ly\s+)?(?:of|from|line|lines|side|street|st|avenue|ave|road|rd|drive|dr|lane|ln|blvd"
+    rf"(?:['’]?ly\s+)?(?:{_SLASHED}\s*(?:corner|cor|of|line|section|sec)|of|from|line|lines|side|street|st|avenue|ave|road|rd|drive|dr|lane|ln|blvd"
     r"|boulevard|highway|parkway|route|right|r/w|row|boundary|corner|half|quarter|edge|bank"
     r"|margin|property|section|lot|end|part|portion|wall|fence|easement|bounds?)\b"
 )
@@ -127,7 +138,7 @@ def _block_misread_quadrant(call: DeedCall, reading: str) -> DeedCall:
     if azimuth is None or call.bearing_quadrant:
         return call
     try:
-        phrase = _leftover(reading, azimuth)
+        phrase = _leftover(reading, azimuth, call.distance_ft)
         if phrase is None:
             return call
         note = _note(phrase)
@@ -151,11 +162,12 @@ def _note(phrase: str) -> str:
     return f"{UNACCOUNTED_BEARING_NOTE_PREFIX}{quoted!r}"
 
 
-def _leftover(text: str, azimuth: float) -> str | None:
+def _leftover(text: str, azimuth: float, length: float | None) -> str | None:
     """The wording at a due direction that a misread quadrant left, if there is any.
 
     ``text`` is normalized, so "N 45o E" is quoted as "due North 45o E".
     """
+    text = " ".join(text.split())
     first = True
     for due in _DUE_COURSE_BEARING.finditer(text):
         if due_cardinal_to_azimuth(due.group().replace("ſ", "s")) != azimuth:
@@ -164,7 +176,8 @@ def _leftover(text: str, azimuth: float) -> str | None:
         angle = _ANGLE_BEFORE.search(before) if first else None
         if angle:  # "10 degrees east of due North"
             return text[max(0, due.start() - _QUOTED) : due.end()]
-        if _is_leftover(text[due.end() : due.end() + _WINDOW], azimuth):
+        after = text[due.end() : due.end() + _WINDOW]
+        if _is_leftover(after, azimuth) or (first and _is_another_number(after, length)):
             return text[due.start() : due.start() + _QUOTED]
         first = False
     return None
@@ -172,6 +185,8 @@ def _leftover(text: str, azimuth: float) -> str | None:
 
 def _is_leftover(after: str, azimuth: float) -> bool:
     """True when the words directly after a due direction belong to a misread quadrant."""
+    zero = _ZERO_ANGLE.match(after)
+    after = after[zero.end() :] if zero else after
     second = _SECOND[azimuth].match(after)
     if second:
         following = second.group("next").lower()
@@ -179,9 +194,25 @@ def _is_leftover(after: str, azimuth: float) -> bool:
     if _BY_ANGLE[azimuth].match(after) or _WORDED_ANGLE.match(after):
         return True
     number = _LEADING_NUMBER.match(after)
-    return number is not None and not _is_length(
-        float(number.group("value").replace(",", "")), after[number.end() :], azimuth
-    )
+    return number is not None and not _is_length(_value(number), after[number.end() :], azimuth)
+
+
+def _value(number: re.Match[str]) -> float:
+    return float((number.group("value") or "0").replace(",", ""))
+
+
+def _is_another_number(after: str, length: float | None) -> bool:
+    """True for a number that could be degrees, has no written unit and is not the length.
+
+    "N 45' F. 100 feet": the course is 100 feet long, so the 45 is not its length.
+    """
+    number = _LEADING_NUMBER.match(after)
+    if number is None or number.group("value") is None or length is None:
+        return False
+    value = _value(number)
+    if not 0 < value <= 90 or _UNIT.match(after[number.end() :]):
+        return False
+    return abs(value - length) >= 1
 
 
 def _is_length(value: float, rest: str, azimuth: float) -> bool:

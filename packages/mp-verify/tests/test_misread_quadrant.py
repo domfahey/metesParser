@@ -19,6 +19,7 @@ from mp_models import (
 from mp_parse import calls as calls_module
 from mp_parse import misread_quadrant
 from mp_parse.calls import enrich_calls_with_azimuths, extract_calls
+from mp_parse.misread_quadrant import _leftover
 from mp_verify import verify_closure
 
 _FIELDS = {"bearing_azimuth_deg_from_north", "bearing_quadrant", "notes"}
@@ -132,6 +133,17 @@ MISREAD = [
     "N 45m 1/2 W 100 feet along Smith to a pin",
     "N 100 feet 45° E to a pin",
     "N 100 feet, 45 degrees East, to a pin",
+    "N 45' F. 100 feet",
+    "N 45' 30\" F 100 feet",
+    "N 45' Bast 100 feet",
+    "N 45' VV 100 feet",
+    "N 45' OO' E 100 feet",
+    "N 45' a distance of 100 feet",
+    "N 45. F. 100 feet",
+    "N 45; F 100 feet",
+    "N 45 along land of Smith 100 feet to a pin",
+    "N 45'| E 100 feet",
+    "N 45' (E) 100 feet",
 ]
 MISREAD_CURVES = [
     "N 45o E, along a curve to the right with a radius of 100 feet and an arc length of 50 feet",
@@ -275,6 +287,15 @@ DUE_KEPT = [
     "due North at a 90° angle to Elm Street 100 feet",
     "due North (0°00'00\") 100 feet",
     "due North along a 5° curve in the road 100 feet",
+    "due North 100 feet to S 1/4 corner of Section 9",
+    "due North 100 feet to E 1/4 corner of Section 9",
+    "due North 100 feet to E 1/4 COR SEC 9",
+    "due North 100 feet to E1/4 corner of Sec. 5",
+    "due North 100 feet along E 1/2 of Lot 6",
+    "due North 100 feet to E 1/16 line",
+    "due North 0°00'00\" 100 feet to a pin",
+    "due North, 0°00'00\", 100 feet to a pin",
+    "due North 00 degrees 00 minutes 100 feet to a pin",
 ]
 # Another line's clear bearing is outside this check: it is read as before.
 CLEAR_KEPT = [
@@ -343,6 +364,32 @@ def test_due_east_and_west_leave_the_same_leftovers(first: str, second: str) -> 
 )
 def test_length_that_could_be_degrees_is_kept(wording: str) -> None:
     assert _read(_square(wording))[0].bearing_azimuth_deg_from_north == 0.0
+
+
+@pytest.mark.parametrize(
+    ("wording", "feet"),
+    [
+        ("North 1/2 mile to a stone", 2640),
+        ("North 1⁄4 mile to a stone", 1320),
+        ("north 3/4 chain to a stake", 49.5),
+        ("due North 20/100 chains to a stake", 13.2),
+        ("North 16⅔ feet to a pin", 16 + 2 / 3),
+        ("due North 60' 5/8\" rebar", 60),
+        ("due North .5' to a stone", 0.5),
+        ("due North 60' 1/2\" iron rod set", 60),
+    ],
+)
+def test_fraction_is_a_length(wording: str, feet: float) -> None:
+    call = _read(_square(wording))[0]
+    assert call.bearing_azimuth_deg_from_north == 0.0
+    assert call.distance_ft == pytest.approx(feet)
+
+
+def test_long_run_of_spaces_is_quick() -> None:
+    start = time.process_time()
+    for filler in (" ", "( ", ", ", "- "):
+        _leftover("due North 45" + filler * 110 + "X 100 feet", 0.0, 100.0)
+    assert time.process_time() - start < 0.1
 
 
 @pytest.mark.parametrize(
