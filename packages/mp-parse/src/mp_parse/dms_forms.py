@@ -272,7 +272,12 @@ def _has_out_of_range_bearing(text: str) -> bool:
 
 
 _DUE_CARDINAL = re.compile(r"\bdue\s+(?:north|south|east|west|[NSEW])\b", re.IGNORECASE)
-_CARDINAL_WORD = r"(?:(?:north|south)(?:east|west)?|east|west)(?:erly|ward(?:ly)?|ern)?\b|[NSEW]\b"
+# A single letter before a slash is an abbreviation ("w/ the line", "n/f Smith") unless
+# another compass letter or "ly" follows ("N/E", "E/ly").
+_CARDINAL_WORD = (
+    r"(?:(?:north|south)(?:east|west)?|east|west)(?:erly|ward(?:ly)?|ern)?\b"
+    r"|[NSEW]\b(?!/(?!(?:[NSEW]|ly)\b))"
+)
 # A street, side or owner after a compass word names a boundary ("by West Street",
 # "by Eastman's lot", "Due North Drive"), not a direction.
 _NAME = (
@@ -312,14 +317,31 @@ _GOVERNED_BEFORE = re.compile(
     r"(?:\b(?<!bearing\s)(?<!direction\s)(?<!course\s)(?<!tangent\s)of"
     rf"|\b(?:from|to|with|not|concave|convex)){_ARTICLE}\s*+,?\s*+$"
     rf"|\b(?:to|from){_ARTICLE}{_LINE}\s*+,?\s*+$"
-    rf"|\b(?:of|from|to|with){_ARTICLE}\s++(?:bearing|course|direction)\s++of\s*+,?\s*+$"
+    rf"|\b(?:of|from|to|(?:parallel|angles?|degrees?)\s+with){_ARTICLE}"
+    r"\s++(?:bearing|course|direction)(?:\s++of)?\s*+,?\s*+$"
     rf"|\b(?:of|from|to|with){_ARTICLE}{_LINE}(?:\s++(?:which|that))?"
     r"\s++(?:runs?|running|bears?|bearing|lies|lying)\s*+,?\s*+$",
+    re.IGNORECASE,
+)
+# "turning to a course of due North": the course's own new direction, unless the turn
+# is measured from it ("turning at right angles to a course of due North").
+_TURNS_TO = re.compile(
+    r"\b(?:turn|chang|alter|bend|deflect|swing|veer|shift)\w*+"
+    r"(?:(?!\b(?:angles?|parallel|perpendicular|normal)\b)[^;,]){0,40}?"
+    rf"\s(?:un)?to{_ARTICLE}\s++(?:bearing|course|direction)(?:\s++of)?\s*+,?\s*+$",
     re.IGNORECASE,
 )
 # A curve's central angle is not degrees stated for its tangent.
 _CURVE_ANGLE = re.compile(
     r"\b(?:central\s+angle|delta(?:\s+angle)?|deflection\s+angle)\b[^;,]*", re.IGNORECASE
+)
+# On a curve, these also state its angle ("through an angle of 30 degrees", "with an
+# included angle of 30 degrees", "through 30 degrees").
+_CURVE_CONTEXT = re.compile(r"\b(?:curve|curving|arc)\b", re.IGNORECASE)
+_WORDED_CURVE_ANGLE = re.compile(
+    r"\b(?:through|subtending|(?:with|having)\s+an?(?:\s+\w+)?\s+angle"
+    r"|(?:included|interior|intersection|sweep)\s+angle)\b[^;,]*",
+    re.IGNORECASE,
 )
 _COMPASS_WORD = re.compile(r"\b(?:[NSEW]|North|South|East|West)\b", re.IGNORECASE)
 
@@ -356,7 +378,12 @@ def _due_direction(text: str, match: re.Match[str]) -> str:
     after = text[match.end() : match.end() + 300]
     to_length = _LENGTH.search(after)
     ahead = after[: to_length.start()] if to_length else after
-    disqualified_before = _TERMINUS_BEFORE.search(before) or _GOVERNED_BEFORE.search(before)
+    disqualified_before = _TERMINUS_BEFORE.search(before)
+    if not disqualified_before and not _TURNS_TO.search(before):
+        disqualified_before = _GOVERNED_BEFORE.search(before)
+    angles = _CURVE_ANGLE.sub(_drop_curve_angle, ahead.split(";")[0])
+    if _CURVE_CONTEXT.search(text):
+        angles = _WORDED_CURVE_ANGLE.sub(_drop_curve_angle, angles)
     digit = re.match(r"[\s.,]*(?=\d)", after)
     number_after = digit is not None and not is_course_length(after, digit.end())
     if not (
@@ -364,7 +391,7 @@ def _due_direction(text: str, match: re.Match[str]) -> str:
         or _LOCATES_AFTER.match(after)
         or _COMPOUND_AFTER_DUE.match(after)
         or _NAME_AFTER_DUE.match(after)
-        or _DEGREES.search(_CURVE_ANGLE.sub(_drop_curve_angle, ahead.split(";")[0]))
+        or _DEGREES.search(angles)
         or number_after
     ):
         return match.group(0).lower()

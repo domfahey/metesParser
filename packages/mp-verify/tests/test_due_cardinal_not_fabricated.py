@@ -60,6 +60,15 @@ def _first_course_not_due(first_course: str) -> None:
 # Quadrant bearings whose degree mark, fraction or separator the parser cannot read.
 UNREAD_QUADRANTS = [
     "N 45o E 100 feet",
+    "N 45 and 30 minutes E 100 feet to a pin",
+    "N 45 and 1/2 E 100 feet",
+    "N 45 and one-half E 100 feet",
+    "N 45 and a half degrees E 100 feet",
+    "N 45 and thirty minutes E 100 feet",
+    "N 45 and 30 seconds W 100 feet",
+    "N 45 and 30 min. 15 sec. E 100 feet",
+    "N 45 more or less E 100 feet",
+    "N 45, more or less, East 100 feet",
     "N 45O E 100 feet",
     "N 45 o E 100 feet",
     "N 45, E 100 feet",
@@ -139,6 +148,8 @@ COMPOUND_DUE = [
     "northeasterly, not due North, 100 feet",
     "due North: East 100 feet",
     "due North + East 100 feet",
+    "due North E/ly 100 feet",
+    "due North N/E 100 feet",
     "due North, East 100 feet",
     "due North, E. 100 feet",
     "due North or East 100 feet",
@@ -176,6 +187,17 @@ RELATIVE_DUE = [
     "measured from the meridian due North 100 feet",
     "making an angle of 45 degrees with due North 100 feet",
     "10 degrees east of a bearing of due North 100 feet",
+    "parallel with a bearing of due North 100 feet",
+    "parallel with a bearing due North 100 feet",
+    "parallel to a direction due North 100 feet",
+    "at right angles to a bearing due North 100 feet",
+    "10 degrees east of a bearing due North 100 feet",
+    "45 degrees from a direction due North 100 feet",
+    "at an angle of 45 degrees with a bearing of due North 100 feet",
+    "at right angles to a bearing of due North 100 feet",
+    "turning at right angles to a course of due North 100 feet",
+    "turning perpendicular to a course due North 100 feet",
+    "due North turning through an angle of 45 degrees 100 feet",
     "variation from a course of due North 100 feet",
     "due North, delta 45 degrees East 100 feet",
     "due North a central angle of 45 degrees East 100 feet",
@@ -266,6 +288,20 @@ def test_unstated_due_direction_gives_no_azimuth_and_does_not_verify(first_cours
         ("THENCE due North 100' 6\" to a pin", 0.0),
         ("THENCE S 100' 6\" to a pin", 180.0),
         ("THENCE S 100' 6 inches to a pin", 180.0),
+        ("THENCE due North w/ the line of Smith 100 feet to a pin", 0.0),
+        ("THENCE due North w/Smith 100 feet to a pin", 0.0),
+        ("THENCE due North n/f Smith 100 feet to a pin", 0.0),
+        ("THENCE with a bearing of due North 100 feet to a pin", 0.0),
+        ("THENCE along a line with a bearing of due North 100 feet to a pin", 0.0),
+        ("THENCE turning to a course of due North 100 feet to a pin", 0.0),
+        ("THENCE turning left to a bearing of due North 100 feet to a pin", 0.0),
+        ("THENCE changing to a course due North 100 feet to a pin", 0.0),
+        ("THENCE deflecting to a bearing of due North 100 feet to a pin", 0.0),
+        ("THENCE with a bearing due North 100 feet to a pin", 0.0),
+        ("THENCE S 100' along E. Smith's land", 180.0),
+        ("THENCE S 100' to W/S of road", 180.0),
+        ("THENCE S 100' more or less along the West line of Smith", 180.0),
+        ("THENCE S 100 feet and along the East line of Smith", 180.0),
         ("THENCE due North, East of the road, 100 feet to a pin", 0.0),
         ("THENCE due North, Easterly along the road, 100 feet to a pin", 0.0),
         ("THENCE due North, West Elm Street being the line, 100 feet to a pin", 0.0),
@@ -297,6 +333,14 @@ def test_curve_due_phrase_that_is_not_its_tangent_gives_no_azimuth(curve: str) -
         "30 degrees, radius 100 feet, arc length 52.36 feet",
         "due North, along a curve to the right with a delta of 30°00'00\" and a radius of 100 feet",
         "along a curve to the right, from a tangent bearing of due North, radius 100 feet, "
+        "arc length 52.36 feet",
+        "due North along a curve to the right through an angle of 30 degrees, radius 100 feet, "
+        "arc length 52.36 feet",
+        "due North along a curve to the right with an included angle of 30°, radius 100 feet, "
+        "arc length 52.36 feet",
+        "due North along a curve to the right with a total angle of 30°, radius 100 feet, "
+        "arc length 52.36 feet",
+        "due North along a curve to the right through 30 degrees, radius 100 feet, "
         "arc length 52.36 feet",
     ],
 )
@@ -362,3 +406,16 @@ def test_course_length_check_does_not_backtrack_on_space_runs() -> None:
     is_course_length(text, text.index("100"))
     expand_assessor_abbreviations(text)
     assert time.perf_counter() - start < 1.0
+
+
+@pytest.mark.parametrize("opening", ["due North East", "due North by East", "due N.E."])
+def test_unread_due_course_before_the_first_thence_is_kept(opening: str) -> None:
+    """It stays in the call list with no azimuth; dropping it would hide a course."""
+    text = (
+        f"{opening} 100 feet THENCE due East 100 feet THENCE due South 100 feet "
+        "THENCE due West 100 feet to the point of beginning"
+    )
+    assert _azimuths(text) == [None, 90.0, 180.0, 270.0]
+    first = _package(text)[0]
+    assert first.distance_ft == 100.0
+    assert "incomplete bearing" in (first.notes or "")

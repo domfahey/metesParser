@@ -427,7 +427,18 @@ _COURSE_CONTINUES = re.compile(
 # "N 45' to E", "N 45; E", "N 45 and 30 E": a compass letter after the continuation
 # means the number was a bearing's degrees.
 _COMPASS_NEXT = re.compile(
-    r"\s*+(?:[\d.,'\u2032\"\u2033\-]++\s*+)?(?:E|W|East|West)\b", re.IGNORECASE
+    r"\s*+(?:[\d.,'\u2032\"\u2033\-]++\s*+)?(?:E|W|East|West)\b(?!/)", re.IGNORECASE
+)
+# After "along" a compass word names a boundary ("S 100' along E. Smith's land").
+_ALONG_END = re.compile(r"\balong$", re.IGNORECASE)
+# "N 45 and 30 minutes E", "N 45 more or less E": nothing but the wording of a bearing's
+# parts stands between the number and the compass letter.
+_BEARING_REMAINDER = re.compile(
+    r"(?:[\s\d.,/'\u2032\"\u2033\u00bc-\u00be\-]|\b(?:and|more|or|less|a|an|half|halves|thirds?"
+    r"|quarters?|degrees?|deg|minutes?|min|seconds?|sec|one|two|three|four|five|six|seven"
+    r"|eight|nine|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen"
+    r"|twenty|thirty|forty|fifty)\b)++(?:E|W|East|West)\b",
+    re.IGNORECASE,
 )
 # "thence S 100 & E 50 feet": a second bare course follows a number with no unit.
 _SECOND_BARE_COURSE = re.compile(r"\s*+(?:&|and)\s++(?:E|W|East|West)\s++\d", re.IGNORECASE)
@@ -452,13 +463,18 @@ def is_course_length(text: str, pos: int) -> bool:
         return False
     if bare and _SECOND_BARE_COURSE.match(text, length.end()):
         return True
+    if _BEARING_REMAINDER.match(text, length.end()):
+        return False
     continues = _COURSE_CONTINUES.match(text, length.end())
     if continues is not None and continues.group("inches"):
         # "S 100' 6\" to a pin" continues; "N 45' 30\" to E" is minutes and seconds.
         continues = _COURSE_CONTINUES.match(text, continues.end())
         if continues is not None and continues.group("inches"):
             return False
-    return continues is not None and not _COMPASS_NEXT.match(text, continues.end())
+    if continues is None:
+        return False
+    names_boundary = _ALONG_END.search(continues.group(0)) is not None
+    return names_boundary or not _COMPASS_NEXT.match(text, continues.end())
 
 
 def expand_assessor_abbreviations(text: str) -> str:

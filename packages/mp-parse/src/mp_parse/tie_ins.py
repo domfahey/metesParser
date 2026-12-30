@@ -61,6 +61,10 @@ def _is_initial_course_prefix(prefix: str) -> bool:
     direction = extract_direction(candidate)
     if not direction or not candidate.lstrip().lower().startswith(direction.lower()):
         return False
+    # A due phrase that is not the course's own direction ("due North East 100 feet")
+    # still opens a course; dropping it would hide the course instead of flagging it.
+    if direction.lower().startswith("due ") and _COURSE_DISTANCE.search(candidate):
+        return True
     if _CARDINAL_ONLY_PATTERN.fullmatch(direction):
         remainder = candidate.lstrip()[len(direction) :]
         # A fraction opens a course only with its unit ("North 1/2 of Section 5" is
