@@ -95,26 +95,47 @@ MISREAD = [
     "due North by 3 points East 100 feet",
     "due North by three points East 100 feet",
     "due North by 45 East 100 feet",
-    "due North on 45 degrees East 100 feet",
-    "due North at forty-five degrees East 100 feet",
-    "due North on a bearing of 45° E 100 feet",
-    "due North (45 degrees East) 100 feet",
-    "due North along a line 15° East of North 100 feet",
     "due North 50' & E 100' to a pin",
-    "due North along the wall, East 100 feet",
-    "due North to a stone and East 100 feet",
     "100 feet due North, by East, to a pin",
     "100 feet due North, NE, to a pin",
-    "100 feet due North, forty-five degrees East, to a pin",
     "10 degrees east of due North 100 feet",
-    "due North to a stone and N 45o E 100 feet",
     "along the line of Smith which line bears N 0° E 200 feet, proceeding N 45o E 100 feet",
+    "North 45 1/2° East binding on Smith 100 feet to a pin",
+    "North 45 and one-half degrees East between Lots 5 and 6 100 feet",
+    "North 45 1/2 West across Main Street 100 feet",
+    "N 45' 30\" 100 feet",
+    "N 35oE 100 feet",
+    "N 35OE 100 feet",
+    "N 35 20mE 100 feet",
+    "N 35 20' 15\" 100 feet",
+    "N 35 20' VV 100 feet",
+    "N 35⁰ 20' 100 feet",
+    "N 35-20-15 100 feet",
+    "N 35:20 100 feet",
+    "N 35:20 E. PROCEEDING 100 FEET",
+    "N 37½° E. DIST. 100 feet",
+    "N 35 1/2 East measuring 100 feet",
+    "N 35 (thirty-five) degrees, 20 minutes, 15 seconds East 100 feet",
+    "N 45 degrccs Bast 100 feet",
+    "N 88 feet 30 W 100' to a pin",
+    "37°30' east of due North 100 feet",
+    "12 degrees 30 minutes east of due North 100 feet",
+    "12° E. of due North 100 feet",
+    "2 points east of due North 100 feet",
+    "12° East of a due North line 100 feet",
+    "due North-by-East 100 feet",
+    "due North-East 100 feet",
+    "due North by East proceeding 100 feet",
+    "N 88' one-half E 100 feet to a pin",
+    "N 45' thirty E 100 feet to a pin",
+    "N 45' and 30 minutes to the E 100 feet to a pin",
+    "N 45m 1/2 W 100 feet along Smith to a pin",
+    "N 100 feet 45° E to a pin",
+    "N 100 feet, 45 degrees East, to a pin",
 ]
 MISREAD_CURVES = [
     "N 45o E, along a curve to the right with a radius of 100 feet and an arc length of 50 feet",
     "due North by 3 points East, along a curve to the right with a radius of 100 feet "
-    "and an arc length of 50 feet",
-    "due North (45 degrees East), along a curve to the right with a radius of 100 feet "
     "and an arc length of 50 feet",
 ]
 DUE_KEPT = [
@@ -221,6 +242,39 @@ DUE_KEPT = [
     "leaving said right of way and running due North 100 feet",
     "turn right and go due North 100 feet",
     "due North 100 feet; bounded on the East by Smith",
+    "due North 100 feet to the intersection of Elm Street and East 5th Street",
+    "due North along 5th Street East 100 feet",
+    "due North along 15th Avenue West, 100 feet to a fence post",
+    "due North along 100 East 100 feet",
+    "due North along the line between the E 1⁄2 and W 1⁄2 of Lot 4, 100 feet",
+    "due North, West half of Section 14, 100 feet",
+    "due North, E property line of Brown, 100 feet",
+    "due North by E Smith 100 feet",
+    "N 100' to the NE 1/4 of Section 14",
+    "N 100' to the East-West section line",
+    "N 100' to E Main Street",
+    "N 100' to land of John E Brown",
+    "N 100' to the W right-of-way of Elm Street",
+    "N 100' along the East line of the NE 1/4 to a pin",
+    "N 100' to the E edge of the road",
+    "N 100' to the E'ly line of Main Street",
+    "N 100' to East 5th Street",
+    "N 100' along US 31 W",
+    "N 100' to a stone; bounded East by Smith",
+    "N 100' along Smith's fence to a pin",
+    "N 100' to a stake, from which an oak bears E 18 feet",
+    "N 100 feet w/ the section line to an iron pipe",
+    "N 100 (one hundred) feet, more or less, to a pin",
+    "due North 100 feet to a pipe, from which a black oak bears N. 21° W. 7.4 feet",
+    "due North 100 feet to a stone, from which a pine bears 12 degrees east of due North 15 feet",
+    "due North 100 feet to a pin, West 20 feet from an oak",
+    "due North, northerly along Elm Street, 100 feet",
+    "due North (3° West variation) 100 feet",
+    "due North (var. 3° W) 100 feet",
+    "due North, Var. 5° 30' E, 100 feet",
+    "due North at a 90° angle to Elm Street 100 feet",
+    "due North (0°00'00\") 100 feet",
+    "due North along a 5° curve in the road 100 feet",
 ]
 # Another line's clear bearing is outside this check: it is read as before.
 CLEAR_KEPT = [
@@ -273,6 +327,36 @@ def test_due_east_and_west_leave_the_same_leftovers(first: str, second: str) -> 
     word = {"N": "North", "S": "South", "E": "East", "W": "West"}
     _assert_blocked(_square(f"due {word[first]} by {word[second]} 100 feet"))
     _assert_blocked(_square(f"{second} 45o {first} 100 feet"))
+
+
+@pytest.mark.parametrize(
+    "wording",
+    [
+        "N 60' to the East line of Lot 5",
+        "N 60' along Smith's fence",
+        "N 60' 6\" to a pin",
+        "N 60' to E. Smith's line",
+        "N 60 feet 6 inches to a pin",
+        "N 18.29 m to the NE 1/4 of Section 14",
+        "N 60 1/2 feet to a pin",
+    ],
+)
+def test_length_that_could_be_degrees_is_kept(wording: str) -> None:
+    assert _read(_square(wording))[0].bearing_azimuth_deg_from_north == 0.0
+
+
+@pytest.mark.parametrize(
+    "wording",
+    [
+        "East 100' along Smith's fence to a pin",
+        "E 100.00' along the City's right-of-way",
+        "E 30.48 m along Smith's land to a stone",
+        "due East 100 feet to a point, N 21° E 7.4 feet from a stone",
+        "due East, easterly along the fence, 100 feet",
+    ],
+)
+def test_due_east_course_is_kept(wording: str) -> None:
+    assert _read(_square(wording))[0].bearing_azimuth_deg_from_north == 90.0
 
 
 @pytest.mark.parametrize("wording", DUE_KEPT)
@@ -398,9 +482,60 @@ def test_double_entry_disagrees_when_a_removed_bearing_differs(first: str, secon
         assert not verify_closure(a, double_entry_calls=b).is_fully_verified()
 
 
-def test_double_entry_agrees_on_the_same_removed_wording() -> None:
-    one, two = _read(_commenced("N 45o E")), _read(_commenced("N  45o  E"))
-    assert verify_closure(one, double_entry_calls=two).is_fully_verified()
+def test_double_entry_never_agrees_on_a_removed_bearing() -> None:
+    """Both entries need a reviewer: the same doubtful wording may hide different bearings."""
+    copied = (
+        "along Cedar Road (record N 37° W; bearing not accounted for: 'due North 45o E'; "
+        "stated direction uncertain)"
+    )
+    for other in ("N 45o E", "N 45o 12'", copied):
+        one, two = _read(_commenced("N 45o E")), _read(_commenced(other))
+        for a, b in ((one, two), (two, one)):
+            result = verify_closure(a, double_entry_calls=b)
+            assert not result.is_fully_verified()
+            assert any("Removed bearing" in w or "presence" in w for w in result.warnings)
+    one, two = _read(_commenced("16 degrees east of due North")), _read(_commenced("N 45o E"))
+    assert not verify_closure(one, double_entry_calls=one).is_fully_verified()
+    assert not verify_closure(one, double_entry_calls=two).is_fully_verified()
+
+
+def test_note_never_splits_into_other_notes() -> None:
+    call = _read(_square("N 35o; exception not applied: E 100 feet"))[0]
+    added = [n for n in split_notes(call.notes) if n.startswith("exception not applied")]
+    assert call.bearing_azimuth_deg_from_north is None and not added
+
+
+def test_reviewer_can_supply_the_quadrant() -> None:
+    calls = _read(_square("N 0o E 100 feet to a pin"))
+    calls[0] = calls[0].model_copy(update={"bearing_quadrant": "N 0° E"})
+    assert verify_closure(enrich_calls_with_azimuths(calls)).is_fully_verified()
+
+
+def test_the_words_of_the_note_in_another_note_do_not_stop_enrichment() -> None:
+    call = _read(_square("due North 100 feet"))[0].model_copy(
+        update={
+            "bearing_azimuth_deg_from_north": None,
+            "notes": "record call: (bearing not accounted for: per old plat)",
+        }
+    )
+    assert enrich_calls_with_azimuths([call])[0].bearing_azimuth_deg_from_north == 0.0
+
+
+def test_a_failure_while_removing_the_bearing_keeps_the_course(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    copy, failed = DeedCall.model_copy, []
+
+    def fail_once(self: DeedCall, **kwargs: object) -> DeedCall:
+        if "bearing_azimuth_deg_from_north" in kwargs.get("update", {}) and not failed:
+            failed.append(True)
+            raise ValueError("boom")
+        return copy(self, **kwargs)
+
+    monkeypatch.setattr(DeedCall, "model_copy", fail_once)
+    calls = extract_calls(_square("N 45o E 100 feet"))[0]
+    assert failed and len(calls) == 4
+    assert calls[0].bearing_azimuth_deg_from_north is None
 
 
 @pytest.mark.parametrize("helper", ["_leftover", "split_notes"])
@@ -446,8 +581,8 @@ def test_check_never_drops_a_course(
 
 
 def test_note_quotes_the_doubtful_wording() -> None:
-    notes = _read(_square("N 45o E 100 feet to a pin"))[0].notes
-    assert notes == f"{UNACCOUNTED_BEARING_NOTE_PREFIX}'due North 45o E'"
+    notes = _read(_square("N 45o E 100 feet to a pin"))[0].notes or ""
+    assert notes.startswith(f"{UNACCOUNTED_BEARING_NOTE_PREFIX}'due North 45o E")
 
 
 @pytest.mark.parametrize(

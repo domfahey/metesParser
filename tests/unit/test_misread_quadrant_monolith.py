@@ -16,3 +16,5 @@ def test_removed_bearing_stays_removed() -> None:
     assert BearingConverter.enrich_call_with_azimuth(call) == call
     enriched = CallExtractor.enrich_calls_with_azimuths([call])
     assert enriched[0].bearing_azimuth_deg_from_north is None
+    supplied = call.model_copy(update={"bearing_quadrant": "N 45° E"})
+    assert BearingConverter.enrich_call_with_azimuth(supplied).bearing_azimuth_deg_from_north == 45

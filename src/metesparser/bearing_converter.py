@@ -144,15 +144,16 @@ class BearingConverter:
     @classmethod
     def enrich_call_with_azimuth(cls, call: DeedCall) -> DeedCall:
         """Add azimuth to a DeedCall if bearing_quadrant or 'due {cardinal}' is present."""
-        if UNACCOUNTED_BEARING_NOTE_PREFIX in (call.notes or ""):
-            return call  # removed on purpose: only a reviewer supplies it
         if call.bearing_quadrant and call.bearing_azimuth_deg_from_north is None:
             azimuth = cls.bearing_to_azimuth(call.bearing_quadrant)
             if azimuth is not None:
                 return call.model_copy(update={"bearing_azimuth_deg_from_north": azimuth})
         elif call.bearing_azimuth_deg_from_north is None and call.direction_text:
             due_az = cls.due_cardinal_to_azimuth(call.direction_text)
-            if due_az is not None:
+            removed = any(
+                note.startswith(UNACCOUNTED_BEARING_NOTE_PREFIX) for note in split_notes(call.notes)
+            )
+            if due_az is not None and not removed:  # only a reviewer supplies a removed bearing
                 updates: dict[str, object] = {
                     "bearing_azimuth_deg_from_north": due_az,
                 }

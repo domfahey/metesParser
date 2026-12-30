@@ -383,9 +383,7 @@ def enrich_calls_with_azimuths(calls: list[DeedCall]) -> list[DeedCall]:
     """
     enriched = []
     for call in calls:
-        if UNACCOUNTED_BEARING_NOTE_PREFIX in (call.notes or ""):
-            enriched.append(call)  # removed on purpose: only a reviewer supplies it
-        elif call.bearing_quadrant and call.bearing_azimuth_deg_from_north is None:
+        if call.bearing_quadrant and call.bearing_azimuth_deg_from_north is None:
             azimuth = bearing_to_azimuth(call.bearing_quadrant)
             if azimuth is not None:
                 enriched.append(call.model_copy(update={"bearing_azimuth_deg_from_north": azimuth}))
@@ -394,7 +392,10 @@ def enrich_calls_with_azimuths(calls: list[DeedCall]) -> list[DeedCall]:
         elif call.bearing_azimuth_deg_from_north is None and call.direction_text:
             # Try due-cardinal enrichment for calls missed during initial extraction
             due_az = due_cardinal_to_azimuth(call.direction_text)
-            if due_az is not None:
+            removed = any(
+                note.startswith(UNACCOUNTED_BEARING_NOTE_PREFIX) for note in split_notes(call.notes)
+            )
+            if due_az is not None and not removed:  # only a reviewer supplies a removed bearing
                 updates: dict[str, object] = {
                     "bearing_azimuth_deg_from_north": due_az,
                 }
