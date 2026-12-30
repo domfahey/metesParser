@@ -74,7 +74,7 @@ uv run metes-review pick-raster IMAGE --controls CONTROLS.json --output-dir NEW_
 
 ## Makefile Targets
 ```bash
-make help               # Show all commands
+make help               # Show the main commands (omits install-frozen and the browser/Mapbox test targets)
 make dev-setup          # Initial setup (creates .env from .env.example)
 make install            # Install full dependency set (all extras + dev)
 make install-minimal    # Install runtime dependencies only (--no-dev)
@@ -156,6 +156,7 @@ non_tangent,radial_bearing,notes,curve_type
 
 | Unit | Feet |
 |------|------|
+| US survey foot (`us_survey_feet`) | 0.30480061 / 0.3048 ≈ 1.000002 |
 | pole = rod = perch | 16.5 |
 | chain / link | 66 / 0.66 |
 | engineer chain / link | 100 / 1.0 |

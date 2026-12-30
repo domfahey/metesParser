@@ -86,8 +86,8 @@ The exporter also fails closed on description roles: when a deed has more than o
 # Keep deed language verbatim in descriptive fields
 call = DeedCall(
     course=1,
-    direction_text="S 56 40' W",
-    bearing_quadrant="S 56 40' W",
+    direction_text="S 56°40' W",
+    bearing_quadrant="S 56°40' W",
     distance_ft=125.0,
     along="the division line between Lots 46 and 47",  # Preserve exact wording
     to="the corner to Lot 50",  # Preserve exact wording
@@ -344,8 +344,8 @@ The separate Python `metesparser` CLI (`uv run metesparser extract`) uses the ro
 | --- | --- | --- |
 | Source validation | `mp_models.source_handoff` schema `1.1`; `mp_review.source_handoff.validate_source_bundle()` | Read-only structural, identity and uncertainty outcomes. Reconstructs selected UTF-8 spans byte for byte, preserves BOM/CRLF and explicit separators, confines paths to the supplied root, and retains unknown hashes/pages. Legacy `1.0` stays unverifiable. |
 | Artifact inspection | `mp_models.artifact_inspection`; `mp_review.artifact_inspect.inspect_artifacts()` | Discovers known artifacts under an explicit directory, replays deterministic source inputs, validates declared dependencies and returns causal restart guidance. Artifact usability is separate from stored canonical status. No workflow is executed. |
-| Closure diagnosis | `mp_models.diagnostics`; `mp_verify.diagnostics.diagnose_closure()` | Complete straight-boundary sensitivities, with distance and angle units kept separate. Missing bearings and unsupported geometry remain explicit. Precision bounds require source precision and a rounding assumption; neither ranking nor a scenario selects a correction. |
-| Description comparison | `mp_models.comparison`; `mp_verify.comparison.compare_descriptions()` | Explicit straight pairs/reversed traversals or contiguous collinear groups, plus tentative content differences and split/merge suggestions. Direction needs compatible documented basis and units or a sourced rigid transform; position also needs validated common scene/placements. No automatic alignment or legal-boundary claim. |
+| Closure diagnosis | `mp_models.diagnostics`; `mp_verify.diagnostics.diagnose_closure()` | Sensitivities for complete straight courses and supported circular arcs (radius, sweep and start tangent; spirals, full circles, meanders and exception boundaries are reported as unsupported), with distance and angle units kept separate. Missing bearings and unsupported geometry remain explicit. Precision bounds require source precision and a rounding assumption and are unavailable when the boundary includes an arc; neither ranking nor a scenario selects a correction. |
+| Description comparison | `mp_models.comparison`; `mp_verify.comparison.compare_descriptions()` | Explicit straight pairs/reversed traversals or contiguous collinear groups, and individual circular-arc pairs (radius, sweep, arc length and turn; an arc is not compared with a straight course, and grouped arcs are unsupported), plus tentative content differences and split/merge suggestions. Direction needs compatible documented basis and units or a sourced rigid transform; position also needs validated common scene/placements. No automatic alignment or legal-boundary claim. |
 
 These operations are exposed by `metes-review` and the packaged launcher:
 
@@ -527,11 +527,11 @@ GeoJSON is built in `mp_review.delivery` and the other delivery formats in `mp_e
 **Purpose**: Pure coordinate math with no I/O
 
 **Key Functions**:
-- `parse_quadrant_bearing()` - Parse "S 56 40' W" -> (S, 56.667, W)
+- `parse_quadrant_bearing()` - Parse "S 56°40' W" -> (S, about 56.667, W)
 - `quadrant_to_azimuth()` - Convert to degrees from North
 - `calculate_curve_properties()` - Compute L, chord from R, delta
 - `calculate_deltas()` - Compute dx, dy from azimuth, distance
-- `parse_packed_dms()` - Parse packed DMS (46.1631 -> 46.2753 degrees)
+- `parse_packed_dms()` - Parse packed DMS (46.1631 -> about 46.2753 degrees) where the packed format is named; a degree-sign decimal in call text (`N 46.1631° E`) is left unresolved ([ADR 0009](adr/0009-fail-closed-four-decimal-degree-bearings.md))
 - `calculate_missing_curve_elements()` - Any 2+ elements -> all 5
 
 **Formulas**:
@@ -563,7 +563,7 @@ Deltas: dx = dist * sin(az), dy = dist * cos(az)
 **Purpose**: Rule-based parsing (regex, NOT AI)
 
 **Key Functions**:
-- `extract_calls()` - Parse full description -> List[DeedCall]
+- `extract_calls()` - Parse full description -> `(flat_calls, tracts)` (`tuple[list[DeedCall], list[Tract]]`)
 - `extract_single_call()` - Parse one call
 - `enrich_calls_with_azimuths()` - Add missing azimuths
 - `mark_tie_in_calls()` - Flag POC-to-POB calls
@@ -640,8 +640,8 @@ Core data structure representing one deed call:
 class DeedCall:
     course: int                                    # Sequential number (1, 2, 3...)
     direction_text: str                            # Raw direction text
-    bearing_quadrant: str | None                   # "S 56 40' W"
-    bearing_azimuth_deg_from_north: float | None   # 236.667 (degrees from N)
+    bearing_quadrant: str | None                   # "S 56°40' W"
+    bearing_azimuth_deg_from_north: float | None   # about 236.667 (degrees from N)
     distance_ft: float | None                      # Feet, > 0 and finite; None only for a spiral with no stated length
 
     # Curve fields (all None for straight lines)
@@ -820,7 +820,7 @@ Decisions with project-specific consequences, such as the description-role gate,
 - **Clear boundaries** - Within the composable Python packages, only `mp-ocr` calls LLM providers. The compatibility monolith re-exports `mp-ocr` clients, and Claude skills use native AI reading/selection separately. Downstream parsing, geometry and verification remain deterministic.
 - **Testable in isolation** - Per-package test suites
 
-**Trade-off**: Monolith `models.py` must stay synchronized with `mp-models` via `package_bridge.py`, while the nine functional monolith modules are facades/subclasses over the packages and cross-package import tests prevent drift.
+**Trade-off**: Monolith `models.py` must be mirrored by hand to stay synchronized with `mp-models` (`package_bridge.py` only converts model instances between the two), while the nine functional monolith modules are facades/subclasses over the packages and cross-package import tests prevent drift.
 
 ### Why Rule-Based Parsing?
 

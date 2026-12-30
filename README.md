@@ -172,7 +172,7 @@ See [architecture and data flow](docs/ARCHITECTURE.md) for package dependencies 
 
 ## Develop and contribute
 
-Use uv for dependencies and Ruff for linting/formatting. Keep schema, math and rendering logic in their owning packages; keep monolith `models.py` synchronized with `mp-models` via `package_bridge.py`.
+Use uv for dependencies and Ruff for linting/formatting. Keep schema, math and rendering logic in their owning packages; mirror `mp-models` changes into monolith `models.py` by hand (`package_bridge.py` only converts model instances between the two).
 
 ```sh
 make quality          # Non-mutating lint and format checks across workspace, scripts, and plugins
