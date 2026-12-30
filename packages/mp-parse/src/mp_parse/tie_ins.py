@@ -467,14 +467,27 @@ def _straight_misclosure_ft(calls: list[DeedCall]) -> float | None:
     return math.hypot(dx, dy)
 
 
-def _inferred_tie_course_count(preamble: str, calls: list[DeedCall], call_texts: list[str]) -> int:
-    """Return how many leading courses reach an unstated point of beginning, found by closure."""
+def _inferred_tie_course_count(
+    preamble: str,
+    calls: list[DeedCall],
+    call_texts: list[str],
+    azimuths_read: list[float | None],
+) -> int:
+    """Return how many leading courses reach an unstated point of beginning, found by closure.
+
+    Closure uses the azimuths as read: a bearing removed as a misread quadrant (ADR 0011)
+    must not turn the courses before the next closing group into ties.
+    """
     if not _LOOSE_COMMENCEMENT_PATTERN.search(preamble) or any(call.is_tie_in for call in calls):
         return 0
     if not call_texts or not _CLOSES_TO_POB_PATTERN.search(call_texts[-1]):
         return 0
     if any(_CLOSES_TO_POB_PATTERN.search(text) for text in call_texts[:-1]):
         return 0
+    calls = [
+        call.model_copy(update={"bearing_azimuth_deg_from_north": azimuth})
+        for call, azimuth in zip(calls, azimuths_read, strict=True)
+    ]
     full = _straight_misclosure_ft(calls)
     if full is not None and full < _INFERRED_TIE_TOLERANCE_FT:
         return 0
@@ -521,7 +534,7 @@ def _mark_inferred_tie_courses(
 
 def _mark_tie_courses_from_wording(
     calls: list[DeedCall],
-    call_texts: list[str],
+    texts_and_azimuths: list[tuple[str, float | None]],
     preamble: str,
     audit_positions: list[int | None],
     audit_context: AuditContext | None,
@@ -533,11 +546,13 @@ def _mark_tie_courses_from_wording(
     restated point of beginning, then (only when the point of beginning is never
     stated) the fewest leading courses whose removal closes the rest.
     """
+    call_texts = [text for text, _ in texts_and_azimuths]
     if any(call.is_tie_in for call in calls) or len(call_texts) != len(calls):
         return calls
     calls = _mark_preamble_tie_courses(calls, _preamble_tie_course_count(preamble, call_texts))
     calls = _mark_restated_pob_tie_lines(calls, call_texts)
-    inferred = _inferred_tie_course_count(preamble, calls, call_texts)
+    azimuths_read = [azimuth for _, azimuth in texts_and_azimuths]
+    inferred = _inferred_tie_course_count(preamble, calls, call_texts, azimuths_read)
     if not inferred:
         return calls
     audits = None

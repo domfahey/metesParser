@@ -154,6 +154,7 @@ from .metadata import (
 )
 from .metadata import PASSING_PIECE as PASSING_PIECE
 from .metadata import bracket_groups as bracket_groups
+from .misread_quadrant import _block_misread_quadrant
 from .monuments import classify_monument, classify_monument_status
 from .normalizer import (
     AMBIGUOUS_DECIMAL_WRAP_ERROR,
@@ -451,7 +452,7 @@ def _extract_calls_from_text(
         clause_text = tract_text
         clause_first_call = len(calls)
         # Each extracted course's text, for the tie rules read from the courses' wording.
-        clause_texts: list[str] = []
+        clause_texts: list[tuple[str, float | None]] = []
         clause_first_course = course_num
         # Remove a recognized commencement/POB preamble. A description may
         # legitimately begin with its first course and introduce THENCE later.
@@ -511,7 +512,7 @@ def _extract_calls_from_text(
                 course_num += 1
                 continue
             try:
-                call, raw_direction = _extract_call(
+                call, raw_direction, azimuth_read = _extract_call(
                     call_text, course=course_num, distance_unit=distance_unit
                 )
             except (ValidationError, ValueError, TypeError) as exc:
@@ -592,7 +593,7 @@ def _extract_calls_from_text(
             if is_exception_tract:
                 call = call.model_copy(update={"is_exception": True})
             calls.append(call)
-            clause_texts.append(call_text)
+            clause_texts.append((call_text, azimuth_read))
 
             if audit_context is not None:
                 transformations, decisions, flags = _audit_single_call(
@@ -914,8 +915,8 @@ def _inch_course_length(course_text: str, direction: str) -> float | None:
 
 def _extract_call(
     call_text: str, course: int, distance_unit: str = "feet"
-) -> tuple[DeedCall | None, str]:
-    """Return ``extract_single_call``'s result with the parsed course direction.
+) -> tuple[DeedCall | None, str, float | None]:
+    """Return ``extract_single_call``'s result, the course direction and the azimuth as read.
 
     BEGINNING/POB clauses return before any curve or bearing work. Record calls are
     identified first (``_scan_record_calls``): every bearing, length and curve
@@ -924,7 +925,7 @@ def _extract_call(
     extracted once and shared with the course-bearing extraction.
     """
     if _BEGINNING_CLAUSE.match(call_text):
-        return None, ""
+        return None, "", None
 
     # Text after the closing sentence is not part of this course (recitals, ties),
     # but a complete course there must fail closed rather than be dropped.
@@ -1035,7 +1036,7 @@ def _extract_call(
         and not has_boundary_endpoint
         and not detect_meander(call_text)
     ):
-        return None, raw_direction
+        return None, raw_direction, None
 
     distance_ft, arc_computed, length_not_determined = _resolve_curve_distance(curve_info, pos)
 
@@ -1073,7 +1074,7 @@ def _extract_call(
     )
 
     if distance_ft is not None and distance_ft <= 0.0:
-        return None, raw_direction
+        return None, raw_direction, None
 
     has_curve = bool(
         curve_info.get("direction")
@@ -1100,7 +1101,7 @@ def _extract_call(
             logger.warning("Rejecting bearingless non-curve call", **payload, call_text=call_text)
         else:
             logger.warning("Rejecting bearingless non-curve call", **payload)
-        return None, raw_direction
+        return None, raw_direction, None
 
     curve_dir = curve_info.get("direction")
     curve_direction: CurveDirection | None
@@ -1196,4 +1197,4 @@ def _extract_call(
         notes=notes if notes else None,
     )
 
-    return call, raw_direction
+    return _block_misread_quadrant(call, reading), raw_direction, azimuth

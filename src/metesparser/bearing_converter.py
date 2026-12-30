@@ -10,7 +10,7 @@ import mp_bearing.azimuth as package_azimuth
 import mp_bearing.curves as package_curves
 import mp_bearing.deltas as package_deltas
 import mp_models
-from mp_models import split_notes
+from mp_models import UNACCOUNTED_BEARING_NOTE_PREFIX, split_notes
 
 from .models import DeedCall, Point
 
@@ -150,7 +150,10 @@ class BearingConverter:
                 return call.model_copy(update={"bearing_azimuth_deg_from_north": azimuth})
         elif call.bearing_azimuth_deg_from_north is None and call.direction_text:
             due_az = cls.due_cardinal_to_azimuth(call.direction_text)
-            if due_az is not None:
+            removed = any(
+                note.startswith(UNACCOUNTED_BEARING_NOTE_PREFIX) for note in split_notes(call.notes)
+            )
+            if due_az is not None and not removed:  # only a reviewer supplies a removed bearing
                 updates: dict[str, object] = {
                     "bearing_azimuth_deg_from_north": due_az,
                 }

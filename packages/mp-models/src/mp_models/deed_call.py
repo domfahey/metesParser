@@ -60,6 +60,8 @@ UNREAD_CHORD_BEARING_NOTE_PREFIX = "chord bearing not read: "
 UNREAD_TANGENT_BEARING_NOTE_PREFIX = "tangent bearing not read: "
 # A curve whose direction would come from a tie or adjoining line (ADR 0010).
 NEIGHBOUR_BEARING_NOT_TANGENT_NOTE_PREFIX = "tie or adjoiner bearing not used as tangent: "
+# A due direction removed because a misread quadrant bearing left it (ADR 0011).
+UNACCOUNTED_BEARING_NOTE_PREFIX = "bearing not accounted for: "
 # A note with one of these prefixes carries deed wording verbatim, which may itself
 # hold "; " ("EXCEPTING the West 10 feet thereof; conveyed to the County"). Such a
 # note runs to the next "; " that starts another verbatim note (or the fixed
@@ -119,6 +121,7 @@ FIXED_NOTE_PREFIXES: tuple[str, ...] = (
     UNREAD_CHORD_BEARING_NOTE_PREFIX,
     UNREAD_TANGENT_BEARING_NOTE_PREFIX,
     NEIGHBOUR_BEARING_NOT_TANGENT_NOTE_PREFIX,
+    UNACCOUNTED_BEARING_NOTE_PREFIX,
     "radial bearing not read: ",
     RADIUS_CONFLICT_NOTE_PREFIX,
     "curve length ambiguous: ",
@@ -133,6 +136,7 @@ _EMBEDDED_PUNCTUATION_PREFIXES = (
     UNREAD_CHORD_BEARING_NOTE_PREFIX,
     UNREAD_TANGENT_BEARING_NOTE_PREFIX,
     NEIGHBOUR_BEARING_NOT_TANGENT_NOTE_PREFIX,
+    UNACCOUNTED_BEARING_NOTE_PREFIX,
 )
 
 

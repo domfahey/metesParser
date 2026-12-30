@@ -13,7 +13,7 @@ from mp_bearing import (
     due_cardinal_to_azimuth,
 )
 from mp_models import AMBIGUOUS_DECIMAL_DEGREES_NOTE as AMBIGUOUS_DECIMAL_DEGREES_NOTE
-from mp_models import DeedCall, split_notes
+from mp_models import UNACCOUNTED_BEARING_NOTE_PREFIX, DeedCall, split_notes
 
 from .metadata import read_course_length
 from .normalizer import standardize_cardinal_directions
@@ -392,7 +392,10 @@ def enrich_calls_with_azimuths(calls: list[DeedCall]) -> list[DeedCall]:
         elif call.bearing_azimuth_deg_from_north is None and call.direction_text:
             # Try due-cardinal enrichment for calls missed during initial extraction
             due_az = due_cardinal_to_azimuth(call.direction_text)
-            if due_az is not None:
+            removed = any(
+                note.startswith(UNACCOUNTED_BEARING_NOTE_PREFIX) for note in split_notes(call.notes)
+            )
+            if due_az is not None and not removed:  # only a reviewer supplies a removed bearing
                 updates: dict[str, object] = {
                     "bearing_azimuth_deg_from_north": due_az,
                 }
