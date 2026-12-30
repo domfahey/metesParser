@@ -23,7 +23,7 @@ from .dms_forms import (
     _ends_with,
     extract_direction,
 )
-from .pair_roles import _COURSE_DIRECTION_WORD, _ROLE_WINDOW
+from .pair_roles import _COURSE_DIRECTION_WORD, _ROLE_WINDOW, _compass_word
 from .record_calls import _CONCAVITY_CLAUSE, _CourseBearing, _is_tie_or_adjoiner
 
 # Any stated angle: a number with a degree mark or word, with the cardinals and
@@ -174,7 +174,7 @@ def _resolve_course_direction(course: _CourseBearing, *, is_curve: bool) -> tupl
         None if _is_bearing_form(extract_direction(rest)) else _COURSE_DIRECTION_WORD.search(rest)
     )
     note = f"{NEIGHBOUR_BEARING_NOT_COURSE_NOTE_PREFIX}{course.direction!r}"
-    return (word.group(0).split()[-1].lower() if word else ""), note
+    return (_compass_word(word) if word else ""), note
 
 
 def _is_bearing_form(direction: str) -> bool:

@@ -302,24 +302,44 @@ def _bearing_pairs(text: str) -> list[_BearingPair]:
     ends = [start for start, _ in bearings[1:]] + [len(text)] if bearings else []
     pairs: list[_BearingPair] = []
     first = True
+    # ADR 0013 widens the reference and adjoiner wording for straight courses only;
+    # a curve keeps the reading ADR 0010 gives it.
+    straight = CURVE_KEYWORD_PATTERN.search(text) is None
     for (start, bearing_end), segment_end in zip(bearings, ends, strict=True):
         before = text[max(0, start - _ROLE_WINDOW) : start]
-        if _REFERENCE_BEFORE.search(before):
+        if straight and _REFERENCE_BEFORE.search(before):
             pairs.append(_BearingPair(start, bearing_end, False, False))
+            first = False
             continue
         length = _LENGTH_TOKEN.search(text, bearing_end, segment_end)
         end = length.end() if length else bearing_end
         complete = length is not None
-        neighbour = _is_tie_or_adjoiner(text, start) or _NAMED_ADJOINER_BEFORE.search(before)
-        boundary = not neighbour and (
-            first or not (complete and _TIE_AFTER.match(text[end : end + _ROLE_WINDOW]))
-        )
+        tied = bool(complete and _TIE_AFTER.match(text[end : end + _ROLE_WINDOW]))
+        known = _is_tie_or_adjoiner(text, start)
+        named = bool(straight and _NAMED_ADJOINER_BEFORE.search(before))
+        own_open = len(pairs) == 1 and pairs[0].boundary and not pairs[0].complete
+        if length and named and own_open and not (known or tied):
+            # The course's own bearing is stated and waits for its length: the only
+            # length in the call is the course's, not the named line's.
+            others = text[: length.start()] + " " + text[length.end() :]
+            if not _LENGTH_TOKEN.search(others):
+                end, complete = bearing_end, False
+        boundary = not (named or known) and (first or not tied)
         pairs.append(_BearingPair(start, end, complete, boundary))
         first = False
-    if len(pairs) == 1 and not pairs[0].boundary:
-        pair = pairs[0]
-        if _is_line_being_run(text, pair.start, bearings[0][1], pair.end, complete=pair.complete):
-            pairs = [pair._replace(boundary=True)]
+    if pairs and not any(pair.boundary for pair in pairs):
+        head, ties = pairs[0], pairs[1:]
+        if all(
+            tie.complete and _TIE_AFTER.match(text[tie.end : tie.end + _ROLE_WINDOW])
+            for tie in ties
+        ):
+            run = text
+            for tie in ties:
+                run = run[: tie.start] + " " * (tie.end - tie.start) + run[tie.end :]
+            if _is_line_being_run(
+                run, head.start, bearings[0][1], head.end, complete=head.complete
+            ):
+                pairs[0] = head._replace(boundary=True)
     return pairs
 
 

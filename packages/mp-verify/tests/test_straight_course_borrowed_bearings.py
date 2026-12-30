@@ -350,17 +350,19 @@ def test_a_compass_word_against_the_line_bearing_keeps_the_course_rejected(parse
 
 @PARSERS
 @pytest.mark.parametrize(
-    "tail",
+    ("tail", "azimuth"),
     [
-        ", parallel with N 45° E",
-        " to a point on the south line of Smith which bears N 45° E",
-        " along the line of Smith bearing N 45° E 100 feet",
+        (", parallel with N 45° E", 45.0),
+        (" to a point on the south line of Smith which bears N 45° E", 45.0),
+        (", tangent to the southerly line of Main Street, which bears N 45° E", 45.0),
+        # ADR 0010: the wording main already classified as an adjoining line.
+        (" along the line of Smith bearing N 45° E 100 feet", None),
     ],
 )
-def test_a_curve_never_takes_a_reference_or_adjoiner_bearing_as_its_tangent(parse, tail):
-    course = "along a curve to the right having a radius of 100 feet an arc length of 50 feet"
+def test_a_curve_reads_its_tangent_as_before(parse, tail, azimuth):
+    course = "along a curve to the right having a radius of 100 feet, an arc length of 50 feet"
     call = parse(FIGURES["N 45 E"].format(course=course + tail))[0]
-    assert call.bearing_azimuth_deg_from_north is None
+    assert call.bearing_azimuth_deg_from_north == azimuth
     assert call.distance_ft == pytest.approx(50.0)
 
 
@@ -383,3 +385,137 @@ def test_a_curve_keeps_its_labelled_tangent(parse):
     )
     call = parse(FIGURES["N 45 E"].format(course=course))[0]
     assert call.bearing_azimuth_deg_from_north == pytest.approx(45.0)
+
+
+# --- Review findings (PR #107) ----------------------------------------------------------
+
+
+@PARSERS
+@pytest.mark.parametrize(
+    "course",
+    [
+        "Northwards along the line of Smith bearing S 10° W 100 feet",
+        "North-easterly along the line of Smith bearing S 10° W 100 feet",
+        "North Easterly along the line of Smith bearing S 10° W 100 feet",
+        "South Westerly along the line of Smith bearing N 80° W 100 feet",
+        "in a north-easterly direction along the line of Smith bearing S 10° W 100 feet",
+    ],
+)
+def test_any_spelling_of_a_contradicting_compass_word_keeps_the_course_rejected(parse, course):
+    with pytest.raises(ValueError, match="Missing boundary course distance"):
+        parse(FIGURES["S 10 W"].format(course=course))
+
+
+@PARSERS
+@pytest.mark.parametrize(
+    "course",
+    [
+        "South Westerly along the line of Smith bearing S 10° W 100 feet",
+        "South-westerly along the line of Smith bearing S 10° W 100 feet",
+        "Southwards along the line of Smith bearing S 10° W 100 feet",
+    ],
+)
+def test_an_agreeing_compass_word_in_any_spelling_lets_the_line_be_run(parse, course):
+    call = parse(FIGURES["S 10 W"].format(course=course))[0]
+    assert call.bearing_azimuth_deg_from_north == pytest.approx(190.0)
+    assert call.distance_ft == pytest.approx(100.0)
+
+
+@PARSERS
+@pytest.mark.parametrize(
+    "course",
+    [
+        "at right angles to N 45° E 100 feet to a pin S 45° E 20 feet from an oak",
+        "parallel with N 45° E 100 feet to a pin N 45° E 20 feet from an oak",
+    ],
+)
+def test_a_tie_after_a_reference_bearing_is_not_the_course(parse, course):
+    call = parse(FIGURES["S 45 E"].format(course=course))[0]
+    assert call.bearing_azimuth_deg_from_north is None
+    assert call.distance_ft == pytest.approx(100.0)
+    assert BORROWED_NOTE in (call.notes or "")
+    assert not _verifies(course, "S 45 E")
+    assert not _verifies(course, "N 45 E")
+
+
+@PARSERS
+@pytest.mark.parametrize(
+    ("course", "direction"),
+    [
+        (
+            "North Easterly 100 feet to a pin, said pin being N 45° E 20 feet from a stone",
+            "northeasterly",
+        ),
+        (
+            "North-Easterly 100 feet to a pin, said pin being N 45° E 20 feet from a stone",
+            "northeasterly",
+        ),
+        (
+            "in a north easterly direction 100 feet to a pin being N 45° E 20 feet from a stone",
+            "northeasterly",
+        ),
+    ],
+)
+def test_a_two_word_compass_direction_is_kept_whole(parse, course, direction):
+    call = parse(FIGURES["N 45 E"].format(course=course))[0]
+    assert call.bearing_azimuth_deg_from_north is None
+    assert call.direction_text == direction
+    assert "incomplete bearing - cardinal only" in (call.notes or "")
+
+
+@PARSERS
+@pytest.mark.parametrize("kind", ["property", "division", "dividing", "boundary", "right-of-way"])
+def test_the_side_of_a_named_line_is_not_the_course_direction(parse, kind):
+    course = f"50 feet to a point in the southerly {kind} line of Smith which bears N 80° E"
+    call = parse(FIGURES["N 45 E"].format(course=course))[0]
+    assert call.direction_text != "southerly"
+    assert "cardinal only" not in (call.notes or "")
+    assert call.distance_ft == pytest.approx(50.0)
+    assert call.bearing_azimuth_deg_from_north is None
+    assert BORROWED_NOTE in (call.notes or "")
+
+
+@PARSERS
+@pytest.mark.parametrize(
+    "course",
+    [
+        "along the westerly division line of Smith bearing S 10° W 100 feet",
+        "along the westerly property line of Smith bearing S 10° W 100 feet to a pin",
+        "along and with the west line of Smith bearing S 10° W 100 feet",
+        "with and along the west line of Smith bearing S 10° W 100 feet",
+        "along the westerly line of Smith bearing S 10° W 100 feet to a pin, "
+        "said pin being S 80° E 2 feet from a stone",
+        "along the line of Smith bearing S 10° W 100 feet to a pin, "
+        "said pin being S 80° E 2 feet from a stone",
+        "S 10° W, along the westerly line of Smith which bears S 10° W, 100 feet",
+        "S 10° W along the westerly line of Smith which bears S 10° W 100 feet to a pin",
+        "S 10° W to the south line of Jones bearing N 80° W 100 feet",
+    ],
+)
+def test_courses_main_read_along_a_named_line_are_still_read(parse, course):
+    call = parse(FIGURES["S 10 W"].format(course=course))[0]
+    assert call.bearing_azimuth_deg_from_north == pytest.approx(190.0)
+    assert call.distance_ft == pytest.approx(100.0)
+    assert BORROWED_NOTE not in (call.notes or "")
+    assert _verifies(course, "S 10 W")
+
+
+@PARSERS
+def test_a_reference_line_length_is_never_the_course_length(parse):
+    course = "parallel with a line bearing N 45° E 300 feet, S 45° E 100 feet to a pin"
+    try:
+        call = parse(FIGURES["S 45 E"].format(course=course))[0]
+    except ValueError:
+        return
+    assert call.distance_ft == pytest.approx(100.0)
+    assert call.bearing_azimuth_deg_from_north in (None, pytest.approx(135.0))
+
+
+@PARSERS
+def test_a_comma_before_the_named_lines_bearing_does_not_make_it_the_course(parse):
+    course = "100 feet to a point on the south line of Jones, bearing N 80° E"
+    call = parse(FIGURES["N 45 E"].format(course=course))[0]
+    assert call.bearing_azimuth_deg_from_north is None
+    assert BORROWED_NOTE in (call.notes or "")
+    run = "along the west line of Smith, bearing S 10° W 100 feet"
+    assert parse(FIGURES["S 10 W"].format(course=run))[0].bearing_azimuth_deg_from_north == 190.0
