@@ -18,6 +18,7 @@ from .curve_extract import (
     CURVE_KEYWORD_PATTERN,
     _boundary_course_text,
     _describes_curve,
+    _reference_bearing,
     _runs_along_radial,
     _without_reference_bearings,
     extract_curve_info,
@@ -56,6 +57,8 @@ class _CourseBearing(NamedTuple):
     distance_text: str = ""
     # The directions those tie/adjoiner pairs state, never a curve's tangent (ADR 0010).
     tie_directions: tuple[str, ...] = ()
+    # Every bearing a chord clause introduces, as written in the normalized text.
+    chord_bearings: tuple[str, ...] = ()
 
 
 class _PreparedCourse(NamedTuple):
@@ -64,6 +67,7 @@ class _PreparedCourse(NamedTuple):
     normalized: str
     candidates: list[str]
     normalized_candidates: list[str]
+    chord_bearings: tuple[str, ...] = ()
 
 
 def _prepare_course_text(
@@ -88,11 +92,30 @@ def _prepare_course_text(
     candidates = _verbatim_candidates(course_text, keep_line_radial=keep_line_radial)
     norm_fn = normalize_segments if normalize_segments is not None else _normalize_bearing_segments
     normalized, *normalized_candidates = norm_fn([course_text, *candidates])
+    chord_bearings = _chord_clause_bearings(normalized)
     normalized = _without_reference_bearings(normalized, _CHORD_PREFIX_PATTERN)
     normalized = _without_reference_bearings(
         normalized, _RADIAL_PREFIX_PATTERN, keep_line_radial=keep_line_radial
     )
-    return _PreparedCourse(normalized, candidates, normalized_candidates)
+    return _PreparedCourse(normalized, candidates, normalized_candidates, chord_bearings)
+
+
+def _chord_clause_bearings(normalized: str) -> tuple[str, ...]:
+    """Return what each chord clause in ``normalized`` states as its bearing.
+
+    A clause whose bearing is not recognised is dropped whole from course reading
+    (``_without_reference_bearings``), so its wording is returned when it holds a
+    number: a second chord bearing, read or not, must not vanish (ADR 0012).
+    """
+    found = []
+    for chord in _CHORD_PREFIX_PATTERN.finditer(normalized):
+        bearing, clause_end = _reference_bearing(normalized, chord.end())
+        clause = normalized[chord.end() : clause_end].strip()
+        if bearing is not None:
+            found.append(bearing.group(0))
+        elif re.search(r"\d", clause):
+            found.append(clause)
+    return tuple(found)
 
 
 _CONCAVITY_DIRECTION = r"(?:north|south)(?:[\s-]*(?:east|west))?|east|west|NE|NW|SE|SW|[NSEW]"
@@ -136,6 +159,7 @@ def _course_bearing(
         # length), without tie/adjoiner pairs, whose lengths are never course lengths.
         _without_pairs(prepared.normalized, others),
         tuple(extract_direction(prepared.normalized[pair.start : pair.end]) for pair in others),
+        prepared.chord_bearings,
     )
 
 
@@ -265,9 +289,21 @@ def _in_parentheses(text: str, position: int) -> bool:
     return opened > max(text.rfind(")", 0, position), text.rfind("]", 0, position))
 
 
+# "the tangent of which is N 45 E", "the tangent bearing being N 45 E": "which is" and
+# "being" here state a tangent, not a tie, once the fragment has named a curve. A bare
+# "tangent being" stays a tie ("to the point of tangent being N 45 E 20 feet from a stone").
+_OWN_TANGENT_BEFORE = re.compile(
+    r"\btangent(?:\s+(?:line|bearing|direction|course))*\s+(?:of|to)\s+which\s+is\s*$"
+    r"|\btangent\s+(?:bearing|direction|course)\s+(?:is|being)\s*$",
+    re.IGNORECASE,
+)
+
+
 def _is_tie_or_adjoiner(text: str, start: int) -> bool:
     """Return True when the wording before ``start`` makes its pair a tie or adjoiner line."""
     before = text[max(0, start - _ROLE_WINDOW) : start]
+    if _OWN_TANGENT_BEFORE.search(before) and CURVE_KEYWORD_PATTERN.search(text, 0, start):
+        return False
     return bool(_ADJOINER_BEFORE.search(before) or _TIE_BEFORE.search(before))
 
 

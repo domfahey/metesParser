@@ -12,8 +12,9 @@ Each record explains one decision that shapes how MetesParser behaves and that s
 | [0006](0006-indefinite-flag-as-reserved-csv-note.md) | Carry the indefinite flag in a reserved CSV note | Accepted |
 | [0007](0007-agpl-license.md) | License under AGPL-3.0-only with commercial licenses | Accepted |
 | [0008](0008-fail-closed-two-decimal-degree-bearings.md) | Fail closed on two-decimal degree bearings | Accepted; extended by 0009 |
-| [0009](0009-fail-closed-four-decimal-degree-bearings.md) | Fail closed on four-or-more-decimal degree bearings | Accepted; extended by 0010 |
-| [0010](0010-fail-closed-on-neighbour-bearings-for-curve-tangents.md) | Fail closed when a curve's tangent would come from a tie or adjoining line | Accepted |
+| [0009](0009-fail-closed-four-decimal-degree-bearings.md) | Fail closed on four-or-more-decimal degree bearings | Accepted; extended by 0010, 0012 |
+| [0010](0010-fail-closed-on-neighbour-bearings-for-curve-tangents.md) | Fail closed when a curve's tangent would come from a tie or adjoining line | Accepted; extended by 0012 |
+| [0012](0012-curve-tangent-needs-positive-evidence.md) | A curve's tangent needs positive evidence, and any unplaced bearing blocks | Accepted |
 
 ## When to write one
 

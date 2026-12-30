@@ -652,14 +652,14 @@ def expand_assessor_abbreviations(text: str) -> str:
     )
 
     # A misread degree mark ("S 10*30' W", "S 1O°30' W", "S 10o30' W", "S 10,30' W",
-    # "S 95˚30' W", "N 45~ E") leaves a quadrant bearing that the checks above miss.
+    # "S 95˚30' W", "N 45~ E", "S 10:30 W") leaves a quadrant bearing that the checks above miss.
     # Reading it as due South would invent a bearing, so it is left to fail closed.
     # Distances such as "1,289.81", "100'", "100-1/2" and "100½" do not match: a comma
     # or letter O counts only before at most two digits and the closing E/W.
     # Possessive and bounded quantifiers keep OCR symbol runs from backtracking.
     _GARBLED_BEARING_TAIL = re.compile(
-        r"\s*+(?:[*~^#˚º°]|[oO,](?=\s*+[\d°]))\s*+°?"
-        r"(?:\s*+\d{1,2}(?:\.\d++)?+\s*+[-'′’\"″]*+){0,2}+\s*+(?:E|W|East|West)\b",
+        r"\s*+(?:[*~^#˚º°:]|[oO,](?=\s*+[\d°]))\s*+°?"
+        r"(?:\s*+\d{1,2}(?:\.\d++)?+\s*+[-:'′’\"″]*+){0,2}+\s*+(?:E|W|East|West)\b",
         re.IGNORECASE,
     )
 

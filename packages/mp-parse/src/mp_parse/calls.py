@@ -963,9 +963,7 @@ def _extract_call(
     raw_direction = course_bearing.direction
     unread_tangent = None
     if _describes_curve(curve_info):
-        raw_direction, unread_tangent = _resolve_curve_tangent(
-            raw_direction, course_bearing.distance_text, course_bearing.tie_directions
-        )
+        raw_direction, unread_tangent = _resolve_curve_tangent(raw_direction, course_bearing)
     # direction_text keeps the deed's wording; the normalized form is for parsing only.
     direction_text = course_bearing.text if raw_direction else call_text.strip()
 

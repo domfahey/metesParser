@@ -118,7 +118,9 @@ radius conflict, an unreadable chord bearing or a stated curve tangent reported 
 `tangent bearing not read` blocks verification even when other measurements
 locate the endpoint. So does a curve whose direction would come from a tie or
 adjoining line's bearing, reported as `tie or adjoiner bearing not used as tangent`
-([ADR 0010](adr/0010-fail-closed-on-neighbour-bearings-for-curve-tangents.md)). Circular-arc perimeter uses the same radius and sweep
+([ADR 0010](adr/0010-fail-closed-on-neighbour-bearings-for-curve-tangents.md)), and a curve call that states any other bearing the
+parser cannot place, also reported as `tangent bearing not read`
+([ADR 0012](adr/0012-curve-tangent-needs-positive-evidence.md)). Circular-arc perimeter uses the same radius and sweep
 as the plotted course. A second entry must agree on eligibility as well as
 geometry and must pass its own checks.
 
