@@ -475,7 +475,7 @@ def _inferred_tie_course_count(
 ) -> int:
     """Return how many leading courses reach an unstated point of beginning, found by closure.
 
-    Closure uses the azimuths as read: a bearing removed by the evidence check (ADR 0011)
+    Closure uses the azimuths as read: a bearing removed as a misread quadrant (ADR 0011)
     must not turn the courses before the next closing group into ties.
     """
     if not _LOOSE_COMMENCEMENT_PATTERN.search(preamble) or any(call.is_tie_in for call in calls):

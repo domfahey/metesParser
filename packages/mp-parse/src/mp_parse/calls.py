@@ -31,7 +31,6 @@ from mp_models import (
 )
 from pydantic import ValidationError
 
-from .bearing_evidence import _block_unaccounted_bearing
 from .call_audit import _assemble_call_notes
 from .call_audit import _audit_single_call as _audit_single_call
 from .call_audit import _call_hash as _call_hash
@@ -155,6 +154,7 @@ from .metadata import (
 )
 from .metadata import PASSING_PIECE as PASSING_PIECE
 from .metadata import bracket_groups as bracket_groups
+from .misread_quadrant import _block_misread_quadrant
 from .monuments import classify_monument, classify_monument_status
 from .normalizer import (
     AMBIGUOUS_DECIMAL_WRAP_ERROR,
@@ -1197,4 +1197,4 @@ def _extract_call(
         notes=notes if notes else None,
     )
 
-    return _block_unaccounted_bearing(call, reading, curve_info), raw_direction, azimuth
+    return _block_misread_quadrant(call, reading), raw_direction, azimuth

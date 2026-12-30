@@ -60,7 +60,7 @@ UNREAD_CHORD_BEARING_NOTE_PREFIX = "chord bearing not read: "
 UNREAD_TANGENT_BEARING_NOTE_PREFIX = "tangent bearing not read: "
 # A curve whose direction would come from a tie or adjoining line (ADR 0010).
 NEIGHBOUR_BEARING_NOT_TANGENT_NOTE_PREFIX = "tie or adjoiner bearing not used as tangent: "
-# A bearing removed because the wording does not show it is the course's own (ADR 0011).
+# A due direction removed because a misread quadrant bearing left it (ADR 0011).
 UNACCOUNTED_BEARING_NOTE_PREFIX = "bearing not accounted for: "
 # A note with one of these prefixes carries deed wording verbatim, which may itself
 # hold "; " ("EXCEPTING the West 10 feet thereof; conveyed to the County"). Such a
