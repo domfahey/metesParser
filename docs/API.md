@@ -119,7 +119,8 @@ radius conflict, an unreadable chord bearing or a stated curve tangent reported 
 locate the endpoint. So does a curve whose direction would come from a tie or
 adjoining line's bearing, reported as `tie or adjoiner bearing not used as tangent`
 ([ADR 0010](adr/0010-fail-closed-on-neighbour-bearings-for-curve-tangents.md)). A bearing
-whose wording does not show that it is the course's own is removed and reported as
+that the wording gives to something else, or a due direction that may be a misread
+quadrant, is removed and reported as
 `bearing not accounted for`
 ([ADR 0011](adr/0011-remove-bearings-the-wording-does-not-account-for.md)). Circular-arc perimeter uses the same radius and sweep
 as the plotted course. A second entry must agree on eligibility as well as

@@ -16,31 +16,39 @@ Three pull requests tried to fix this by changing how a course is read. Each fix
 
 ## Decision
 
-Reading is unchanged. After a course is read, one check (`mp_parse.bearing_evidence`) decides whether the bearing that was read may stay. It is kept only when the wording around it matches a short list of ways a deed states a course's own bearing. Anything else removes the azimuth and the quadrant bearing and adds the note `bearing not accounted for: ...`, which quotes the direction and the course. A boundary course without its bearing blocks verification until a reviewer supplies the azimuth, and the note survives a CSV round trip. A tie course does not block, as before: it is not part of the parcel.
+Reading is unchanged. After a course is read, one check (`mp_parse.bearing_evidence`) decides whether the bearing that was read may stay. A removed bearing leaves the azimuth and the quadrant bearing empty and adds the note `bearing not accounted for: ...`, which quotes the bearing and the wording around it. A boundary course without its bearing blocks verification until a reviewer supplies the azimuth, and the note survives a CSV round trip. A tie course does not block, as before: it is not part of the parcel.
 
-**The check can only remove a bearing.** It never adds or changes one, and never touches a length, an endpoint, a curve element or the list of courses. Tie courses that are inferred from closure are inferred from the bearings as read; otherwise a removed bearing would turn boundary courses into ties and let the rest verify. A wording missing from its list costs a review; it cannot create a wrong bearing. A test compares every case with the check switched off.
+How much proof is needed depends on how the bearing is written:
 
-The rules:
+- **A clearly written bearing stays unless the wording gives it to something else.** "N 45° E" can hardly be a misreading, and a deed can introduce it in more ways than a list can hold. It is removed when:
+  - it directly follows wording that refers elsewhere: "formerly", "recorded as", "not", "to", "parallel with", "at right angles to a line bearing", "30 degrees right from";
+  - it is the bearing of something the course crosses, leaves, ends at or passes: "crossing a road which bears", "to a pin which bears", "where an oak bears";
+  - a different bearing stands before the length, unless that one is called a record bearing or belongs to a named line, or a later bearing is marked "now" or "as measured";
+  - the course is said to run the other way ("Southwesterly along ... N 45° E"), or the bearing is "reversed" or "of" a place. A compass word in a name ("Range 3 West", "Highway 31 West") is not a way to run.
+- **A due direction needs proof.** "N 45o E" and "N 45; 30' E" are read as due North, so "due North" may be what is left of a misread quadrant. It stays only when it stands where a deed states a course, and what follows is a length, or wording that goes on along something. A length in foot marks must also be the length the course was given, because a foot mark may be a minute mark. The same test of what follows applies at the start of a curve.
+- **Curve.** Every bearing in the call must be the chord's, the radial's, a recognised tie's or adjoining line's (ADR 0010), a labelled end tangent's, or the curve's starting tangent. A bearing after the curve's elements counts as the starting tangent only when it is labelled as a tangent and not placed at the curve's end.
 
-- **Straight course.** The bearing that was read must be the first bearing in the course, readable or not, and no different bearing may stand between it and the length. Before it may stand nothing, a list number, running words, the course's length alone, wording that ends in a comma, or "along / with / by / from / leaving / parallel with" something. A bearing directly after "to", "at right angles to", "of", "formerly" and similar words is not the course's.
-- **Compass word.** A compass word that says which way the course runs must agree with the bearing ("Southerly along ... bearing N 10° E" and "along the road southwesterly N 45° E" do not).
-- **Due direction.** A number directly after "due North" (or after a bare "N", which is read as due North) must be the length the course was given, with its unit. In "N 45; 30' E 100 feet" it is not, so the number belongs to a bearing.
-- **Curve.** Every bearing in the call must be the chord's, the radial's, a recognised tie's or adjoining line's (ADR 0010), or the curve's tangent. The tangent must open the course, or be labelled as this curve's own starting tangent. After the curve's end has been named ("to a pin, with a tangent bearing of ...") the label counts only when more of the curve's own elements follow it.
+Safeguards:
+
+- **The check can only remove a bearing.** It never adds or changes one, and never touches a length, an endpoint, a curve element or the list of courses. If the check itself fails, the course stays in the list without its bearing.
+- Tie courses inferred from closure are inferred from the bearings as read. Otherwise a removed bearing would turn boundary courses into ties and let the rest verify.
+- Double entry compares the removed bearings as written, so two entries that differ still disagree when both lost their bearing.
+- Patterns are bounded, and a test repeats each phrase that once hung the check 400 times.
 
 ## Consequences
 
 - No sample deed changes: courses, notes and verification are identical to main for all 89.
 - Courses that main misreads are blocked, not corrected. "parallel with N 45° E, S 45° E 100 feet" has no azimuth, not 135.
-- Losses, correct wordings that now need review. The list is of known examples, not complete:
-  - "due South by West Avenue", "due South run 100 feet", "S 100 feet East along the road";
-  - "N 46° E, formerly N 45° E, ... 100 feet", "from the south line of Smith bearing N 45° E 100 feet", "parallel with N 45° E 100 feet", "N 45° E, parallel with the north line of Lot 5, which bears S 88° W, 100 feet";
-  - without a comma before the bearing: "at right angles to said road N 45° E 100 feet", "to the right N 45° E 100 feet", "along the road to the mill N 45° E 100 feet", "Smith's line N 45° E 100 feet";
-  - "due North up the creek 100 feet", "due North the distance of 100 feet", "due North 00°00'00" 100 feet";
-  - on a curve, "the tangent at Pt. of Curve bears ...", "the tangent of such curve bears ...", "a tangent bearing of approximately ...", "tangent to a line which bears ...", an initial and a final tangent bearing stated together, and a station number written like a bearing ("from Station 12+50 E").
-- Not covered:
-  - a course main drops, or a length main misreads ("along the line of Smith bearing S 10° W 6 chains 25 links" reads 16.5 feet, not 412.5), stays as on main;
-  - a different bearing in brackets, "N 45° E (now S 45° E) 100 feet": the bearing outside is kept, and the bracket is recorded in a `record call` note;
-  - "to a point, due North 100 feet" is read as the course, because the comma separates them;
-  - wording that states a course correctly in form but is itself wrong.
-- When a correct wording is found to be blocked, add it to the check's list with a test. Do not change how the course is read.
-- Alternatives rejected: changing the reading, as above; listing bad wordings to block, because a wording nobody listed then verifies.
+- Losses, correct wordings that now need review. These are known examples, not a complete list:
+  - clear bearings: "parallel with N 45° E 100 feet", "along land owned by Jones formerly N 45° E 100 feet", "along the road to a pin bearing N 45° E 100 feet";
+  - due directions: "due South run 100 feet", "S 100 feet East along the road", "Smith's line due North 100 feet", "at right angles to said road due North 100 feet", "due West, basis of bearings, 100 feet";
+  - curves: a tangent bearing followed by a length, a chord stated twice with different seconds, and a station number written like a bearing ("from Station N 12+50 E").
+- Not covered. **For a clearly written bearing, wording the check does not know still verifies, as on main.** This relaxes "when unsure, block" for those bearings: an earlier version of the check demanded proof for them too, and each review found more ordinary wording that it blocked. Known examples:
+  - "from a fence having a bearing of N 45° E 100 feet", "along the ditch, approximately bearing N 45° E 100 feet", "100 feet ending at an iron pin, N 45° E";
+  - an unreadable bearing with a comma before the course's own, "N 10, 30' W, N 45° E 100 feet";
+  - a different bearing in brackets, "N 45° E (now S 45° E) 100 feet": the bracket is recorded in a `record call` note;
+  - a compass word that disagrees with a curve's tangent;
+  - a due direction after a comma, "to a point, due North 100 feet", is read as the course;
+  - a course main drops, or a length main misreads ("along the line of Smith bearing S 10° W 6 chains 25 links" reads 16.5 feet, not 412.5), stays as on main.
+- To change what is kept or removed, add the wording to the check with a test. Do not change how the course is read.
+- Alternatives rejected: changing the reading, as above; demanding proof for every bearing, which blocked ordinary township, highway and quarter-section wording.

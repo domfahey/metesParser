@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from mp_bearing import bearing_to_azimuth, due_cardinal_to_azimuth, parse_quadrant_bearing
 from mp_models import (
     AMBIGUOUS_DECIMAL_DEGREES_NOTE,
     DESCRIPTION_ROLES_NOTE,
     INVALID_STATED_AREA_NOTE_PREFIX,
     NON_BOUNDARY_NOTES,
+    UNACCOUNTED_BEARING_NOTE_PREFIX,
     UNAPPLIED_EXCEPTION_NOTE_PREFIX,
     DeedCall,
     split_notes,
@@ -36,6 +38,18 @@ def _ambiguous_bearing_wording(call: DeedCall) -> str | None:
     if AMBIGUOUS_DECIMAL_DEGREES_NOTE not in split_notes(call.notes):
         return None
     return "".join((call.direction_text or "").split()).upper()
+
+
+def _removed_bearing(call: DeedCall) -> str | float | None:
+    """What a bearing removed by the evidence check said (ADR 0011), by value if readable."""
+    if not any(n.startswith(UNACCOUNTED_BEARING_NOTE_PREFIX) for n in split_notes(call.notes)):
+        return None
+    wording = " ".join((call.direction_text or "").split())
+    due = due_cardinal_to_azimuth(wording)
+    parsed = parse_quadrant_bearing(wording)
+    if due is not None or parsed is None:
+        return due if due is not None else wording.upper()
+    return bearing_to_azimuth(wording)
 
 
 def _has_curve_fields(call: DeedCall) -> bool:
@@ -126,6 +140,12 @@ def _compare_call_pair(
             if wording1 and wording2 and wording1 != wording2:
                 discrepancies.append(
                     f"Course {course_num}: Ambiguous bearing mismatch - "
+                    f"'{c1.direction_text}' vs '{c2.direction_text}'"
+                )
+            removed1, removed2 = _removed_bearing(c1), _removed_bearing(c2)
+            if removed1 is not None and removed2 is not None and removed1 != removed2:
+                discrepancies.append(
+                    f"Course {course_num}: Removed bearing mismatch - "
                     f"'{c1.direction_text}' vs '{c2.direction_text}'"
                 )
     elif abs((az1 - az2 + 180.0) % 360.0 - 180.0) > 0.0001:
