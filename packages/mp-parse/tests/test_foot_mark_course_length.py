@@ -150,3 +150,67 @@ def test_metric_equivalent_is_the_same_length(metric):
 def test_stated_total_is_read_beside_an_oversized_length_without_marks():
     reading = read_course_length(f"due North {'9' * 400} feet, a total distance of 19 feet")
     assert (reading.value, reading.ambiguous) == (19.0, ())
+
+
+_DESCRIBED = [
+    "along Oak Street, width 60',",
+    "parallel to Oak Street and distant therefrom 60',",
+    "passing a stake 30',",
+    "along the contour at elevation 60',",
+    "crossing a brook at about 60',",
+    "with an interior angle of 89 43',",
+    "along Oak Street 60' +/-",
+    "along Oak Street, 60' by survey,",
+]
+
+
+@pytest.mark.parametrize("bearing", ["N 45° E", "due North"])
+@pytest.mark.parametrize("described", _DESCRIBED)
+@pytest.mark.parametrize("tail", ["from the corner of Main Street to a pin", "of the wall"])
+def test_mark_elsewhere_and_a_length_from_an_object_need_review(bearing, described, tail):
+    """Either may be the course length: a width and then 150 feet, or 150' and then a tie."""
+    reading = read_course_length(f"{bearing} {described} 150 feet {tail}")
+    assert reading.value == 0.0
+    assert reading.ambiguous[-1] == "150 feet"
+
+
+@pytest.mark.parametrize("bearing", ["N 45° E", "due North"])
+@pytest.mark.parametrize("described", _DESCRIBED)
+@pytest.mark.parametrize("tail", ["to a pin", "along the wall", "more or less to a pin"])
+def test_mark_elsewhere_leaves_a_plain_length_in_words(bearing, described, tail):
+    reading = read_course_length(f"{bearing} {described} 150 feet {tail}")
+    assert (reading.value, reading.ambiguous) == (150.0, ())
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "N 45° E along Oak Street 150' +/- to a pin 10 feet from the road",
+        "N 45° E along Oak Street 150' by a stone 10 feet from the road",
+        "N 45° E along Oak Street 150' to a pin 10 feet from the road",
+        "N 45° E along Oak Street 150' to a wall 10 feet long",
+        "N 45° E along Oak Street, width 60', 150 feet deep",
+        "N 45° E along Oak Street (150') to a pin 10 feet from the road",
+        "N 45° E One Hundred Fifty (150') feet to a pin 10 feet from the road",
+        "N 45° E 150' from the road to a pin 10 feet from the wall",
+        "N 45° E about 150' and 10 feet from the road",
+        "running 150' N 45° E to a pin 10 feet from the road",
+    ],
+)
+def test_tie_does_not_replace_a_mark_elsewhere(text):
+    assert read_course_length(text).value == 0.0
+
+
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        ("N 45° E about 150' to a pin 10 feet from the road", 150.0),
+        ("N 45° E 20' from the wall, 150 feet to a pin", 150.0),
+        ("N 45° E along Oak Street (60' wide) 150 feet from the corner to a pin", 150.0),
+        ("N 45° E 25', 7.6 meters to a pin", 7.6),
+        ("N 45° E 150', 2.27 chains to a pin", 2.27),
+    ],
+)
+def test_clear_lengths_are_read(text, value):
+    reading = read_course_length(text)
+    assert (reading.value, reading.ambiguous) == (value, ())
