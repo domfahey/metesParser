@@ -1900,10 +1900,14 @@ class TestFollowUpWindowedAlignmentAndBranches:
             segments.append((seg, f"Tract {idx}", mp_models.TractType.MAIN))
         working = "\n\n".join(full_parts)
 
-        start = time.process_time()
-        gaps = _uncovered_text_gaps(working, segments)
-        elapsed = time.process_time() - start
-        assert elapsed < 0.1
+        # The fastest of three runs: one garbage-collection pause late in the suite can
+        # exceed the limit by itself, while a real slowdown affects every run.
+        elapsed = []
+        for _ in range(3):
+            start = time.process_time()
+            gaps = _uncovered_text_gaps(working, segments)
+            elapsed.append(time.process_time() - start)
+        assert min(elapsed) < 0.1
         assert any("containing 0 acres" in g.lower() for g in gaps)
 
     def test_alignment_branch_coverage_left_shift_out_of_order_and_trailing_gap(self) -> None:
