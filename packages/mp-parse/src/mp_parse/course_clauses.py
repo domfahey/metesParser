@@ -9,13 +9,7 @@ from typing import NamedTuple
 
 from .lengths import (
     _DIRECTION_WORD,
-    _FOOT_MARK_LENGTH,
-    _UNSIGNED_DEGREES_BEFORE,
-    _length_role,
-    _length_runs,
-    _LengthRun,
-    _select_course_length,
-    _tie_clause_start,
+    _stated_lengths,
     read_course_length,
 )
 from .normalizer import VERBATIM_BEARING as VERBATIM_BEARING
@@ -28,7 +22,7 @@ from .text_boundaries import (
     _unmatched_close,
     bracket_groups,
 )
-from .units import LENGTH_NUMBER, UNIT_TOKEN, parse_number
+from .units import LENGTH_NUMBER, UNIT_TOKEN
 
 # Relationship phrases whose "to"/"with" relates the course to an adjoiner or another
 # course. They qualify the course; they are not its destination.
@@ -160,20 +154,10 @@ def _course_length_span(text: str) -> tuple[int, int] | None:
     reading = read_course_length(text)
     if reading.ambiguous or reading.value <= 0:
         return None
-    runs = _length_runs(text)
-    if runs is None:
+    lengths = _stated_lengths(text)
+    if lengths is None:
         return None
-    if _select_course_length(text, runs) is None:
-        # Foot-mark lengths are read only when no unit-word length is the course length.
-        tie_from = _tie_clause_start(text)
-        runs = []
-        for mark in _FOOT_MARK_LENGTH.finditer(text):
-            if _UNSIGNED_DEGREES_BEFORE.search(text, 0, mark.start()):
-                continue
-            if mark.group(2) is not None and parse_number(mark.group(2)) >= 12:
-                continue
-            role = _length_role(text, mark.start(), mark.end(), first=not runs, tie_from=tie_from)
-            runs.append(_LengthRun(mark.start(), mark.end(), (), role))
+    runs, _ = lengths
     totals = [run for run in runs if run.role == "total"]
     candidates = totals or [run for run in runs if run.role in ("course", "partial")]
     return (candidates[0].start, candidates[0].end) if candidates else None

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Foot-mark lengths replaced by a later length (`mp-parse`):** "N 45° E 150' to a pin 10 feet from the road" was read as 10 feet, because the tie in words was taken as the first length stated, and a parcel with that wording on opposite sides could verify at the wrong size. The course now keeps its 150 feet. A course with a length in marks and a different one in words ("150', 10 feet to a stone") is reported as ambiguous, and one whose foot mark cannot be read ("150' and 10 feet from the road") is left without a length instead of taking the other. Minutes after a degree sign ("an angle of 89° 43'") are no longer read as feet. After a due direction, a foot mark of 90 or less that differs from the length in words still goes to review, because it may be a misread quadrant's degrees. No sample deed changes.
+
 ## [0.8.1] - 2026-12-30
 
 Versions: `metesparser` 0.8.1; `mp-parse`, `mp-verify`, `mp-export` and `mp-review` 3.0.1; `mp-ocr` 2.0.1; `mp-models` 2.2.0; `mp-bearing` 1.2.1; Claude plugin 3.0.1. The review engine is now 3.0.1, so reviews saved by the 3.0.0 engine inspect as stale and must be re-run. Some deeds that verified in 0.8.0 now need review, because their bearings could not be read safely. The 89 sample deeds read and verify as they did in 0.8.0. Covers PRs #92–#110 (#105, #106 and #107 were closed in favour of #109).
