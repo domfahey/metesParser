@@ -292,11 +292,11 @@ from .tie_ins import _mark_restated_pob_tie_lines as _mark_restated_pob_tie_line
 from .tie_ins import _mark_tie_courses_from_wording as _mark_tie_courses_from_wording
 from .tie_ins import _preamble_courses as _preamble_courses
 from .tie_ins import _preamble_tie_course_count as _preamble_tie_course_count
-from .tie_ins import _PreambleCourse as _PreambleCourse
 from .tie_ins import _states_boundary_course as _states_boundary_course
 from .tie_ins import _states_complete_course as _states_complete_course
 from .tie_ins import _straight_misclosure_ft as _straight_misclosure_ft
 from .tie_ins import _trailing_course as _trailing_course
+from .tie_ins import _UnextractedCourse as _UnextractedCourse
 from .tie_ins import _worded_as_course as _worded_as_course
 from .tie_ins import mark_tie_in_calls as mark_tie_in_calls
 from .units import LENGTH_NUMBER
@@ -496,16 +496,16 @@ def _extract_calls_from_text(
         while source_course < len(call_texts):
             call_text = call_texts[source_course]
             source_course += 1
-            if isinstance(call_text, _PreambleCourse):
+            if isinstance(call_text, _UnextractedCourse):
                 if strict:
-                    raise ValueError(f"{COURSE_IN_PREAMBLE_ERROR}: {call_text!s}")
+                    raise ValueError(f"{call_text.error}: {call_text!s}")
                 _record_skipped_course(
                     call_text.text,
                     source=source,
                     course=course_num,
                     source_course=source_course,
-                    error_type="CourseInPreamble",
-                    error=COURSE_IN_PREAMBLE_ERROR,
+                    error_type=call_text.error_type,
+                    error=call_text.error,
                     exc=None,
                     tract_label=tract_label,
                     audit_context=audit_context,
