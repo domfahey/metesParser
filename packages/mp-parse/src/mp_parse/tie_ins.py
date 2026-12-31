@@ -157,6 +157,63 @@ def _unmarked_courses_after_closing(tail: str) -> list[str]:
     ]
 
 
+COURSE_IN_CLOSING_TEXT_ERROR = "closing text (area, title, survey) states a course not extracted"
+# Rights over other land: a course in the same sentence describes the right.
+_RIGHTS_LEAD = re.compile(
+    r"\s*(?:subject\s+to|under\s+and\s+subject|together\s+with|along\s+with|reserving|excepting)\b",
+    re.IGNORECASE,
+)
+_COURSE_LEAD_WORDS = re.compile(
+    r"\s*(?:(?:and|then|running|continuing|proceeding|extending|still)\b[\s,]*)+", re.IGNORECASE
+)
+# "Containing 10,000 sq. ft. Running ...": the area's unit ends its sentence.
+_AREA_UNIT_END = re.compile(r"\b(?:sq|square)\.?\s*ft$", re.IGNORECASE)
+# "North 40 feet of said lot": part of a lot, not a course.
+_PART_OF_LOT = re.compile(
+    rf"\s*(?:north|south|east|west)(?:erly|ern)?\s+{LENGTH_NUMBER}\s*{LENGTH_UNIT}\s+of\b",
+    re.IGNORECASE,
+)
+
+
+def _opens_as_course(sentence: str) -> bool:
+    """Return whether a sentence of closing text states a course from its first words."""
+    if _RIGHTS_LEAD.match(sentence) or _PART_OF_LOT.match(sentence):
+        return False
+    if _is_unmarked_course(sentence):
+        return True
+    lead = _COURSE_LEAD_WORDS.match(sentence)
+    course = sentence[lead.end() :] if lead else sentence
+    return _states_complete_course(course) and bool(
+        _is_initial_course_prefix(course) or _UNMARKED_COURSE.match(course)
+    )
+
+
+def _courses_in_closing_text(text: str) -> list[str]:
+    """Return the sentences of a call's cut-off closing text that state a course.
+
+    The text opens with the wording that cut it ("Containing 1 acre"), which is not a
+    course. A ';' does not end a sentence granting or burdening rights.
+    """
+    pieces: list[str] = []
+    start = 0
+    for match in _SENTENCE_END.finditer(text):
+        if match.group() == ";":
+            if _RIGHTS_LEAD.match(text, start):
+                continue
+        elif not breaks_at_period(text, match.start()) and not _AREA_UNIT_END.search(
+            text, max(0, match.start() - 12), match.start()
+        ):
+            continue
+        pieces.append(text[start : match.end()].strip())
+        start = match.end()
+    pieces.append(text[start:].strip())
+    return [
+        _UnextractedCourse(piece, "CourseAfterClosing", COURSE_IN_CLOSING_TEXT_ERROR)
+        for piece in pieces[1:]
+        if _opens_as_course(piece)
+    ]
+
+
 def _cut_closing_sentence(text: str) -> tuple[str, str] | None:
     """Split text after the sentence holding its last return to the point of beginning.
 
@@ -223,7 +280,7 @@ def _course_region(call_texts: list[str], *, starts_with_course: bool) -> range:
     )
     for index in range(lead_end - 1, start - 1, -1):
         text = call_texts[index]
-        if not _CLOSING_PHRASE.search(text):
+        if isinstance(text, _UnextractedCourse) or not _CLOSING_PHRASE.search(text):
             continue
         cut = _cut_closing_sentence(text)
         if cut:
@@ -454,11 +511,13 @@ def _course_fragments(
             texts.append(fragment.text)
         elif index > closing and _states_boundary_course(fragment.text):
             texts.append(_UnextractedCourse(fragment.text))
+        texts.extend(_courses_in_closing_text(fragment.closing_text))
     for fragment in splitter(body, course_lists=course_lists):
         if fragment.preamble:
             texts.extend(_preamble_courses(fragment.text, opens_clause=True))
         elif not COURSE_LIST_MARKER.fullmatch(fragment.text):
             texts.append(fragment.text)
+        texts.extend(_courses_in_closing_text(fragment.closing_text))
     return texts
 
 
