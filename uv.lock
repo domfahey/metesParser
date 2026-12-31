@@ -864,7 +864,7 @@ wheels = [
 
 [[package]]
 name = "metesparser"
-version = "0.8.0"
+version = "0.8.1"
 source = { editable = "." }
 dependencies = [
     { name = "mp-bearing" },
@@ -968,7 +968,7 @@ provides-extras = ["dev"]
 
 [[package]]
 name = "mp-export"
-version = "3.0.0"
+version = "3.0.1"
 source = { editable = "packages/mp-export" }
 dependencies = [
     { name = "mp-models" },

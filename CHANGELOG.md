@@ -7,11 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-30
+
+Versions: `metesparser` 0.8.1; `mp-parse`, `mp-verify`, `mp-export` and `mp-review` 3.0.1; `mp-ocr` 2.0.1; `mp-models` 2.2.0; `mp-bearing` 1.2.1; Claude plugin 3.0.1. The review engine is now 3.0.1, so reviews saved by the 3.0.0 engine inspect as stale and must be re-run. Some deeds that verified in 0.8.0 now need review, because their bearings could not be read safely. The 89 sample deeds read and verify as they did in 0.8.0. Covers PRs #92–#110 (#105, #106 and #107 were closed in favour of #109).
+
 ### Changed
 
 - **Documentation drift:** the architecture, API, developer, contributing and plugin guides now match the code: `extract_calls()` returns `(flat_calls, tracts)`, closure diagnosis, description comparison and the browser scenario calculator cover supported circular arcs, `call.quality` is not populated by verification, the `metesparser` CLI lists `export` and `batch`, the unit table includes `us_survey_feet`, and monolith `models.py` is mirrored by hand.
 - **CI security audit:** ignores Pillow advisory GHSA-rr9w-vmjp-9cg9 (CVE-2026-137940) until a fixed release exists. It concerns `ImageMath` integer division, which neither this project nor its Pillow-using dependencies call. See [TESTING.md](docs/TESTING.md#ci-jobs-and-security-audit).
-- **Review engine 3.0.1 (`mp-review`):** `ENGINE_VERSION` is now 3.0.1 because the bearing fixes below change parse results, so reviews saved by the 3.0.0 engine inspect as stale and must be re-run. Package versions: `mp-review`, `mp-parse` and `mp-verify` 3.0.1, `mp-bearing` 1.2.1, `mp-models` 2.2.0, `mp-ocr` 2.0.1; installing `mp-review` or the root package brings in all that it uses.
+- **Review engine 3.0.1 (`mp-review`):** `ENGINE_VERSION` is now 3.0.1 because the bearing fixes below change parse results, so reviews saved by the 3.0.0 engine inspect as stale and must be re-run. Installing `mp-review`, `mp-export` or the root package now brings in the fixed `mp-verify`.
 
 ### Fixed
 
@@ -23,6 +27,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Neighbouring bearings read as a curve's tangent (`mp-models`, `mp-parse`, `mp-verify`):** a curve that states no tangent took the bearing of a tie or adjoining line as its tangent ("to a point on the line of lands bearing N 45°40' E", "in the line of Smith, which line runs S 20° W"), so its verification compared the chord with a direction the deed never gave it, and could pass when the two happened to agree. Such a curve now gets no azimuth and the new note "tie or adjoiner bearing not used as tangent: ..." (`NEIGHBOUR_BEARING_NOT_TANGENT_NOTE_PREFIX`), which blocks verification until an azimuth is supplied. A curve's own stated or labelled tangent is still read. See [ADR 0010](docs/adr/0010-fail-closed-on-neighbour-bearings-for-curve-tangents.md).
 - **Misread quadrants are not due directions (`mp-models`, `mp-parse`, `mp-verify`):** "N 45o E 100 feet" was read as due North, and a parcel built on it could verify. A due direction directly followed by the leftovers of a misread quadrant (a number that is not a length, or a second direction) is now removed, with the note "bearing not accounted for: ...", and a boundary course without its bearing blocks verification until a reviewer supplies it. Double entry disagrees whenever an entry lost its bearing this way. The check does not read the rest of the course or judge whose bearing a direction is, so another line's bearing is read as before. No sample deed changes. See [ADR 0011](docs/adr/0011-remove-due-directions-left-by-a-misread-quadrant.md).
 - **Stale review lineage (`mp-review`):** `inspect-artifacts` stopped at an engine or replay version mismatch before recording the review's input and calls identities, so a plot drawn from an older engine's `calls.json` inspected as `present_valid` and the review offered no re-run command. The review is still `stale`, and its plots are now `blocked` by it.
+- **Areas and shallow curves (`mp-verify`):** the area of a parcel at large grid coordinates, and the area and plotted points of very shallow curves, no longer lose precision to rounding. (#102)
+- **Curve consistency (`mp-verify`, dashboard):** a stated tangent and radial bearing are now compared using only the rounding of the bearings. Rounding in the curve angle no longer loosens that check. (#99)
+- **Curve wording (`mp-parse`):** a course's direction and radius are no longer taken from another curve named in the same text, and repeated curve clauses no longer slow the parser. (#99)
+- **Descriptions, exceptions and recitals (`mp-parse`):** strip exceptions written with hyphens, fractions, run-together OCR words or overflowing widths keep blocking verification; exception clauses are removed only at their own wording; and acreages, basis-of-bearing angles, witness-tree measurements and abbreviated street or lot references are no longer cut short or partly read. Several searches that slowed sharply on long texts were fixed. (#100, #101)
+- **Exports (`mp-export`):** CSV files with carriage-return line ends are read without changing quoted text; the publication inventory rejects duplicate file names and excessive nesting, and matches Unicode names consistently; long audit excerpts and tract labels are kept. (#100)
+- **Dashboard and images (`mp-export`, `mp-review`):** browser calculations treat a saved indefinite-course note as indefinite and check the stated direction against a radial-derived chord, as verification does. Images are fully decoded before they are embedded in an SVG or the raster picker. (#99)
+- **Input checks (`mp-review`):** duplicate JSON keys in comparison requests and parcel-service replies, parcel-service redirects, malformed overlay coordinates and unreadable settings files are reported as errors, and corpus files must stay inside their manifest's folder. (#99, #101)
+- **OCR and command line (`mp-ocr`, `metesparser`):** a cached OCR reply stored for a different request is rejected; the experimental call-extraction prompt shows valid JSON, and fenced JSON replies are accepted; `extract` checks its output path before it runs OCR; wheel installations use the packaged prompts; run manifests are written atomically. (#99, #100, #103)
 
 ## [0.8.0] - 2026-12-14
 
@@ -501,7 +513,8 @@ Session-scoped fixtures may affect test timing. Use `pytest --cache-clear` if yo
 
 Versions 0.0.1, 0.1.0, 0.3.0, 0.3.1 and 0.4.0 were never tagged, so they have no comparison links. The 0.1.0 and 0.2.0 dates follow the repository's first commits (2025-10-12 and 2025-10-14); the v0.2.0 tag was created later, on 2026-02-15. The 0.0.1 date predates the repository and cannot be checked against it.
 
-[Unreleased]: https://github.com/domfahey/metesParser/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/domfahey/metesParser/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/domfahey/metesParser/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/domfahey/metesParser/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/domfahey/metesParser/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/domfahey/metesParser/compare/v0.6.0...v0.7.0
