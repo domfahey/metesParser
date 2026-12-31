@@ -20,6 +20,7 @@ from .dms_forms import (
     PACKED_DMS_PATTERN,
     extract_direction,
 )
+from .lengths import AmbiguousCourseLengthError
 from .metadata import (
     CONVEYANCING_ALONG_WITH,
     COURSE_LIST_MARKER,
@@ -27,6 +28,7 @@ from .metadata import (
     CourseListAnalysis,
     _tie_clause_start,
     breaks_at_period,
+    detect_meander,
     extract_poc,
     is_closure_to_pob,
     split_call_fragments,
@@ -191,12 +193,46 @@ def _course_region(call_texts: list[str], *, starts_with_course: bool) -> range:
     return range(start, lead_end)
 
 
-def _is_outside_region(region: range, index: int, call_text: str) -> bool:
+# A course stated without a bearing: it opens with a cardinal or ends at a point.
+_CARDINAL_LEAD = re.compile(r"^\s*(?:THENCE\s+)?(?:N|S|E|W|NE|NW|SE|SW)\b", re.IGNORECASE)
+_BOUNDARY_ENDPOINT = re.compile(
+    r"\bto\s+(?:(?:a|an|the)\s+)?(?:point|corner|pin|rod|monument|stone|stake)\b",
+    re.IGNORECASE,
+)
+
+
+def _worded_as_course(text: str) -> bool:
+    """Return whether text without a bearing is still worded as a boundary course."""
+    return bool(
+        _CARDINAL_LEAD.match(text) or _BOUNDARY_ENDPOINT.search(text) or detect_meander(text)
+    )
+
+
+def _follows_thence(call_text: str, tract_text: str) -> bool:
+    """Return whether the fragment is introduced by THENCE in its tract's text."""
+    opening = re.escape(call_text[:80])
+    return bool(re.search(rf"\bTHENCE\b[\s,:;]*{opening}", tract_text, re.IGNORECASE))
+
+
+def _is_outside_region(
+    region: range,
+    index: int,
+    call_text: str,
+    error: Exception | None = None,
+    tract_text: str = "",
+) -> bool:
     """Return whether a fragment is non-course text outside the course region.
 
     Text that states a complete course (bearing or curve plus distance) is never
-    outside: it stays a recorded or raised course.
+    outside: it stays a recorded or raised course. Neither is a course that failed
+    because its length is ambiguous, when THENCE introduces it or it is worded as a
+    course. Other text ("1. No building nearer than 25 feet to ..., nor 10 feet to ...")
+    is dropped.
     """
+    if isinstance(error, AmbiguousCourseLengthError) and (
+        _worded_as_course(call_text) or _follows_thence(call_text, tract_text)
+    ):
+        return False
     return index not in region and not _states_complete_course(call_text)
 
 

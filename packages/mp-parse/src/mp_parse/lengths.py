@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from re import Match
 from typing import NamedTuple
@@ -254,6 +255,30 @@ _UNSIGNED_DEGREES_BEFORE = re.compile(
     r"\b(?:north|south|N|S)\.?\s*\d{1,3}(?:\s*(?:degrees?|deg\b\.?|d\b|[°º˚])\s*|\s+|-)$",
     re.IGNORECASE,
 )
+
+# A foot-mark number anywhere, and one directly after a due direction ("due North 45'").
+_FOOT_MARK_TEXT = rf"({LENGTH_NUMBER})\s*(?:'(?!')|′(?!′))"
+_FOOT_MARK_NUMBER = re.compile(_FOOT_MARK_TEXT, re.IGNORECASE)
+_MARK_AFTER_DUE = re.compile(
+    rf"\bdue\s+(?:north|south|east|west|[NSEW])\b[\s,:;.]*{_FOOT_MARK_TEXT}", re.IGNORECASE
+)
+_MINUTES_BEFORE = re.compile(r"\d\s*(?:degrees?|deg\b\.?|[°º˚])\s*(?:,\s*|and\s+)?$", re.IGNORECASE)
+# "10 feet +/- from the road", "10 feet outside the wall": the length locates a point.
+# "of" does not count across a comma: "150 feet, a corner of Jones" names an adjoiner.
+_NOT_LOCATING = r"(?!\(?(?:to|along|thence|and|with|by|in|on|at|through)\b)"
+_LOCATES_AFTER = re.compile(
+    rf"[,.]?(?:\s++{_NOT_LOCATING}[^\s;]++){{0,4}}?"
+    r"\s++(?:from|off|therefrom|beyond|past|outside|inside|within|behind|above|below)\b"
+    rf"|\.?(?:\s++{_NOT_LOCATING}[^\s;,]++){{0,4}}?\s++of\b"
+    r"|,?\s++(?:more\s+or\s+less|\+/-|±),?+\s++of\b",
+    re.IGNORECASE,
+)
+# "25', 7.6 meters": a length and its rounded equivalent in another unit are one length.
+_ROUNDED_EQUIVALENT = 5e-3
+
+
+class AmbiguousCourseLengthError(ValueError):
+    """A course states lengths that cannot be told apart; it is not dropped as text."""
 
 
 class _LengthRun(NamedTuple):
@@ -632,6 +657,49 @@ def _select_course_length(text: str, runs: list[_LengthRun]) -> CourseLengthRead
     return CourseLengthReading(*_run_value(candidates[0]))
 
 
+def _mark_in_doubt(text: str, runs: list[_LengthRun], feet: float) -> tuple[str, str] | None:
+    """Return a foot mark that may be the course length, and the length in words read instead.
+
+    ``feet`` is the length read from ``runs``. It is in doubt when it may only locate
+    or describe something ("150' to a pin 10 feet from the road", "8' fence 150 feet
+    long"). Which number measures the course is not decided: the caller only blocks.
+    """
+    if any(run.role == "total" for run in runs):
+        return None
+    courses = [run for run in runs if run.role == "course"]
+    length = (courses or [run for run in runs if run.role == "depth"])[0]
+    in_doubt = (
+        length.role == "depth"
+        or _length_role(
+            text, length.start, length.end, first=False, tie_from=_tie_clause_start(text)
+        )
+        != "course"
+        or _LOCATES_AFTER.match(text, length.end)
+    )
+    if not in_doubt:
+        return None
+    due = _MARK_AFTER_DUE.search(text)
+    if due and not QUADRANT_PATTERN.search(text):
+        degrees = parse_number(due.group(1))
+        if degrees <= 90 and abs(degrees - feet) >= 1:
+            return None  # "N 45' F. 100 feet": ``misread_quadrant`` removes the bearing
+    in_feet = all(_unit_key(unit) in _FOOT_SPELLINGS for _, unit in length.components)
+    tolerance = 1e-9 if in_feet else _ROUNDED_EQUIVALENT
+    for mark in _FOOT_MARK_NUMBER.finditer(text, 0, length.start):
+        start, end = mark.span()
+        value = parse_number(mark.group(1))
+        before = text[max(0, start - 48) : start]
+        if _UNSIGNED_DEGREES_BEFORE.search(before) or (
+            value < 60 and _MINUTES_BEFORE.search(before)
+        ):
+            continue
+        role = _length_role(text, start, end, first=True, tie_from=len(text) + 1)
+        plainly_other = role in ("width", "element") or _WIDTH_AFTER.match(text, end)
+        if not plainly_other and not math.isclose(value, feet, rel_tol=tolerance):
+            return mark.group(0), text[length.start : length.end]
+    return None
+
+
 def read_course_length(text: str) -> CourseLengthReading:
     """Read the one course length stated in ``text`` from the role of each length.
 
@@ -641,7 +709,9 @@ def read_course_length(text: str) -> CourseLengthReading:
     stated total, are ambiguous: the reading is 0.0 and ``ambiguous`` lists each
     as written, so none is chosen. A compound with a component that cannot be
     summed reads 0.0. Foot marks (') are read only when no unit-word length is
-    the course length. A line break within a decimal is joined only where its
+    the course length; a different one before a length in words that may only
+    locate or describe something makes the reading ambiguous
+    (``_mark_in_doubt``). A line break within a decimal is joined only where its
     wording establishes a single measurement.
     """
     if "\n" in text or "\r" in text:
@@ -653,6 +723,11 @@ def read_course_length(text: str) -> CourseLengthReading:
         return CourseLengthReading(0.0, "feet")
     reading = _select_course_length(text, runs)
     if reading is not None:
+        if not reading.ambiguous and reading.value:
+            feet = ConversionFactors.convert_to_feet(reading.value, reading.unit)
+            doubtful = _mark_in_doubt(text, runs, feet)
+            if doubtful:
+                return CourseLengthReading(0.0, "feet", doubtful)
         return _fail_closed_on_unread_inches(text, runs, reading)
     tie_from = _tie_clause_start(text)
     runs = []

@@ -139,6 +139,7 @@ from .dms_forms import _without_incomplete_bearing_note as _without_incomplete_b
 from .dms_forms import enrich_calls_with_azimuths as enrich_calls_with_azimuths
 from .dms_forms import extract_direction as extract_direction
 from .dms_forms import extract_distance_alternate as extract_distance_alternate
+from .lengths import AmbiguousCourseLengthError
 from .metadata import (
     COURSE_LENGTH_AMBIGUOUS_NOTE,
     analyze_course_lists,
@@ -296,6 +297,7 @@ from .tie_ins import _states_boundary_course as _states_boundary_course
 from .tie_ins import _states_complete_course as _states_complete_course
 from .tie_ins import _straight_misclosure_ft as _straight_misclosure_ft
 from .tie_ins import _trailing_course as _trailing_course
+from .tie_ins import _worded_as_course as _worded_as_course
 from .tie_ins import mark_tie_in_calls as mark_tie_in_calls
 from .units import LENGTH_NUMBER
 
@@ -531,7 +533,7 @@ def _extract_calls_from_text(
                         region = _course_region(call_texts, starts_with_course=starts_with_course)
                         source_course -= 1
                         continue
-                if _is_outside_region(region, source_course - 1, call_text):
+                if _is_outside_region(region, source_course - 1, call_text, exc, tract_text):
                     continue
                 if strict:
                     raise ValueError(
@@ -990,7 +992,9 @@ def _extract_call(
     )
     length = read_course_length(course_text)
     if length.ambiguous:
-        raise ValueError(COURSE_LENGTH_AMBIGUOUS_NOTE.format(values=", ".join(length.ambiguous)))
+        raise AmbiguousCourseLengthError(
+            COURSE_LENGTH_AMBIGUOUS_NOTE.format(values=", ".join(length.ambiguous))
+        )
     distance, unit = length.value, length.unit
     if distance == 0:
         if re.search(
@@ -1014,27 +1018,15 @@ def _extract_call(
         bearing_to_azimuth_fn=bearing_to_azimuth,
     )
 
-    has_abbreviated_cardinal = bool(
-        re.match(r"^\s*(?:THENCE\s+)?(?:N|S|E|W|NE|NW|SE|SW)\b", call_text, re.IGNORECASE)
-    )
     has_curve_geometry = any(
         curve_info.get(key) is not None
         for key in ("radius_ft", "delta_deg", "arc_length_ft", "chord_length_ft")
     )
-    has_boundary_endpoint = bool(
-        re.search(
-            r"\bto\s+(?:(?:a|an|the)\s+)?(?:point|corner|pin|rod|monument|stone|stake)\b",
-            call_text,
-            re.IGNORECASE,
-        )
-    )
     if (
         not raw_direction
-        and not has_abbreviated_cardinal
         and not _has_out_of_range_bearing(reading)
         and not has_curve_geometry
-        and not has_boundary_endpoint
-        and not detect_meander(call_text)
+        and not _worded_as_course(call_text)
     ):
         return None, raw_direction, None
 
