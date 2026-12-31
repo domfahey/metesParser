@@ -139,8 +139,9 @@ from .dms_forms import _without_incomplete_bearing_note as _without_incomplete_b
 from .dms_forms import enrich_calls_with_azimuths as enrich_calls_with_azimuths
 from .dms_forms import extract_direction as extract_direction
 from .dms_forms import extract_distance_alternate as extract_distance_alternate
+from .lengths import AmbiguousCourseLengthError
+from .metadata import PASSING_PIECE as PASSING_PIECE
 from .metadata import (
-    COURSE_LENGTH_AMBIGUOUS_NOTE,
     analyze_course_lists,
     detect_meander,
     extract_area_statement,
@@ -152,7 +153,6 @@ from .metadata import (
     read_standalone_inch_length,
     split_call_fragments,
 )
-from .metadata import PASSING_PIECE as PASSING_PIECE
 from .metadata import bracket_groups as bracket_groups
 from .misread_quadrant import _block_misread_quadrant
 from .monuments import classify_monument, classify_monument_status
@@ -531,7 +531,7 @@ def _extract_calls_from_text(
                         region = _course_region(call_texts, starts_with_course=starts_with_course)
                         source_course -= 1
                         continue
-                if _is_outside_region(region, source_course - 1, call_text):
+                if _is_outside_region(region, source_course - 1, call_text, exc):
                     continue
                 if strict:
                     raise ValueError(
@@ -990,7 +990,7 @@ def _extract_call(
     )
     length = read_course_length(course_text)
     if length.ambiguous:
-        raise ValueError(COURSE_LENGTH_AMBIGUOUS_NOTE.format(values=", ".join(length.ambiguous)))
+        raise AmbiguousCourseLengthError(length.ambiguous)
     distance, unit = length.value, length.unit
     if distance == 0:
         if re.search(

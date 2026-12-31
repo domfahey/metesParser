@@ -21,6 +21,9 @@ IN_DOUBT = [
     "to a pin 10 feet away from the road",
     "to a pin 10 feet, more or less, from the road",
     "to a pin 10 feet beyond the wall",
+    "to a pin 10 feet, more or less, of the wall",
+    "to a pin 10 feet clear of the wall",
+    "to a pin 10 feet short of the wall",
 ]
 MARKS = [
     "150'",
@@ -72,12 +75,22 @@ def test_either_number_may_be_the_course_length(text):
         # A plain length in words, or a stated total, measures the course.
         "along Oak Street, width 60', 150 feet to a pin",
         "along Oak Street, width 60', 150 feet to the corner of Main Street",
+        # "of" in the next clause names an adjoiner; it does not locate the length.
+        "passing an iron pin at 30', a distance of 150.00 feet, a corner of lands of Jones",
+        "passing a pin at 30' and continuing 150 feet, northeast corner of Lot 5",
+        "parallel with and 25' from the centerline of Oak Street, 150 feet, northeast corner "
+        "of Lot 5",
+        "along Oak Street, width 60', 150 feet, more or less, a corner of Jones",
+        "along Oak Street, width 60', 150 feet, line of Jones, to a pin",
         "passing a stake 30', in all 150 feet",
         # No foot mark, or one that is plainly a width, a radius or the same length.
         "150 feet from the road to a pin",
         "along Oak Street (60' wide) 150 feet from the corner to a pin",
         "along a 20' alley 150 feet from the corner to a pin",
         "150', 150 feet from the road to a pin",
+        # A compass offset is a tie, so the foot mark is the length.
+        "150' to a pin 10 feet north of the wall",
+        "150' to a pin 10 feet, more or less, southwesterly of the wall",
         # A foot mark after the length in words.
         "150 feet from the road to a pin 10' from the wall",
         "150 feet to a pin 10' from the wall",
@@ -134,3 +147,57 @@ def test_check_only_blocks(monkeypatch):
     blocked = [(new, old) for new, old in zip(checked, plain, strict=True) if new != old]
     assert blocked
     assert all(new.value == 0.0 and new.ambiguous and old.value for new, old in blocked)
+
+
+SQUARE = (
+    "BEGINNING at a pin; THENCE N 0°00'00\" E 100 feet to a pin; "
+    "THENCE N 90°00'00\" E 100 feet to a pin; THENCE S 0°00'00\" E 100 feet to a pin; "
+    "THENCE S 90°00'00\" W 100 feet to the POINT OF BEGINNING"
+)
+EXTRA_COURSES = [
+    "along the creek 150' to a stone 10 feet from the oak",
+    "along Oak Street, width 60', 150 feet from the corner to a pin",
+    # Ambiguous without the foot-mark check too.
+    "along the creek 150 feet to a stone, 10 feet to an oak",
+]
+PLACES = {
+    "before": "All that lot in Oak Township, thence {extra}; {square}.",
+    "between": "{first}; THENCE {extra}; THENCE {rest}.",
+    "after, new sentence": "{square}. Thence {extra}.",
+    "after, same sentence": "{square}; THENCE {extra}.",
+    "after a subject-to clause": "{square}. Subject to an easement; thence {extra}.",
+}
+
+
+def _deed_with(place, extra):
+    first, rest = SQUARE.split("; THENCE N 90", 1)
+    return PLACES[place].format(extra=extra, square=SQUARE, first=first, rest="N 90" + rest)
+
+
+@pytest.mark.parametrize("place", PLACES)
+@pytest.mark.parametrize("extra", EXTRA_COURSES)
+def test_course_with_an_ambiguous_length_is_never_dropped(place, extra):
+    """Without a bearing it was taken for text outside the description and left no trace."""
+    text = _deed_with(place, extra)
+    with pytest.raises(ValueError, match="course length ambiguous"):
+        extract_calls(text)
+    skipped = []
+    calls, _ = extract_calls(text, strict=False, skipped_courses=skipped)
+    assert len(calls) == 4
+    assert ["course length ambiguous" in skip.error for skip in skipped] == [True]
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "CONTAINING 50 feet front and 100 feet deep.",
+        "Being a lot 50 feet front, 100 feet deep.",
+        "Said premises are 150' from Elm Street, 10 feet from the road.",
+        "Subject to a right of way 20 feet wide, 100 feet long.",
+    ],
+)
+def test_lengths_in_text_after_the_description_are_not_courses(tail):
+    skipped = []
+    calls, _ = extract_calls(f"{SQUARE}. {tail}", strict=False, skipped_courses=skipped)
+    assert (len(calls), skipped) == (4, [])
+    assert len(extract_calls(f"{SQUARE}. {tail}")[0]) == 4

@@ -20,6 +20,7 @@ from .dms_forms import (
     PACKED_DMS_PATTERN,
     extract_direction,
 )
+from .lengths import AmbiguousCourseLengthError
 from .metadata import (
     CONVEYANCING_ALONG_WITH,
     COURSE_LIST_MARKER,
@@ -191,12 +192,17 @@ def _course_region(call_texts: list[str], *, starts_with_course: bool) -> range:
     return range(start, lead_end)
 
 
-def _is_outside_region(region: range, index: int, call_text: str) -> bool:
+def _is_outside_region(
+    region: range, index: int, call_text: str, error: Exception | None = None
+) -> bool:
     """Return whether a fragment is non-course text outside the course region.
 
     Text that states a complete course (bearing or curve plus distance) is never
-    outside: it stays a recorded or raised course.
+    outside: it stays a recorded or raised course. Neither is one that failed because
+    its length is ambiguous, with or without a bearing.
     """
+    if isinstance(error, AmbiguousCourseLengthError):
+        return False
     return index not in region and not _states_complete_course(call_text)
 
 
