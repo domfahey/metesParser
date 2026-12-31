@@ -116,6 +116,47 @@ def _states_complete_course(text: str) -> bool:
     return bool(extract_direction(text))
 
 
+# A course written without THENCE or a bearing ("Running along the creek 150 feet to a
+# stone"). "Running with the land" is a covenant.
+_UNMARKED_COURSE = re.compile(
+    r"\s*(?P<lead>(?:(?:and|then|running|continuing|proceeding|extending|still)\b[\s,]*)*)"
+    r"(?:(?:(?:north|south)(?:east|west)?|east|west)(?:er|ward)ly"
+    r"|along|following|down|up|by\s+(?:the\s+|said\s+)?(?:lands?|lines?|property|same)"
+    r"|with\s+(?:the\s+|said\s+)?(?:meanders?|courses?|lines?|lands\b|creek|river|stream))\b",
+    re.IGNORECASE,
+)
+_STATED_LENGTH = re.compile(rf"{LENGTH_NUMBER}\s*(?:{LENGTH_UNIT}|'(?!')|′(?!′))", re.IGNORECASE)
+COURSE_AFTER_CLOSING_ERROR = "text after the closing course states a course that is not extracted"
+
+
+def _is_unmarked_course(text: str) -> bool:
+    """Return whether text opens as a course without THENCE or a bearing and has a length.
+
+    It must run to a point ("to a stone"), unless a word such as "running" leads it. A
+    length measured "from" an object before that point is a tie.
+    """
+    opening = _UNMARKED_COURSE.match(text)
+    if not opening:
+        return False
+    endpoint = _BOUNDARY_ENDPOINT.search(text, opening.end())
+    if not endpoint and not opening["lead"].strip():
+        return False
+    course = text[opening.end() : endpoint.start() if endpoint else len(text)]
+    return bool(_STATED_LENGTH.search(course)) and not re.search(r"\bfrom\b", course, re.I)
+
+
+def _unmarked_courses_after_closing(tail: str) -> list[str]:
+    """Return the sentences after the closing course that state a course without THENCE."""
+    ends = [m.end() for m in _SENTENCE_END.finditer(tail) if breaks_at_period(tail, m.start())]
+    bounds = [0, *ends, len(tail)]
+    sentences = [tail[a:b].strip() for a, b in zip(bounds, bounds[1:], strict=False)]
+    return [
+        _UnextractedCourse(s, "CourseAfterClosing", COURSE_AFTER_CLOSING_ERROR)
+        for s in sentences
+        if _is_unmarked_course(s)
+    ]
+
+
 def _cut_closing_sentence(text: str) -> tuple[str, str] | None:
     """Split text after the sentence holding its last return to the point of beginning.
 
@@ -155,7 +196,8 @@ def _course_region(call_texts: list[str], *, starts_with_course: bool) -> range:
 
     The closing fragment is cut in place at the end of its closing sentence; a
     cut-off remainder stating a complete course (not a BEGINNING/COMMENCING tie)
-    is kept as the next fragment.
+    is kept as the next fragment, and a course there without THENCE or a bearing is
+    kept as one that fails closed.
     Fragments outside the region are not course material unless they state a
     complete course.
     """
@@ -188,7 +230,9 @@ def _course_region(call_texts: list[str], *, starts_with_course: bool) -> range:
             head, tail = cut
             # As in split_into_calls, a BEGINNING/COMMENCING tie is not a course.
             keep_tail = tail and _states_complete_course(tail) and not _BLOCK_LEAD.match(tail)
-            call_texts[index : index + 1] = [head, tail] if keep_tail else [head]
+            call_texts[index : index + 1] = (
+                [head, tail] if keep_tail else [head, *_unmarked_courses_after_closing(tail)]
+            )
         return range(start, index + 1)
     return range(start, lead_end)
 
@@ -257,14 +301,23 @@ _AND_JOINED = re.compile(r"[\s,;]*(?:(?:and|&)[\s,;]*)?", re.IGNORECASE)
 COURSE_IN_PREAMBLE_ERROR = "BEGINNING/COMMENCING clause states a course that is not extracted"
 
 
-class _PreambleCourse(str):
-    """A preamble fragment stating a course that cannot be separated from its clause."""
+class _UnextractedCourse(str):
+    """A fragment stating a course that is not extracted, so it fails closed."""
 
     text: str
+    error_type: str
+    error: str
 
-    def __new__(cls, text: str) -> _PreambleCourse:
+    def __new__(
+        cls,
+        text: str,
+        error_type: str = "CourseInPreamble",
+        error: str = COURSE_IN_PREAMBLE_ERROR,
+    ) -> _UnextractedCourse:
         fragment = super().__new__(cls, text)
         fragment.text = text
+        fragment.error_type = error_type
+        fragment.error = error
         return fragment
 
 
@@ -319,20 +372,24 @@ def _preamble_courses(fragment: str, *, opens_clause: bool) -> list[str]:
     ``opens_clause`` marks a fragment opening with BEGINNING/COMMENCING/POB/POINT;
     otherwise the fragment is its own clause of the stripped preamble. A course in
     its own clause, or after "running", is returned as a course fragment; a course
-    joined to the BEGINNING clause otherwise is returned as a ``_PreambleCourse``,
-    which fails closed.
+    joined to the BEGINNING clause otherwise, or stated without a bearing, is returned
+    as an ``_UnextractedCourse``, which fails closed.
     """
     if not opens_clause:
-        return [fragment] if _states_boundary_course(fragment) else []
+        if _states_boundary_course(fragment):
+            return [fragment]
+        return [_UnextractedCourse(fragment)] if _is_unmarked_course(fragment) else []
     separator = _RUNNING_SEPARATOR.search(fragment)
     lead = fragment[: separator.start()] if separator else fragment
     courses: list[str] = []
     if _states_boundary_course(_PREAMBLE_WORD.sub("", lead, count=1)):
-        courses.append(_PreambleCourse(lead.strip()))
+        courses.append(_UnextractedCourse(lead.strip()))
     if separator:
         course = fragment[separator.end() :].strip()
         if course and _states_boundary_course(course):
             courses.append(course)
+        elif _is_unmarked_course(f"running {course}"):
+            courses.append(_UnextractedCourse(course))
     return courses
 
 
@@ -396,7 +453,7 @@ def _course_fragments(
         elif announced_ties and _states_boundary_course(fragment.text):
             texts.append(fragment.text)
         elif index > closing and _states_boundary_course(fragment.text):
-            texts.append(_PreambleCourse(fragment.text))
+            texts.append(_UnextractedCourse(fragment.text))
     for fragment in splitter(body, course_lists=course_lists):
         if fragment.preamble:
             texts.extend(_preamble_courses(fragment.text, opens_clause=True))
