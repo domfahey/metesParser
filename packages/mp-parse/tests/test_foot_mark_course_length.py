@@ -3,10 +3,12 @@
 The check can only make a course ambiguous; it never changes which length is read.
 """
 
+import copy
 import itertools
+import pickle
 
 import pytest
-from mp_parse import extract_calls, lengths
+from mp_parse import extract_calls, extract_single_call, lengths
 from mp_parse.lengths import read_course_length
 
 BEARINGS = ["N 45°00'00\" E", "N 45° E", "N 45 30' E", "due North"]
@@ -23,6 +25,12 @@ IN_DOUBT = [
     "to a pin 10 feet beyond the wall",
     "to a pin 10 feet, more or less, of the wall",
     "to a pin 10 feet clear of the wall",
+    "to a pin 10 feet upstream of the bridge",
+    "to a pin 10 feet due north of the wall",
+    "to a pin 10 feet N. of the wall",
+    "to a pin 10 feet east side of the road",
+    "to a pin 10 feet (more or less) of the wall",
+    "to a pin 10 feet rear of the house",
     "to a pin 10 feet short of the wall",
 ]
 MARKS = [
@@ -155,6 +163,7 @@ SQUARE = (
     "THENCE S 90°00'00\" W 100 feet to the POINT OF BEGINNING"
 )
 EXTRA_COURSES = [
+    "with the meanders of the creek 150' to a stone 10 feet from the oak",
     "along the creek 150' to a stone 10 feet from the oak",
     "along Oak Street, width 60', 150 feet from the corner to a pin",
     # Ambiguous without the foot-mark check too.
@@ -166,7 +175,41 @@ PLACES = {
     "after, new sentence": "{square}. Thence {extra}.",
     "after, same sentence": "{square}; THENCE {extra}.",
     "after a subject-to clause": "{square}. Subject to an easement; thence {extra}.",
+    "numbered, after": "{square}.\n5. {extra}.\n6. No signs.",
 }
+
+
+PROSE = [
+    "No building shall be erected nearer than 25 feet to the street line, nor nearer than "
+    "10 feet to any side line",
+    "No building shall be erected nearer than 25' to the street line or nearer than 10' to any "
+    "side line",
+    "No dwelling shall be nearer than 30 feet to the front lot line, or nearer than 15 feet to "
+    "any side street line",
+    "Easements for utilities are reserved over the rear 5 feet of each lot and 10 feet along "
+    "the side line",
+    "Setback of 25' along Oak Street and 10 feet from the side line",
+    "Said lot has a frontage along Oak Street of 50 feet and a depth of 100 feet",
+]
+
+
+@pytest.mark.parametrize("prose", PROSE)
+@pytest.mark.parametrize(("first", "second"), [("1.", "2."), ("(a)", "(b)"), ("(1)", "(2)")])
+def test_numbered_restrictions_are_not_courses(prose, first, second):
+    text = f"{SQUARE}.\nSUBJECT TO the following:\n{first} {prose}.\n{second} No signs."
+    assert len(extract_calls(text)[0]) == 4
+    skipped = []
+    calls, _ = extract_calls(text, strict=False, skipped_courses=skipped)
+    assert (len(calls), skipped) == (4, [])
+
+
+def test_ambiguous_length_error_can_be_copied():
+    with pytest.raises(lengths.AmbiguousCourseLengthError) as caught:
+        extract_single_call("N 45° E 150' to a pin 10 feet from the road", 1)
+    message = "course length ambiguous: 150', 10 feet"
+    assert str(caught.value) == message
+    assert str(copy.copy(caught.value)) == message
+    assert str(pickle.loads(pickle.dumps(caught.value))) == message
 
 
 def _deed_with(place, extra):

@@ -264,13 +264,13 @@ _MARK_AFTER_DUE = re.compile(
 )
 _MINUTES_BEFORE = re.compile(r"\d\s*(?:degrees?|deg\b\.?|[°º˚])\s*(?:,\s*|and\s+)?$", re.IGNORECASE)
 # "10 feet +/- from the road", "10 feet outside the wall": the length locates a point.
-# "of" counts only next to the length: "150 feet, a corner of Jones" names an adjoiner.
+# "of" does not count across a comma: "150 feet, a corner of Jones" names an adjoiner.
+_NOT_LOCATING = r"(?!\(?(?:to|along|thence|and|with|by|in|on|at|through)\b)"
 _LOCATES_AFTER = re.compile(
-    r"[,.]?(?:"
-    r"(?:\s++(?!\(?(?:to|along|thence|and|with|by|in|on|at|through)\b)[^\s;]++){0,4}?"
-    r"\s++(?:from|off|therefrom|beyond|past|outside|inside|within|behind|above|below)"
-    r"|(?:\s++(?:\+/-|more|or|less|short|shy|clear|left|right|back|ahead|side)(?![\w/]),?+){0,4}+"
-    r"\s++of)\b",
+    rf"[,.]?(?:\s++{_NOT_LOCATING}[^\s;]++){{0,4}}?"
+    r"\s++(?:from|off|therefrom|beyond|past|outside|inside|within|behind|above|below)\b"
+    rf"|\.?(?:\s++{_NOT_LOCATING}[^\s;,]++){{0,4}}?\s++of\b"
+    r"|,?\s++(?:more\s+or\s+less|\+/-|±),?+\s++of\b",
     re.IGNORECASE,
 )
 # "25', 7.6 meters": a length and its rounded equivalent in another unit are one length.
@@ -278,10 +278,7 @@ _ROUNDED_EQUIVALENT = 5e-3
 
 
 class AmbiguousCourseLengthError(ValueError):
-    """A course states lengths that cannot be told apart; it must never be dropped."""
-
-    def __init__(self, lengths: tuple[str, ...]) -> None:
-        super().__init__(COURSE_LENGTH_AMBIGUOUS_NOTE.format(values=", ".join(lengths)))
+    """A course states lengths that cannot be told apart; it is not dropped as text."""
 
 
 class _LengthRun(NamedTuple):
