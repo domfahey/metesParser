@@ -255,26 +255,20 @@ _UNSIGNED_DEGREES_BEFORE = re.compile(
     r"\b(?:north|south|N|S)\.?\s*\d{1,3}(?:\s*(?:degrees?|deg\b\.?|d\b|[°º˚])\s*|\s+|-)$",
     re.IGNORECASE,
 )
-# Any other angle's minutes ("an interior angle of 89° 43', 150 feet").
-_MARKED_DEGREES_BEFORE = re.compile(r"\d\s*(?:degrees?|deg\b\.?|[°º˚])\s*$", re.IGNORECASE)
 
-# The course's own bearing, however written, and a foot-mark length directly after it.
-_ANGLE_WORD = r"(?:degrees?|deg|d|minutes?|min|m|seconds?|sec|s)\b"
-_COURSE_BEARING = re.compile(
-    rf"(?<![A-Za-z])(?:(?:north|south|[NS])\.?\s{{0,4}}\d[^;A-Za-z]{{0,24}}"
-    rf"(?:{_ANGLE_WORD}[^;A-Za-z]{{0,24}}){{0,3}}(?:east|west|[EW])\b"
-    rf"|(?P<due>due)\s{{1,4}}(?:north|south|east|west|[NSEW])\b)",
-    re.IGNORECASE,
-)
+# A foot-mark number anywhere, and one directly after a due direction ("due North 45'").
 _FOOT_MARK_TEXT = rf"({LENGTH_NUMBER})\s*(?:'(?!')|′(?!′))"
 _FOOT_MARK_NUMBER = re.compile(_FOOT_MARK_TEXT, re.IGNORECASE)
-_LEAD = (
-    r"\.?\s*(?:,\s*)?(?:(?:a\s+)?distance\s+of\s+|for\s+)?"
-    r"(?:(?:about|approximately)\s+)?"
+_MARK_AFTER_DUE = re.compile(
+    rf"\bdue\s+(?:north|south|east|west|[NSEW])\b[\s,:;.]*{_FOOT_MARK_TEXT}", re.IGNORECASE
 )
-_LENGTH_LEAD = re.compile(_LEAD, re.IGNORECASE)
-_MARK_AFTER_BEARING = re.compile(_LEAD + _FOOT_MARK_TEXT, re.IGNORECASE)
-_MAX_QUADRANT_DEGREES = 90
+_MINUTES_BEFORE = re.compile(r"\d\s*(?:degrees?|deg\b\.?|[°º˚])\s*(?:,\s*|and\s+)?$", re.IGNORECASE)
+# "10 feet +/- from the road", "10 feet outside the wall": the length locates a point.
+_LOCATES_AFTER = re.compile(
+    r"[,.]?(?:\s++(?!\(?(?:to|along|thence|and|with|by|in|on|at|through)\b)[^\s;]++){0,4}?"
+    r"\s++(?:from|of|off|therefrom|beyond|past|outside|inside|within|behind|above|below)\b",
+    re.IGNORECASE,
+)
 # "25', 7.6 meters": a length and its rounded equivalent in another unit are one length.
 _ROUNDED_EQUIVALENT = 5e-3
 
@@ -568,79 +562,9 @@ def _has_malformed_foot_mark(text: str) -> bool:
     return False
 
 
-def _is_angle_minutes(text: str, start: int) -> bool:
-    """Return True when the number at ``start`` follows a degree marker: minutes, not feet."""
-    window = max(0, start - 48)
-    return bool(
-        _UNSIGNED_DEGREES_BEFORE.search(text, window, start)
-        or _MARKED_DEGREES_BEFORE.search(text, window, start)
-    )
-
-
-def _foot_mark_runs(text: str) -> list[_LengthRun]:
-    """Return each foot-mark length in ``text`` with its role; an angle's minutes are not one."""
-    tie_from = _tie_clause_start(text)
-    runs: list[_LengthRun] = []
-    for mark in _FOOT_MARK_LENGTH.finditer(text):
-        if _is_angle_minutes(text, mark.start()):
-            continue
-        components: tuple[tuple[str, str], ...] = ((mark.group(1), "feet"),)
-        if mark.group(2) is not None:
-            if parse_number(mark.group(2)) >= 12:
-                continue
-            components += ((mark.group(2), "inches"),)
-        role = _length_role(text, mark.start(), mark.end(), first=not runs, tie_from=tie_from)
-        runs.append(_LengthRun(mark.start(), mark.end(), components, role))
-    return runs
-
-
-def _direct_mark(text: str, bearing: Match[str] | None) -> _LengthRun | None:
-    """Return the foot-mark length directly after the bearing, when it is the course's.
-
-    A mark that locates a point is not ("N 45 E 20' from the wall, 150 feet"). The
-    mark counts even when its ending keeps it from being read ("150' and 10 feet
-    from the road"), so that no other length takes its place.
-    """
-    direct = _MARK_AFTER_BEARING.match(text, bearing.end()) if bearing else None
-    if direct is None:
-        return None
-    start, end = direct.start(1), direct.end()
-    role = _length_role(text, start, end, first=False, tie_from=_tie_clause_start(text))
-    run = _LengthRun(start, end, ((direct.group(1), "feet"),), role)
-    return run if role in ("course", "partial") else None
-
-
-def _undecided_marks(text: str, bearing: Match[str] | None, length: _LengthRun) -> list[_LengthRun]:
-    """Return the foot marks that may be the course length instead of ``length``, in words.
-
-    Only a ``length`` that measures the course for want of another ("10 feet from the
-    road", "a wall 10 feet long") is in doubt, and not directly after the bearing. The
-    mark may as well be a street's width or an elevation, so neither is chosen.
-    """
-    if bearing and _LENGTH_LEAD.fullmatch(text, bearing.end(), length.start):
-        return []
-    tie_from = _tie_clause_start(text)
-    if length.role != "depth" and _length_role(
-        text, length.start, length.end, first=False, tie_from=tie_from
-    ) in ("course", "partial"):
-        return []
-    marks = []
-    for mark in _FOOT_MARK_NUMBER.finditer(text, 0, length.start):
-        if _is_angle_minutes(text, mark.start()):
-            continue
-        role = _length_role(text, mark.start(), mark.end(), first=True, tie_from=tie_from)
-        alone = text[: mark.start()].endswith("(") and text.startswith(")", mark.end())
-        if role in ("course", "partial") or (role == "record" and alone):
-            components = ((mark.group(1), "feet"),)
-            marks.append(_LengthRun(mark.start(), mark.end(), components, length.role))
-    return marks
-
-
-def _length_runs(text: str, mark: _LengthRun | None) -> list[_LengthRun] | None:
+def _length_runs(text: str) -> list[_LengthRun] | None:
     """Group the unit-word lengths in ``text`` into stated lengths, each with its role.
 
-    A length in words is not the first one stated when the course's own length in
-    foot marks (``mark``) comes before it: "150' to a pin 10 feet from the road".
     Returns ``None`` when any unit-word length carries a malformed unary-minus or
     scientific-notation prefix so callers fail closed instead of picking another length.
     """
@@ -685,11 +609,10 @@ def _length_runs(text: str, mark: _LengthRun | None) -> list[_LengthRun] | None:
         ascending = following is not None and bool(
             _COMPOUND_GAP.fullmatch(text, end, following.start())
         )
-        first = not runs and not (mark and mark.end <= start)
         role = (
             "size"
             if _is_inch(group[0].group(2)) and not ascending
-            else _length_role(text, start, end, first=first, tie_from=tie_from)
+            else _length_role(text, start, end, first=not runs, tie_from=tie_from)
         )
         components = tuple((m.group(1), m.group(2)) for m in group)
         runs.append(_LengthRun(start, end, components, role, unsupported))
@@ -702,10 +625,6 @@ def _run_value(run: _LengthRun) -> tuple[float, str]:
         value, unit = run.components[0]
         return parse_number(value), normalize_unit_token(unit)
     return sum(_component_feet(value, unit) for value, unit in run.components), "feet"
-
-
-def _run_feet(run: _LengthRun) -> float:
-    return sum(_component_feet(value, unit) for value, unit in run.components)
 
 
 def _select_course_length(text: str, runs: list[_LengthRun]) -> CourseLengthReading | None:
@@ -730,50 +649,47 @@ def _select_course_length(text: str, runs: list[_LengthRun]) -> CourseLengthRead
     return CourseLengthReading(*_run_value(candidates[0]))
 
 
-def _same_length(mark: _LengthRun, words: _LengthRun) -> bool:
-    """True for one length stated both ways; another unit is a rounded equivalent."""
-    in_feet = all(_unit_key(unit) in _FOOT_SPELLINGS for _, unit in words.components)
-    tolerance = 1e-9 if in_feet else _ROUNDED_EQUIVALENT
-    return math.isclose(_run_feet(mark), _run_feet(words), rel_tol=tolerance)
+def _mark_in_doubt(text: str, runs: list[_LengthRun], feet: float) -> tuple[str, str] | None:
+    """Return a foot mark that may be the course length, and the length in words read instead.
 
-
-def _stated_lengths(text: str) -> tuple[list[_LengthRun], bool] | None:
-    """Return the lengths the course length is chosen from, and whether only marks serve.
-
-    Lengths in words come first. Foot marks serve when no length in words is the
-    course length. Otherwise a different length in marks is added, which leaves the
-    choice ambiguous, only when it is directly after the bearing or when the length
-    in words is itself in doubt (``_undecided_marks``). None when a length in words
-    is malformed.
+    ``feet`` is the length read from ``runs``. It is in doubt when it may only locate
+    or describe something ("150' to a pin 10 feet from the road", "8' fence 150 feet
+    long"). Which number measures the course is not decided: the caller only blocks.
     """
-    bearing = _COURSE_BEARING.search(text)
-    # After a due direction, 90 or less may be a misread quadrant's degrees ("N 45' E
-    # 100 feet"): ``misread_quadrant`` judges that by the length in words.
-    after_due = _MARK_AFTER_BEARING.match(text, bearing.end()) if bearing else None
-    degrees = bool(
-        bearing
-        and bearing.group("due")
-        and after_due
-        and parse_number(after_due.group(1)) <= _MAX_QUADRANT_DEGREES
-    )
-    direct = None if degrees else _direct_mark(text, bearing)
-    runs = _length_runs(text, direct)
-    if runs is None:
-        return None
-    stated = [run for run in runs if run.role in ("course", "partial", "depth")]
     if any(run.role == "total" for run in runs):
-        return runs, False
-    if not stated:
-        return _foot_mark_runs(text), True
-    if degrees:
-        return runs, False
-    marks = [direct] if direct else _undecided_marks(text, bearing, stated[0])
-    earlier = [
-        mark
-        for mark in marks
-        if mark.end <= stated[0].start and not any(_same_length(mark, run) for run in stated)
-    ]
-    return earlier + runs, False
+        return None
+    courses = [run for run in runs if run.role == "course"]
+    length = (courses or [run for run in runs if run.role == "depth"])[0]
+    in_doubt = (
+        length.role == "depth"
+        or _length_role(
+            text, length.start, length.end, first=False, tie_from=_tie_clause_start(text)
+        )
+        != "course"
+        or _LOCATES_AFTER.match(text, length.end)
+    )
+    if not in_doubt:
+        return None
+    due = _MARK_AFTER_DUE.search(text)
+    if due and not QUADRANT_PATTERN.search(text):
+        degrees = parse_number(due.group(1))
+        if degrees <= 90 and abs(degrees - feet) >= 1:
+            return None  # "N 45' F. 100 feet": ``misread_quadrant`` removes the bearing
+    in_feet = all(_unit_key(unit) in _FOOT_SPELLINGS for _, unit in length.components)
+    tolerance = 1e-9 if in_feet else _ROUNDED_EQUIVALENT
+    for mark in _FOOT_MARK_NUMBER.finditer(text, 0, length.start):
+        start, end = mark.span()
+        value = parse_number(mark.group(1))
+        before = text[max(0, start - 48) : start]
+        if _UNSIGNED_DEGREES_BEFORE.search(before) or (
+            value < 60 and _MINUTES_BEFORE.search(before)
+        ):
+            continue
+        role = _length_role(text, start, end, first=True, tie_from=len(text) + 1)
+        plainly_other = role in ("width", "element") or _WIDTH_AFTER.match(text, end)
+        if not plainly_other and not math.isclose(value, feet, rel_tol=tolerance):
+            return mark.group(0), text[length.start : length.end]
+    return None
 
 
 def read_course_length(text: str) -> CourseLengthReading:
@@ -784,31 +700,50 @@ def read_course_length(text: str) -> CourseLengthReading:
     the reading. Several remaining course lengths, or a partial length without a
     stated total, are ambiguous: the reading is 0.0 and ``ambiguous`` lists each
     as written, so none is chosen. A compound with a component that cannot be
-    summed reads 0.0. Foot marks (') are read when no unit-word length is the
-    course length; a different length in marks makes the reading ambiguous when it
-    may be the course's (``_stated_lengths``). A line break within a decimal is joined only
-    where its wording establishes a single measurement.
+    summed reads 0.0. Foot marks (') are read only when no unit-word length is
+    the course length; a different one before a length in words that may only
+    locate or describe something makes the reading ambiguous
+    (``_mark_in_doubt``). A line break within a decimal is joined only where its
+    wording establishes a single measurement.
     """
     if "\n" in text or "\r" in text:
         text = _join_decimal_wraps(text)
         if _has_unresolved_decimal_wrap(text):
             return CourseLengthReading(0.0, "feet")
-    lengths = None if _has_malformed_foot_mark(text) else _stated_lengths(text)
-    if lengths is None:
+    runs = _length_runs(text)
+    if runs is None or _has_malformed_foot_mark(text):
         return CourseLengthReading(0.0, "feet")
-    runs, only_marks = lengths
-    reading = _select_course_length(text, runs) or CourseLengthReading(0.0, "feet")
-    if not only_marks:
+    reading = _select_course_length(text, runs)
+    if reading is not None:
+        if not reading.ambiguous and reading.value:
+            feet = ConversionFactors.convert_to_feet(reading.value, reading.unit)
+            doubtful = _mark_in_doubt(text, runs, feet)
+            if doubtful:
+                return CourseLengthReading(0.0, "feet", doubtful)
         return _fail_closed_on_unread_inches(text, runs, reading)
-    read_spans = [(run.start, run.end) for run in runs]
+    tie_from = _tie_clause_start(text)
+    runs = []
+    read_spans: list[tuple[int, int]] = []
+    for mark in _FOOT_MARK_LENGTH.finditer(text):
+        if _UNSIGNED_DEGREES_BEFORE.search(text, max(0, mark.start() - 48), mark.start()):
+            continue
+        components: tuple[tuple[str, str], ...] = ((mark.group(1), "feet"),)
+        if mark.group(2) is not None:
+            if parse_number(mark.group(2)) >= 12:
+                continue
+            components += ((mark.group(2), "inches"),)
+        role = _length_role(text, mark.start(), mark.end(), first=not runs, tie_from=tie_from)
+        runs.append(_LengthRun(mark.start(), mark.end(), components, role))
+        read_spans.append((mark.start(), mark.end()))
     unread = [
         pair.group(0)
         for pair in _FOOT_INCH.finditer(text)
         if (pair.start(), pair.end()) not in read_spans
-        and not _is_angle_minutes(text, pair.start())
+        and not _UNSIGNED_DEGREES_BEFORE.search(text, max(0, pair.start() - 48), pair.start())
     ]
     if unread:
         return CourseLengthReading(0.0, "feet", tuple(unread))
+    reading = _select_course_length(text, runs) or CourseLengthReading(0.0, "feet")
     return _fail_closed_on_unread_inches(text, runs, reading)
 
 
