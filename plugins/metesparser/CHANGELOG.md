@@ -4,6 +4,20 @@ Record user-visible plugin changes here. Keep pending changes under Unreleased a
 
 ## [Unreleased]
 
+## [3.0.1] - 2026-12-30
+
+Included with MetesParser v0.8.1, with the review engine 3.0.1. Some bearings that were read before now need review, so reviews saved by the 3.0.0 engine inspect as stale and must be re-run. This is not a marketplace publication.
+
+### Changed
+
+- The dashboard playbook says which curve edits the browser calculator previews and which need the structured call editor.
+
+### Fixed
+
+- Rebuilt runtime wheels with the bearing fixes. Bearings in decimal degrees (`N 45.50° E`), misread bearings (`N 45o E`), unread curve tangents and bearings borrowed from a neighbouring line for a curve are left for review instead of being verified. See the [project changelog](../../CHANGELOG.md#081---2026-12-30).
+- The launcher refuses a runtime whose fingerprint does not cover its project file, lock file and every wheel.
+- An empty `XDG_CACHE_HOME` now means the default cache folder in the home directory.
+
 ## [3.0.0] - 2026-12-14
 
 Included with MetesParser v0.8.0, with the review engine 3.0.0. Verification results changed, so reviews saved by the 2.0.0 engine inspect as stale and must be re-run. This is not a marketplace publication.
