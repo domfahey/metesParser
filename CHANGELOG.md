@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Lone curve with no stated bearing (`mp-verify`):** a parcel whose only unplaced course is a curve with a radius, arc length and side but no bearing can now verify, when the gap left by the other courses equals the curve's chord and both ends of the curve meet the adjoining courses squarely or smoothly. The calculated bearing is reported in the check `curve_placed_by_closure` as not stated in the deed; it is never stored or exported. When only the gap matches, the parcel still needs review and a warning offers the calculated bearing.
+
 ### Fixed
 
 - **Foot-mark lengths hidden by a later length (`mp-parse`):** "N 45° E 150' to a pin 10 feet from the road" was read as 10 feet, because the tie in words was taken as the first length stated, and a parcel with that wording on opposite sides could verify at the wrong size. When the length in words may only locate or describe something ("10 feet from the road", "10 feet outside the wall", "10 feet long") and a different foot-mark number comes before it, the course is now ambiguous and must be reviewed. The parser does not choose between the two, because the mark may as well be a width or an elevation ("along Oak Street, width 60', 150 feet from the corner"), so some courses that were read correctly now need review too. The check never changes one length into another. A plain second length ("150' to a pin, 10 feet to a stone") is still read as before. No sample deed changes.

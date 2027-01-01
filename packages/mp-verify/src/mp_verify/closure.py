@@ -72,6 +72,7 @@ from .checks import (
     evaluate_tract_role,
     tangent_chord_issue,
 )
+from .closing_curve import find_closing_curve
 from .closure_audit import (
     _ROLE_CHECK_NAMES as _ROLE_CHECK_NAMES,
 )
@@ -464,8 +465,15 @@ def _verify_single(
         treat_exceptions_as_boundary=treat_exceptions_as_boundary,
     )
     points, records = analyze_courses(inputs.main_calls)
+    # A skipped course would change the gap, so nothing is placed by it.
+    closing = None if inputs.skipped else find_closing_curve(records)
+    if closing is not None and closing.ends_fit:
+        inputs.main_calls[closing.index] = closing.placed
+        points, records = analyze_courses(inputs.main_calls)
     summary = _summarize_course_records(records)
     warnings = _collect_course_warnings(calls, inputs.skipped, summary)
+    if closing is not None and not closing.ends_fit:
+        warnings.append(closing.suggestion())
     metrics = _compute_traverse_metrics(
         points,
         records,
@@ -489,6 +497,8 @@ def _verify_single(
         warnings=warnings,
         double_entry_discrepancies=discrepancies,
     )
+    if closing is not None and closing.ends_fit:
+        check_results = [*check_results, closing.check()]
 
     return _finalize_closure_result(
         calls=calls,
