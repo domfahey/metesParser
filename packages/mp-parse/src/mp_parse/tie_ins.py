@@ -41,6 +41,7 @@ from .record_calls import (
     _scan_record_calls,
 )
 from .units import LENGTH_NUMBER, LENGTH_UNIT, UNIT_TOKEN
+from .unreadable_digits import unreadable_measure
 
 _INITIAL_CURVE_PREFIX = re.compile(
     r"^(?:(?:along|with|following)\s+)?(?:(?:a|the)\s+)?"
@@ -109,7 +110,7 @@ def _states_complete_course(text: str) -> bool:
 
     A bearing too malformed to read still counts as stated, so its course fails closed.
     """
-    if not _COURSE_DISTANCE.search(text):
+    if not _COURSE_DISTANCE.search(text) and unreadable_measure(text) is None:
         return False
     if re.search(r"\b(?:[NSEW])\s+\d", text, re.I) or CURVE_KEYWORD_PATTERN.search(text):
         return True
@@ -718,9 +719,12 @@ def _mark_tie_courses_from_wording(
     return calls
 
 
-# "thence", "thence:" or "thence from the beginning point;" before the first numbered course
+# "thence", "thence:", "thence running:" or "thence from the beginning point;" before the
+# first numbered course
 _STANDALONE_THENCE = (
-    r"\s*THENCE(?:\s+from\s+the\s+(?:beginning\s+point|point\s+of\s+beginning))?\s*[:;]?\s*"
+    r"\s*THENCE(?:\s+from\s+the\s+(?:beginning\s+point|point\s+of\s+beginning))?"
+    r"(?:[\s,]+(?:running|runs|continuing|proceeding|extending)\b)?(?:\s+as\s+follows\b)?"
+    r"\s*[:;,]?\s*"
 )
 
 # "thence along the line of lands of X, the following two courses and distances;" introduces

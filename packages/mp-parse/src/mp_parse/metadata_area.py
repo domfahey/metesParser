@@ -11,6 +11,7 @@ from mp_models import ConversionFactors
 
 from .text_boundaries import _ABBREVIATIONS, _SENTENCE_START, is_abbreviation_period
 from .units import LENGTH_NUMBER, VULGAR_FRACTIONS, parse_number
+from .unreadable_digits import unreadable_number_spans
 
 
 class _AreaStatement(TypedDict):
@@ -49,6 +50,7 @@ _UNREAD_AREA_COMPONENT = re.compile(
     r"(?:\d+(?:\s+|\s*-\s*))?\d+\s*[/\u2044]\s*\d+)\s*[a-z]",
     re.IGNORECASE,
 )
+_AREA_JOINER = re.compile(r"\s*(?:,\s*)?(?:and\s+)?", re.IGNORECASE)
 _SPACED_MINUS_TRIGGER = re.compile(
     r"(?:[:~(]|\b(?:containing|contains|comprising|consisting\s+of|"
     r"approximately|approx\.?|about|nearly|roughly|of|all|or|and))$",
@@ -165,6 +167,11 @@ def _area_clause_end_after(s: str, pos: int, limit: int) -> int:
     return stop
 
 
+def _holds(ordered: list[int], value: int) -> bool:
+    index = bisect_right(ordered, value) - 1
+    return index >= 0 and ordered[index] == value
+
+
 def extract_area_statement(text: str) -> _AreaStatement | None:
     """Extract the stated area statement from legal text.
 
@@ -178,7 +185,7 @@ def extract_area_statement(text: str) -> _AreaStatement | None:
     Values use the shared length-number grammar (".5", "2 1/2", "1,234.5"). A
     compound area sums its components (acres, roods, square perches/rods/poles,
     square feet); a joined component that cannot be read makes the statement
-    unavailable rather than partial. Any non-positive stated area (zero,
+    unavailable rather than partial, as does an unreadable digit. Any non-positive stated area (zero,
     negative, scientific notation, numeric overflow, or a negative component)
     takes fail-closed precedence over earlier positive or unreadable statements.
     If no parseable area statement exists, returns None.
@@ -247,6 +254,8 @@ def extract_area_statement(text: str) -> _AreaStatement | None:
 
     first_positive: _AreaStatement | None = None
     first_unread = False
+    unreadable = list(unreadable_number_spans(normalized_text))
+    unreadable_starts = [start for start, _ in unreadable]
     for match in parcel_matches or matches[:1]:
         unit = match.group("unit")
         unit_key = "acres" if "acre" in unit else "sq_ft"
@@ -260,6 +269,15 @@ def extract_area_statement(text: str) -> _AreaStatement | None:
                 "unit": f"unsupported scientific notation ({unit_key})",
                 "approximate": approximate,
             }
+
+        # "4[?]2.50 acres" is not 2.50 acres, nor "2 acres and 4[?]0 perches" 2 acres.
+        before = bisect_right(unreadable_starts, match.start("unit")) - 1
+        joined = _AREA_JOINER.match(normalized_text, match.end())
+        if (before >= 0 and unreadable[before][1] >= match.start()) or (
+            joined and _holds(unreadable_starts, joined.end())
+        ):
+            first_unread = first_unread or first_positive is None
+            continue
 
         raw_value = match.group("neg_value") or match.group("pos_value")
         magnitude = _area_sq_ft(raw_value, unit)
