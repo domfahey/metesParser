@@ -300,6 +300,7 @@ from .tie_ins import _UnextractedCourse as _UnextractedCourse
 from .tie_ins import _worded_as_course as _worded_as_course
 from .tie_ins import mark_tie_in_calls as mark_tie_in_calls
 from .units import LENGTH_NUMBER
+from .unreadable_digits import require_readable_measures
 
 logger = structlog.get_logger(__name__)
 
@@ -947,6 +948,7 @@ def _extract_call(
     reading = record_scan.reading
     if _has_unresolved_decimal_wrap(reading):
         raise ValueError(AMBIGUOUS_DECIMAL_WRAP_ERROR)
+    require_readable_measures(reading)
     curve_info = extract_curve_info(reading, distance_unit)
     malformed_curve_error = curve_info.get("malformed_element_error")
     if isinstance(malformed_curve_error, str):
