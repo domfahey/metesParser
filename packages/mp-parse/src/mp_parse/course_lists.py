@@ -452,10 +452,13 @@ class CallFragment(NamedTuple):
 
     ``preamble`` marks a fragment opening with BEGINNING/COMMENCING/POB/POINT, which
     is not itself a call; its ``text`` is kept so a course inside it is never lost.
+    ``closing_text`` is the wording cut from the end of the call ("Containing 1 acre.
+    ..."), kept for the same reason.
     """
 
     text: str
     preamble: bool = False
+    closing_text: str = ""
 
 
 def unlisted_course_lists(text: str) -> CourseListAnalysis:
@@ -535,7 +538,9 @@ def split_call_fragments(
         # "CONTAINING", "BEING the same").  The pattern is sentence-boundary
         # anchored (". KEYWORD") so mid-call phrases are not affected.
         boundary = _METADATA_BOUNDARY.search(cleaned)
+        closing_text = ""
         if boundary:
+            closing_text = cleaned[boundary.start() + 1 :].strip()
             cleaned = cleaned[: boundary.start()]
 
         cleaned = _trim_clause_tail(cleaned)
@@ -543,8 +548,11 @@ def split_call_fragments(
         if cleaned and calls and not calls[-1].preamble and PASSING_PIECE.match(cleaned):
             # A ';'-separated passing call belongs to the course before it; with no
             # course before it, it stays a fragment of its own and fails closed.
-            calls[-1] = CallFragment(calls[-1].text + "; " + cleaned)
+            calls[-1] = CallFragment(
+                calls[-1].text + "; " + cleaned,
+                closing_text=f"{calls[-1].closing_text} {closing_text}".strip(),
+            )
         elif cleaned:
-            calls.append(CallFragment(cleaned))
+            calls.append(CallFragment(cleaned, closing_text=closing_text))
 
     return calls
