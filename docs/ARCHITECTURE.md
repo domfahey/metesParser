@@ -741,6 +741,8 @@ flowchart TD
 
 A skipped course makes `traverse_closure` blocked (`_block_skipped_closure`), and the blocked `description_roles_inferred` and `non_boundary_tract` checks add warnings, so each fails the `is_fully_verified()` conditions in the fresh step as well as the earlier role steps. Passing the gate establishes geometry eligibility only, not source completeness or legal validity.
 
+One course may lack a stated bearing: a lone curve that closes the boundary and meets both neighbours squarely or smoothly is placed for verification only, and the result's `curve_placed_by_closure` check says so ([ADR 0014](adr/0014-place-a-lone-curve-by-closure-when-both-ends-fit.md)). Its CSV row keeps a blank bearing.
+
 ### Area Calculation
 
 Straight boundaries use the shoelace formula. Supported circular boundaries include analytic arc contributions rather than treating arc endpoints as a replacement chord. Open-traverse display/scenario area can include an implicit closing segment and remains provisional; it is not evidence that the recorded boundary closes. Exception and multi-tract handling use the canonical verifier's explicit tract semantics.

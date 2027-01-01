@@ -126,6 +126,12 @@ bearing ([ADR 0011](adr/0011-remove-due-directions-left-by-a-misread-quadrant.md
 as the plotted course. A second entry must agree on eligibility as well as
 geometry and must pass its own checks.
 
+A curve with no stated bearing blocks verification unless it is the only unplaced
+course, its chord matches the gap the others leave, and both its ends meet the
+adjoining courses squarely or smoothly. The result then carries the check
+`curve_placed_by_closure` with the calculated chord bearing, which is never stored on
+the call or exported ([ADR 0014](adr/0014-place-a-lone-curve-by-closure-when-both-ends-fit.md)).
+
 Boundary topology checks include straight segments and circular arcs. The audit
 entry `boundary_intersections` replaces `straight_boundary_intersections` and
 reports crossings, overlaps, nonadjacent contacts, and unavailable geometry.
