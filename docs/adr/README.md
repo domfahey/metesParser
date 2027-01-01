@@ -15,7 +15,8 @@ Each record explains one decision that shapes how MetesParser behaves and that s
 | [0009](0009-fail-closed-four-decimal-degree-bearings.md) | Fail closed on four-or-more-decimal degree bearings | Accepted; extended by 0010 |
 | [0010](0010-fail-closed-on-neighbour-bearings-for-curve-tangents.md) | Fail closed when a curve's tangent would come from a tie or adjoining line | Accepted |
 | [0011](0011-remove-due-directions-left-by-a-misread-quadrant.md) | Remove a due direction left by a misread quadrant | Accepted |
-| [0012](0012-read-figures-of-a-worded-length-only-when-the-words-agree.md) | Read the figures of a worded length only when the words agree | Accepted |
+| [0012](0012-read-figures-of-a-worded-length-only-when-the-words-agree.md) | Read the figures of a worded length only when the words agree | Accepted; extended by 0013 |
+| [0013](0013-read-a-length-stated-only-in-words.md) | Read a length stated only in words when it is exactly one number | Accepted |
 
 ## When to write one
 

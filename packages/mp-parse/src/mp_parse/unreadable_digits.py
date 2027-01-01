@@ -59,11 +59,11 @@ def unreadable_measure(text: str) -> str | None:
 def require_readable_measures(text: str) -> None:
     """Raise when a length in a course's text cannot be read as written.
 
-    It has an unreadable digit, or its words and figures do not agree. Another length in the course is never read in its place.
+    It has an unreadable digit, or its words are not one number or differ from its figures. Another length in the course is never read in its place.
     """
     measure = unreadable_measure(text)
     if measure is not None:
         raise AmbiguousCourseLengthError(f"unreadable digit in {measure!r}")
     worded = unread_worded_length(text)
     if worded is not None:
-        raise AmbiguousCourseLengthError(f"length in words and figures not read: {worded!r}")
+        raise AmbiguousCourseLengthError(f"length in words not read: {worded!r}")
