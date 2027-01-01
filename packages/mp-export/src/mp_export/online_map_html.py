@@ -12,6 +12,7 @@ from mp_models.dashboard import PreparedDashboard
 from mp_models.plot_request import PlotCall
 from mp_models.webmap import MapboxViewOptions, WebMapArtifact
 from mp_verify import webmap as webmap_validation
+from mp_verify.closing_curve import quadrant_text
 from mp_verify.webmap import (
     WebMapContext,
     WebMapInput,
@@ -104,6 +105,12 @@ def _map_evidence(context: WebMapContext, artifact: WebMapArtifact, prepared: We
         foot_definition = dict(context.foot_definitions)[geometry.calculation_id]
         items.append(
             f"<li>Calculation {esc(geometry.calculation_id)}: placement {esc(statuses)}; numerical placement uncertainty is unknown. Frame: {esc(name)}. Bearing basis: {esc(basis)}; foot definition: {esc(foot_definition)}. Recorded bearings alone do not establish geographic north.</li>"
+        )
+        items.extend(
+            f"<li>{esc(p.call_id)}: drawn with a calculated chord bearing "
+            f"{esc(quadrant_text(p.calculated_chord_azimuth_deg))}, not stated in the deed.</li>"
+            for p in geometry.primitives
+            if p.calculated_chord_azimuth_deg is not None
         )
     return "".join(items)
 

@@ -1,8 +1,15 @@
 """Frozen requests and snapshots for explicitly selected review delivery."""
 
-from typing import Any, Literal, Self
+from typing import Any, Literal, Self, cast
 
-from pydantic import ConfigDict, Field, FiniteFloat, model_validator
+from pydantic import (
+    ConfigDict,
+    Field,
+    FiniteFloat,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+    model_validator,
+)
 
 from .base import _Model
 from .plot import XY, Digest, Identifier, LinearUnit, PlotPlacement, PlotScene, VectorLayer
@@ -119,6 +126,18 @@ class DeliveryPrimitive(_Model):
     ] = "recorded"
     recorded_bearing_deg: FiniteFloat | None = None
     recorded_distance_ft: FiniteFloat | None = None
+    # Set when the deed states no bearing for this curve and closure supplied it.
+    calculated_chord_azimuth_deg: FiniteFloat | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_unused_calculated_chord(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, object]:
+        # Omitted when unused, so stored geometry and its hashes stay byte-identical.
+        data = handler(self)
+        if data.get("calculated_chord_azimuth_deg") is None:
+            data.pop("calculated_chord_azimuth_deg", None)
+        return cast(dict[str, object], data)
 
 
 class DeliveryItem(_Model):

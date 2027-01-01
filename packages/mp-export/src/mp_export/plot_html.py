@@ -10,7 +10,12 @@ from mp_models.plot import XY, PlotUnresolved, plot_point_of_beginning
 from mp_models.plot_request import PreparedPlot
 from mp_verify.plot import validate_prepared_plot
 
-from .plot_svg import fitted_viewbox, primitive_svg_path
+from .plot_svg import (
+    calculated_chord_label,
+    course_path_style,
+    fitted_viewbox,
+    primitive_svg_path,
+)
 
 _ASSETS = Path(__file__).with_name("plot_assets")
 
@@ -58,7 +63,7 @@ def render_plot(prepared: PreparedPlot) -> str:
         label = item.call.course if item.call is not None else item.id
         start = primitive.start
         courses.append(
-            f'<path data-plot-call="{_escape(item.id)}" d="{path}" class="record-course" '
+            f'<path data-plot-call="{_escape(item.id)}" d="{path}" {course_path_style(primitive)} '
             f'tabindex="0" role="button" aria-pressed="false" aria-label="Course {_escape(label)}: {_escape(item.quote)}">'
             f"<title>{_escape(item.quote or item.id)}</title></path>"
             f'<text class="course-label" x="{start[0]:.17g}" y="{-start[1]:.17g}" '
@@ -95,6 +100,7 @@ def render_plot(prepared: PreparedPlot) -> str:
         f'<li data-unresolved-call="{_escape(item.call_id)}">{_escape(item.call_id)}: {_escape(item.reason)}</li>'
         for item in geometry.unresolved
     ) + "".join(f"<li>{_escape(reason)}</li>" for reason in geometry.reasons)
+    calculated = {p.call_id: calculated_chord_label(p) for p in geometry.primitives}
     rows = []
     for item in request.calls:
         call = item.call
@@ -109,6 +115,8 @@ def render_plot(prepared: PreparedPlot) -> str:
             if call
             else "Unresolved call"
         )
+        if calculated.get(item.id):
+            bearing = f"Not stated; {calculated[item.id]}"
         source = (
             " · ".join(
                 value
@@ -125,7 +133,12 @@ def render_plot(prepared: PreparedPlot) -> str:
         status = (
             "Tie-in excluded from boundary"
             if call is not None and call.is_tie_in
-            else unresolved.get(item.id, "Supported geometry")
+            else unresolved.get(
+                item.id,
+                "Drawn with a calculated bearing"
+                if calculated.get(item.id)
+                else "Supported geometry",
+            )
         )
         rows.append(
             f'<tr data-call-row="{_escape(item.id)}"{page_attr}>'

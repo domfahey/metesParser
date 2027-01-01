@@ -131,6 +131,8 @@ course, its chord matches the gap the others leave, and both its ends meet the
 adjoining courses squarely or smoothly. The result then carries the check
 `curve_placed_by_closure` with the calculated chord bearing, which is never stored on
 the call or exported ([ADR 0014](adr/0014-place-a-lone-curve-by-closure-when-both-ends-fit.md)).
+Plots and dashboards draw that curve and label it as calculated
+([ADR 0015](adr/0015-draw-a-curve-placed-by-closure-as-calculated.md)).
 
 Boundary topology checks include straight segments and circular arcs. The audit
 entry `boundary_intersections` replaces `straight_boundary_intersections` and

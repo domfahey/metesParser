@@ -107,6 +107,8 @@ def _label(snapshot: DeliverySnapshot, p: DeliveryPrimitive) -> str:
     for field in snapshot.request.labels:
         if field == "course":
             values.append(p.call_id)
+        elif field == "bearing" and p.calculated_chord_azimuth_deg is not None:
+            values.append(f"calculated chord {p.calculated_chord_azimuth_deg:.6f} deg")
         elif field == "bearing":
             values.append(
                 "bearing unavailable" if bearing is None else f"{bearing:.6f} deg {p.input_status}"
@@ -146,6 +148,11 @@ def _rows(snapshot: DeliverySnapshot) -> list[str]:
             rows.append(
                 f"{item.selection.id} / {p.call_id}  {p.kind}  {p.input_status} input: {selected_bearing}; {selected_distance}"
             )
+            if p.calculated_chord_azimuth_deg is not None:
+                rows.append(
+                    "  Calculated chord bearing (not stated in the deed): "
+                    f"{p.calculated_chord_azimuth_deg:.6f} deg"
+                )
             if p.input_status != "recorded":
                 rows.append(f"  Original recorded input: {bearing}; {distance}")
     return rows
@@ -466,6 +473,14 @@ def _render_delivery_dxf(snapshot: DeliverySnapshot) -> bytes:
                 + (
                     [(1000, "selected_distance_ft"), (1040, p.selected_distance_ft)]
                     if p.selected_distance_ft is not None
+                    else []
+                )
+                + (
+                    [
+                        (1000, "calculated_chord_azimuth_deg"),
+                        (1040, p.calculated_chord_azimuth_deg),
+                    ]
+                    if p.calculated_chord_azimuth_deg is not None
                     else []
                 ),
             )

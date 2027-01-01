@@ -381,6 +381,7 @@ def _prepare(
                             radius=radius,
                             sweep_deg=primitive.sweep_deg,
                             curve_dir=primitive.curve_dir,
+                            calculated_chord_azimuth_deg=primitive.calculated_chord_azimuth_deg,
                             length=primitive.length_ft * full_factor,
                             recorded_bearing_deg=original_call.bearing_azimuth_deg_from_north
                             if original_call

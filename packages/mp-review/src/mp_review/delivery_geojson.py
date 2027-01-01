@@ -333,6 +333,10 @@ def _geojson(
                     selected_bearing_deg=primitive.selected_bearing_deg,
                     selected_distance_ft=primitive.selected_distance_ft,
                 )
+                if primitive.calculated_chord_azimuth_deg is not None:
+                    feature["properties"]["calculated_chord_azimuth_deg"] = (
+                        primitive.calculated_chord_azimuth_deg
+                    )
                 if primitive.input_status == "hypothetical":
                     feature["properties"]["kind"] = "scenario_course"
             if snapshot.exporter_version != "delivery-1":  # delivery-1 replay keeps raw order
