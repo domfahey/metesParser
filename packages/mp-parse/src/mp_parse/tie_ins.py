@@ -494,9 +494,13 @@ def _preamble_courses(fragment: str, *, opens_clause: bool) -> list[str]:
 _CHAINED_CLAUSE = re.compile(r"\s*(?:and|&)\b", re.IGNORECASE)
 
 
+# A new sentence, or an enumerated course: "... side of Arbegast Drive, (a) North 47° ...".
+_TRAILING_COURSE_START = re.compile(r"[.;:]\s+|\n|\s(?=\((?:[a-z]|\d{1,2})\)\s)", re.IGNORECASE)
+
+
 def _trailing_course(clause: str) -> str:
-    """Return the clause's last sentence when it states a course from its first word."""
-    boundaries = list(re.finditer(r"[.;:]\s+|\n", clause))
+    """Return the clause's last sentence or enumerated item when it opens with a course."""
+    boundaries = list(_TRAILING_COURSE_START.finditer(clause))
     tail = clause[boundaries[-1].end() :] if boundaries else ""
     return tail if tail.strip() and _is_initial_course_prefix(tail) else ""
 
@@ -593,10 +597,11 @@ def _mark_restated_pob_tie_lines(calls: list[DeedCall], call_texts: list[str]) -
     ]
 
 
-# "said point being the following two courses and distances from the intersection":
-# the first courses run from the reference point to the POB, so they are tie lines.
+# "said point being the following two courses and distances from the intersection", or
+# "... the following three courses along the side of Gull Cove from a point": the first courses run from the reference point to the POB, so they are tie lines.
 _PREAMBLE_TIE_COURSES_PATTERN = re.compile(
-    r"\b(?:being|located\s+at)\s+the\s+following\s+(?:(\w+)(?:\s+\(\d+\))?\s+)?courses?\s+and\s+distances?\s+from\b",
+    r"\b(?:being|located\s+at)\s+the\s+following\s+(?:(\w+)(?:\s+\(\d+\))?\s+)?courses?"
+    r"(?:\s+and\s+distances?)?(?:\s+along\s+[^;:.()]{1,120}?)?\s+from\b",
     re.IGNORECASE,
 )
 _COUNT_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6}

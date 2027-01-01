@@ -19,6 +19,7 @@ Each record explains one decision that shapes how MetesParser behaves and that s
 | [0013](0013-read-a-length-stated-only-in-words.md) | Read a length stated only in words when it is exactly one number | Accepted |
 | [0014](0014-place-a-lone-curve-by-closure-when-both-ends-fit.md) | Place a lone curve with no stated bearing by closure when both ends fit | Accepted; extended by 0015 |
 | [0015](0015-draw-a-curve-placed-by-closure-as-calculated.md) | Draw a curve placed by closure, marked as calculated | Accepted |
+| [0016](0016-read-a-bearing-stated-in-words.md) | Read a bearing stated in words when it is exactly one bearing | Accepted |
 
 ## When to write one
 
