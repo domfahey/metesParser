@@ -45,6 +45,14 @@ _LAYERS = (
         {"line-color": "#2563eb", "line-width": 3},
     ),
     (
+        "calculated_curve",
+        "calculated-curves",
+        "line",
+        "Curve with a calculated bearing (not stated in the deed)",
+        "#0891b2",
+        {"line-color": "#0891b2", "line-width": 3, "line-dasharray": [3, 2]},
+    ),
+    (
         "closure_gap",
         "closure-gaps",
         "line",
@@ -61,6 +69,22 @@ _LAYERS = (
         {"circle-color": "#16a34a", "circle-radius": 5},
     ),
 )
+
+
+def _calculated_curves(
+    prepared: PreparedDashboard | StandaloneWebMapInput,
+) -> set[tuple[str | None, str | None]]:
+    """Identify the curves whose drawn bearing closure supplied, not the deed."""
+    if isinstance(prepared, StandaloneWebMapInput):
+        geometries = tuple(plot.geometry for plot in prepared.plots)
+    else:
+        geometries = prepared.plots.geometries if prepared.plots is not None else ()
+    return {
+        (geometry.calculation_id, primitive.call_id)
+        for geometry in geometries
+        for primitive in geometry.primitives
+        if primitive.calculated_chord_azimuth_deg is not None
+    }
 
 
 def build_mapbox_mcp_handoff(
@@ -87,12 +111,17 @@ def build_mapbox_mcp_handoff(
         }
         for raster in artifact.rasters
     )
+    calculated = _calculated_curves(prepared)
+    drawn_calculated = False
     layers: list[dict[str, Any]] = []
     legend: list[dict[str, Any]] = []
     for kind, layer_id, layer_type, label, color, paint in _LAYERS:
         features = []
         for feature in artifact.features:
-            if feature.properties.kind != kind:
+            identity = (feature.properties.calculation_id, feature.properties.call_id)
+            is_calculated = feature.properties.kind == "recorded_course" and identity in calculated
+            drawn_calculated = drawn_calculated or is_calculated
+            if ("calculated_curve" if is_calculated else feature.properties.kind) != kind:
                 continue
             props = feature.properties.model_dump(mode="json")
             features.append(
@@ -123,6 +152,8 @@ def build_mapbox_mcp_handoff(
         summary += " No geographic vector evidence is available for this handoff."
     if any(f.properties.placement_status == "approximate" for f in artifact.features):
         summary += " Deed placement is approximate."
+    if drawn_calculated:
+        summary += " A dashed curve has a calculated bearing not stated in the deed."
     if artifact.rasters:
         summary += (
             " Raster scans are omitted; use the existing review viewer for scans and source pages."

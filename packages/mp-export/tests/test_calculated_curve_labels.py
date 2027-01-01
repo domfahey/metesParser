@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import re
 from pathlib import Path
 
@@ -24,6 +25,7 @@ def _load(path: str):
 
 CURVE = _load("mp-verify/tests/test_calculated_curve_plot.py")
 DELIVERY = _load("mp-export/tests/test_delivery_renderers.py")
+MAPBOX = _load("mp-export/tests/test_mapbox_mcp.py")
 MAP = _load("mp-export/tests/test_standalone_online_map.py")
 BEARING = "N 90°00&#x27;00&quot; E"
 
@@ -89,3 +91,35 @@ def test_online_map_evidence_names_the_curve(calls, labelled: bool) -> None:
     value = MAP.supplied().model_copy(update={"plots": (CURVE.plot(calls),)})
     page = render_online_map(value, MAP.unavailable(value), view=MapboxViewOptions())
     assert ("drawn with a calculated chord bearing" in page) is labelled
+
+
+def _mapbox_handoff(calls):
+    from mp_export.mapbox_mcp import build_mapbox_mcp_handoff
+
+    def use_lot(data):
+        template = data["calls"][0]
+        data["calls"] = [
+            {**template, "id": f"c{c.course}", "call": c.model_dump(mode="json")} for c in calls
+        ]
+        data["evidence"] = []
+
+    return build_mapbox_mcp_handoff(*MAPBOX.evidence(use_lot))
+
+
+def test_in_chat_map_shows_the_curve_as_its_own_labelled_layer() -> None:
+    arguments = _mapbox_handoff(CURVE.lot())["arguments"]
+    layers = {layer["id"]: layer for layer in arguments["layers"]}
+    calls = {
+        name: [f["properties"]["call_id"] for f in layers[name]["data"]["features"]]
+        for name in ("recorded-courses", "calculated-curves")
+    }
+    assert calls == {"recorded-courses": ["c2", "c3", "c4"], "calculated-curves": ["c1"]}
+    assert "line-dasharray" in layers["calculated-curves"]["paint"]
+    labels = [row["label"] for row in arguments["legend"]]
+    assert "Curve with a calculated bearing (not stated in the deed)" in labels
+    assert "calculated bearing not stated in the deed" in arguments["summary"]
+
+
+def test_in_chat_map_of_stated_courses_has_no_calculated_layer() -> None:
+    arguments = _mapbox_handoff(CURVE.lot()[1:])["arguments"]
+    assert "calculated" not in json.dumps(arguments)
