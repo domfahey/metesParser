@@ -67,10 +67,17 @@ class ClosingCurve:
             "the adjoining courses squarely or smoothly - check it against the source"
         )
 
+    def drawing_note(self) -> str:
+        """Say, for plots and dashboards, that the drawn curve's bearing is calculated."""
+        return (
+            f"drawn with a calculated chord bearing {quadrant_text(self.chord_azimuth)} "
+            "(not stated in the deed), from the gap left by the other courses"
+        )
+
     def _finding(self) -> str:
         return (
             f"Course {self.placed.course}: calculated chord bearing "
-            f"{_quadrant(self.chord_azimuth, 0)} (not stated in the deed) from the "
+            f"{quadrant_text(self.chord_azimuth)} (not stated in the deed) from the "
             f"{self.gap_ft:.3f} ft gap left by the other courses, against a chord of "
             f"{self.chord_ft:.3f} ft from the curve's radius and sweep"
         )
@@ -102,7 +109,7 @@ def find_closing_curve(records: list[CourseAnalysis]) -> ClosingCurve | None:
     if cardinal_conflicts_bearing(curve.direction_text, azimuth):
         return None
     placed = curve.model_copy(
-        update={"chord_bearing": _quadrant(azimuth, 9), "is_indefinite": False}
+        update={"chord_bearing": quadrant_text(azimuth, 9), "is_indefinite": False}
     )
     return ClosingCurve(
         index=index,
@@ -112,6 +119,19 @@ def find_closing_curve(records: list[CourseAnalysis]) -> ClosingCurve | None:
         chord_ft=chord,
         ends_fit=_meets(others[-1], placed) and _meets(placed, others[0]),
     )
+
+
+def place_closing_curve(calls: list[DeedCall]) -> ClosingCurve | None:
+    """Return the curve verification would place by closure among these boundary courses.
+
+    For display: plots and dashboards draw exactly the curve verification accepts. Courses
+    too long to compute place nothing, so a plot still reports them as unresolved.
+    """
+    try:
+        closing = find_closing_curve(analyze_courses(calls)[1])
+    except (ValueError, OverflowError):
+        return None
+    return closing if closing is not None and closing.ends_fit else None
 
 
 def _only_lacks_a_bearing(curve: DeedCall) -> bool:
@@ -147,7 +167,7 @@ def _meets(first: DeedCall, second: DeedCall) -> bool:
     return turn <= END_TOLERANCE_DEG or (square and abs(turn - 90.0) <= END_TOLERANCE_DEG)
 
 
-def _quadrant(azimuth: float, decimals: int) -> str:
+def quadrant_text(azimuth: float, decimals: int = 0) -> str:
     """Write an azimuth as a quadrant bearing with ``decimals`` places of seconds."""
     north = azimuth <= 90.0 or azimuth > 270.0
     angle = abs(math.remainder(azimuth, 180.0))

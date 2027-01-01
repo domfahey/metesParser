@@ -4,6 +4,7 @@ from collections.abc import Callable, Sequence
 from math import hypot
 
 from mp_models.plot import XY, PlotPrimitive
+from mp_verify.closing_curve import quadrant_text
 from mp_verify.plot import arc_point
 
 
@@ -39,6 +40,20 @@ def primitive_svg_path(
     else:
         path += f"L {end[0]:.17g} {-end[1]:.17g}"
     return path, tuple(bounds)
+
+
+def calculated_chord_label(primitive: PlotPrimitive | None) -> str | None:
+    """Label a curve drawn with a bearing the deed does not state, or None."""
+    if primitive is None or primitive.calculated_chord_azimuth_deg is None:
+        return None
+    return f"calculated chord {quadrant_text(primitive.calculated_chord_azimuth_deg)}"
+
+
+def course_path_style(primitive: PlotPrimitive) -> str:
+    """Return the SVG class of a drawn course, dashed when its bearing is calculated."""
+    if primitive.calculated_chord_azimuth_deg is None:
+        return 'class="record-course"'
+    return 'class="record-course calculated-course" stroke-dasharray="7 4"'
 
 
 def fitted_viewbox(bounds: Sequence[XY]) -> tuple[str, float, float]:

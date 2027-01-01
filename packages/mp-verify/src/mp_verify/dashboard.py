@@ -30,6 +30,7 @@ from mp_models.plot import DashboardPlots
 from mp_models.plot_request import PlotCall, PlotRequest
 
 from mp_verify import analyze_relative, verify_closure
+from mp_verify.closing_curve import place_closing_curve
 from mp_verify.comparison import COMPARISON_VERSION, compare_descriptions
 from mp_verify.diagnostics import diagnose_closure
 from mp_verify.plot import build_dashboard_plots, prepare_plot
@@ -163,6 +164,9 @@ def _calculate(bundle: DashboardBundle, spec: DashboardCalculation) -> Dashboard
         if r.call is not None and not r.call.is_tie_in and not r.call.is_exception
     ]
     boundary_calls = [r.call for r in boundary if r.call is not None]
+    closing = place_closing_curve(boundary_calls)
+    if closing is not None:
+        boundary_calls[closing.index] = closing.placed
     # Same direction rule as verification: stated or curve-element-fixed, never stored.
     # A course positioned only by its stated chord (chord-only curve or spiral) has no
     # known tangent but is not a missing bearing: it is drawn as its chord, arc not drawn.
@@ -180,6 +184,8 @@ def _calculate(bundle: DashboardBundle, spec: DashboardCalculation) -> Dashboard
         checks=tuple(verification.checks),
     )
     warnings = tuple(verification.warnings)
+    if closing is not None:
+        warnings += (f"{boundary[closing.index].id}: {closing.drawing_note()}.",)
     if known and chord_courses:
         warnings += (
             "Arc not determined; positioned by chord only (drawn as its stated chord) for "
@@ -205,13 +211,17 @@ def _calculate(bundle: DashboardBundle, spec: DashboardCalculation) -> Dashboard
             + ("A course could not be positioned; full boundary geometry is not determined.",),
         )
     geometry = []
-    for record, chord, a, b in zip(
-        boundary, chord_flags, verification.points, verification.points[1:], strict=False
+    for record, call, chord, a, b in zip(
+        boundary,
+        boundary_calls,
+        chord_flags,
+        verification.points,
+        verification.points[1:],
+        strict=False,
     ):
-        assert record.call is not None  # boundary holds only resolved calls
         # The verification rule: tangent-in for a curve, else the stated bearing; a
         # course positioned only by its stated chord is drawn as that chord.
-        azimuth = entry_azimuth(record.call, chord_positioned=chord)
+        azimuth = entry_azimuth(call, chord_positioned=chord)
         if azimuth is None:
             return DashboardResult(
                 **base,

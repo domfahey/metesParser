@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Lone curve with no stated bearing (`mp-verify`):** a parcel whose only unplaced course is a curve with a radius, arc length and side but no bearing can now verify, when the gap left by the other courses equals the curve's chord and both ends of the curve meet the adjoining courses squarely or smoothly. The calculated bearing is reported in the check `curve_placed_by_closure` as not stated in the deed; it is never stored or exported. When only the gap matches, the parcel still needs review and a warning offers the calculated bearing.
+- **Drawing a curve placed by closure (`mp-verify`, `mp-export`, `mp-review`):** plots, dashboards, maps and review deliveries now draw such a curve, where the parcel used to appear incomplete. It is labelled as calculated and not stated in the deed, and is dashed on the plot page and dashboard. Stored plots of other parcels are unchanged; a stored plot of a parcel with such a curve must be prepared again.
 
 ### Fixed
 

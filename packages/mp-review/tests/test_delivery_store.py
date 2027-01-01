@@ -238,9 +238,15 @@ def test_manifest_last_retry_and_no_overwrite(setup, tmp_path, monkeypatch):
 
 
 def _placed_case(
-    tmp_path, *, crs="EPSG:3857", origin=(1000.0, 2000.0), rotation=30.0, far_context=None
+    tmp_path,
+    *,
+    crs="EPSG:3857",
+    origin=(1000.0, 2000.0),
+    rotation=30.0,
+    far_context=None,
+    calls=None,
 ):
-    """A 100 by 50 ft parcel with a 25 ft semicircle on its east side."""
+    """A 100 by 50 ft parcel with a 25 ft semicircle on its east side, or ``calls``."""
     import base64
     import hashlib
     import io
@@ -266,6 +272,8 @@ def _placed_case(
         chord_bearing="N 0° E",
         non_tangent=False,
     )
+    for record, call in zip(data["calls"], calls or (), strict=False):
+        record["call"] = call.model_dump(mode="json")
     data["scenes"] = [
         {
             "id": "scene",

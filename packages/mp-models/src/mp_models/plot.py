@@ -279,9 +279,23 @@ class PlotPrimitive(_Model):
     sweep_deg: Annotated[FiniteFloat, Field(gt=0, le=360)] | None = None
     curve_dir: Literal["left", "right"] | None = None
     start_tangent_deg: FiniteFloat | None = None
+    # Set when the deed states no bearing for this curve and closure supplied it.
+    calculated_chord_azimuth_deg: FiniteFloat | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_unused_calculated_chord(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, object]:
+        # Omitted when unused, so stored geometry and its hashes stay byte-identical.
+        data = handler(self)
+        if data.get("calculated_chord_azimuth_deg") is None:
+            data.pop("calculated_chord_azimuth_deg", None)
+        return cast(dict[str, object], data)
 
     @model_validator(mode="after")
     def _arc(self) -> Self:
+        if self.kind == "line" and self.calculated_chord_azimuth_deg is not None:
+            raise ValueError("only an arc can have a calculated chord bearing")
         if self.kind == "arc" and any(
             v is None
             for v in (

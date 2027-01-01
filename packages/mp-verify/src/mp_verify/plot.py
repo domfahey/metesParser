@@ -32,6 +32,7 @@ from mp_models.plot import (
 from mp_models.plot_request import PlotCall, PlotRequest, PreparedPlot
 
 from .checks import radial_chord_issue, radial_tangent_issue, tangent_chord_issue
+from .closing_curve import ClosingCurve, place_closing_curve
 from .closure_metrics import circular_segment_area
 from .tangents import (
     chord_is_feasible,
@@ -132,6 +133,16 @@ def _arc(call: DeedCall, start: XY, source: _Source) -> PlotPrimitive:
     )
 
 
+def _closing_curve(records: tuple[PlotCall, ...]) -> tuple[str, ClosingCurve] | None:
+    """Return the record whose curve verification places by closure, if there is one."""
+    boundary = [r for r in records if r.call is None or not r.call.is_tie_in]
+    calls = [r.call for r in boundary if r.call is not None and not r.call.is_exception]
+    if len(calls) != len(boundary):
+        return None
+    closing = place_closing_curve(calls)
+    return (boundary[closing.index].id, closing) if closing is not None else None
+
+
 def _build_geometry(
     records: tuple[PlotCall, ...],
     *,
@@ -152,8 +163,12 @@ def _build_geometry(
     chains: list[list[str]] = [[]]
     current = origin
     stopped = False
+    closing = _closing_curve(records) if relative is None else None
     for record in records:
         call = record.call
+        if closing is not None and record.id == closing[0]:
+            call = closing[1].placed
+            reasons.append(f"{record.id}: {closing[1].drawing_note()}")
         if call is not None and call.is_tie_in:
             reasons.append(f"{record.id}: tie-in excluded from boundary")
             continue
@@ -227,6 +242,10 @@ def _build_geometry(
                     raise ValueError("incomplete bearing - cardinal only or unresolved orientation")
                 if call.is_curve():
                     primitive = _arc(call, current, source)
+                    if closing is not None and record.id == closing[0]:
+                        primitive = primitive.model_copy(
+                            update={"calculated_chord_azimuth_deg": closing[1].chord_azimuth}
+                        )
                 else:
                     bearing = (
                         relative[record.id]

@@ -17,7 +17,8 @@ Each record explains one decision that shapes how MetesParser behaves and that s
 | [0011](0011-remove-due-directions-left-by-a-misread-quadrant.md) | Remove a due direction left by a misread quadrant | Accepted |
 | [0012](0012-read-figures-of-a-worded-length-only-when-the-words-agree.md) | Read the figures of a worded length only when the words agree | Accepted; extended by 0013 |
 | [0013](0013-read-a-length-stated-only-in-words.md) | Read a length stated only in words when it is exactly one number | Accepted |
-| [0014](0014-place-a-lone-curve-by-closure-when-both-ends-fit.md) | Place a lone curve with no stated bearing by closure when both ends fit | Accepted |
+| [0014](0014-place-a-lone-curve-by-closure-when-both-ends-fit.md) | Place a lone curve with no stated bearing by closure when both ends fit | Accepted; extended by 0015 |
+| [0015](0015-draw-a-curve-placed-by-closure-as-calculated.md) | Draw a curve placed by closure, marked as calculated | Accepted |
 
 ## When to write one
 

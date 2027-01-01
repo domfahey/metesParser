@@ -36,7 +36,12 @@ from mp_verify.dashboard import (
     validate_prepared_dashboard,
 )
 
-from .plot_svg import fitted_viewbox, primitive_svg_path
+from .plot_svg import (
+    calculated_chord_label,
+    course_path_style,
+    fitted_viewbox,
+    primitive_svg_path,
+)
 from .raster_guard import RASTER_ORIENTATION_REASON, raster_orientation_omission
 
 _ASSETS = Path(__file__).with_name("dashboard_assets")
@@ -323,8 +328,13 @@ def _plot_views(prepared: PreparedDashboard) -> str:
     plots = prepared.plots
     if plots is None:
         return '<p class="warning">Plot geometry is unavailable.</p>'
+    calculated = (
+        " · dashed teal: curve with a calculated bearing"
+        if any(calculated_chord_label(p) for g in plots.geometries for p in g.primitives)
+        else ""
+    )
     parts = [
-        '<p class="plot-legend">Solid teal: recorded boundary · dashed orange: advisory scenario · dashed red: closure gap · shaded blue: supplied map context.</p><div class="controls plot-toolbar" aria-label="Plot controls">'
+        f'<p class="plot-legend">Solid teal: recorded boundary{calculated} · dashed orange: advisory scenario · dashed red: closure gap · shaded blue: supplied map context.</p><div class="controls plot-toolbar" aria-label="Plot controls">'
         '<button type="button" id="plot-zoom-in">Zoom in</button>'
         '<button type="button" id="plot-zoom-out">Zoom out</button>'
         '<button type="button" id="plot-fit">Fit</button>'
@@ -385,8 +395,9 @@ def _plot_views(prepared: PreparedDashboard) -> str:
                 if item.call
                 else "Unresolved"
             )
+            details = calculated_chord_label(primitive) or details
             courses.append(
-                f'<path data-plot-call="{_escape(item.id)}" d="{d}" class="record-course" marker-end="url(#course-arrow-{_escape(geometry.calculation_id)})" tabindex="0" role="button" aria-label="Course {_escape(label)}: {_escape(item.quote)}"><title>{_escape(item.quote)}</title></path><text class="course-label" x="{start[0]:.17g}" y="{-start[1]:.17g}" data-source-call="{_escape(item.id)}" role="button" tabindex="0">{_escape(label)}</text><text class="bearing-label" x="{(start[0] + end[0]) / 2:.17g}" y="{-(start[1] + end[1]) / 2:.17g}">{_escape(details)}</text><text class="distance-label" x="{(start[0] + end[0]) / 2:.17g}" y="{-(start[1] + end[1]) / 2:.17g}" dy="1.2em">{primitive.length_ft:.3f} ft</text>'
+                f'<path data-plot-call="{_escape(item.id)}" d="{d}" {course_path_style(primitive)} marker-end="url(#course-arrow-{_escape(geometry.calculation_id)})" tabindex="0" role="button" aria-label="Course {_escape(label)}: {_escape(item.quote)}"><title>{_escape(item.quote)}</title></path><text class="course-label" x="{start[0]:.17g}" y="{-start[1]:.17g}" data-source-call="{_escape(item.id)}" role="button" tabindex="0">{_escape(label)}</text><text class="bearing-label" x="{(start[0] + end[0]) / 2:.17g}" y="{-(start[1] + end[1]) / 2:.17g}">{_escape(details)}</text><text class="distance-label" x="{(start[0] + end[0]) / 2:.17g}" y="{-(start[1] + end[1]) / 2:.17g}" dy="1.2em">{primitive.length_ft:.3f} ft</text>'
             )
         layers = []
         for raster in bundle.raster_layers:
