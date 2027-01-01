@@ -12,6 +12,7 @@ from collections.abc import Iterator
 
 from .lengths import AmbiguousCourseLengthError
 from .units import LENGTH_UNIT
+from .worded_lengths import unread_worded_length
 
 # "[?]", "[illegible]", "[ ]", a digit supplied in brackets ("1[7]6"), "(?)", "?", and the
 # characters a scan puts for a letter it cannot read.
@@ -56,10 +57,13 @@ def unreadable_measure(text: str) -> str | None:
 
 
 def require_readable_measures(text: str) -> None:
-    """Raise when a length or curve element in a course's text has an unreadable digit.
+    """Raise when a length in a course's text cannot be read as written.
 
-    Another length in the course is never read in its place.
+    It has an unreadable digit, or its words and figures do not agree. Another length in the course is never read in its place.
     """
     measure = unreadable_measure(text)
     if measure is not None:
         raise AmbiguousCourseLengthError(f"unreadable digit in {measure!r}")
+    worded = unread_worded_length(text)
+    if worded is not None:
+        raise AmbiguousCourseLengthError(f"length in words and figures not read: {worded!r}")

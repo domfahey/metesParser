@@ -59,7 +59,14 @@ LENGTH_NOT_DETERMINED_RULE = (
 CURVE_WORD = r"curv(?:e|ed|ing)"
 CURVE_KEYWORD_PATTERN = re.compile(rf"\b(?:{CURVE_WORD}|spiral|transition)\b", re.IGNORECASE)
 
-_CURVE_TURN = rf"{CURVE_WORD}\s+to\s+the\s+(left|right)"
+# "right of way" is not a turn to the right.
+_SIDE = r"(left|right(?!(?:\s*-\s*|\s+)of(?:\s*-\s*|\s+)way\b))\b"
+# "a curve bearing to the right", "curving Northwesterly to the left".
+_TURN_WORDING = (
+    r"(?:\s+(?:bearing|bending|turning|running))?"
+    r"(?:\s+(?:(?:north|south)(?:east|west)?|east|west)(?:er|ward)ly)?"
+)
+_CURVE_TURN = rf"{CURVE_WORD}{_TURN_WORDING}\s+(?:to|towards?)\s+the\s+{_SIDE}"
 _CURVE_RADIUS_AND_ANGLE = (
     rf"radius\s+of\s+({LENGTH_NUMBER})\s*({LENGTH_UNIT})?.*?"
     rf"(?:delta\s+(?:angle\s+)?of\s+)?({COMMA_NUMBER})(?:\u00b0|\s+degrees?)(?:\s*({COMMA_NUMBER})(?:'|\s+minutes?))?(?:\s*({COMMA_NUMBER})(?:\"|\s+seconds?))?"
@@ -657,7 +664,7 @@ def extract_curve_info(text: str, distance_unit: str = "feet") -> dict[str, floa
     else:
         # "curve to the left", "curving to the right", "turning towards the left"
         dir_match = re.search(
-            rf"\b(?:{CURVE_WORD}|turning)\s+(?:to|towards?)\s+the\s+(left|right)\b",
+            rf"\b(?:{CURVE_WORD}{_TURN_WORDING}|turning)\s+(?:to|towards?)\s+the\s+{_SIDE}",
             text,
             re.IGNORECASE,
         )

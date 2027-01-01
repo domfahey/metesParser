@@ -315,10 +315,13 @@ CASES: dict[str, Course | Fails] = {
     "record-course-only": Fails(
         "thence N 45° E (deed N 44° E 99 feet) to a pin", ValueError, MISSING
     ),
-    # A numeral restatement is not a record call (``test_non_record_groups``); the
-    # unit belongs to the written number, which is not read, as on ``main``.
-    "numeral-restatement": Fails(
-        "thence N 45° E one hundred (100) feet to a pin", ValueError, MISSING
+    # A numeral restatement is not a record call (``test_non_record_groups``). It is
+    # the course's length when the words agree with it (ADR 0012).
+    "numeral-restatement": Course(
+        "thence N 45° E one hundred (100) feet to a pin", 45.0, 100.0, None
+    ),
+    "numeral-restatement-differs": Fails(
+        "thence N 45° E one hundred (150) feet to a pin", ValueError, "length in words and figures"
     ),
     # --- Merged courses still fail closed ---
     "merged-courses": Fails(

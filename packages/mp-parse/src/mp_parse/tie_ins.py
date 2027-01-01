@@ -42,6 +42,7 @@ from .record_calls import (
 )
 from .units import LENGTH_NUMBER, LENGTH_UNIT, UNIT_TOKEN
 from .unreadable_digits import unreadable_measure
+from .worded_lengths import unread_worded_length
 
 _INITIAL_CURVE_PREFIX = re.compile(
     r"^(?:(?:along|with|following)\s+)?(?:(?:a|the)\s+)?"
@@ -110,7 +111,9 @@ def _states_complete_course(text: str) -> bool:
 
     A bearing too malformed to read still counts as stated, so its course fails closed.
     """
-    if not _COURSE_DISTANCE.search(text) and unreadable_measure(text) is None:
+    if not (
+        _COURSE_DISTANCE.search(text) or unreadable_measure(text) or unread_worded_length(text)
+    ):
         return False
     if re.search(r"\b(?:[NSEW])\s+\d", text, re.I) or CURVE_KEYWORD_PATTERN.search(text):
         return True

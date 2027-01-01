@@ -301,6 +301,7 @@ from .tie_ins import _worded_as_course as _worded_as_course
 from .tie_ins import mark_tie_in_calls as mark_tie_in_calls
 from .units import LENGTH_NUMBER
 from .unreadable_digits import require_readable_measures
+from .worded_lengths import read_worded_lengths
 
 logger = structlog.get_logger(__name__)
 
@@ -897,7 +898,9 @@ def extract_single_call(
             distance component); a dropped course is never reported as None.
     """
     try:
-        call = _extract_call(_join_decimal_wraps(_SourceText(call_text)), course, distance_unit)[0]
+        call = _extract_call(
+            read_worded_lengths(_join_decimal_wraps(_SourceText(call_text))), course, distance_unit
+        )[0]
     except ValidationError as exc:
         raise _clean_validation_error(exc) from exc
     if call is None and not _BEGINNING_CLAUSE.match(call_text):
