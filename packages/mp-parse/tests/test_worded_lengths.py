@@ -85,8 +85,9 @@ def test_worded_values(length: str, feet: float) -> None:
         "one [illegible] fifty (50) feet",
         "one ten (10) feet",
         "twenty one hundred fifty one (51) feet",
-        "twenty (20) feet eight inches",
-        "twenty (20) feet and eight and one half inches",
+        "twenty (20) feet eight nine inches",
+        "one hundred (100) feet and fifty hundredths of a foot",
+        "twenty (20) feet and one hunderd eight inches",
     ],
 )
 @pytest.mark.parametrize("rest", ["", " along a wall 30 feet", " along a road 50 feet wide"])
@@ -159,7 +160,6 @@ def test_long_runs_are_read_quickly() -> None:
 @pytest.mark.parametrize(
     "length",
     [
-        "one hundred and 50/100 feet",
         "one hundred (100) and 50/100 feet",
         "100 and 50/100 feet",
         "100 & 50/100 feet",

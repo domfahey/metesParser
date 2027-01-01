@@ -561,7 +561,7 @@ def _extract_calls_from_text(
                 # Text before the first or after the closing course (cover sheets,
                 # exception lists, form text) is not course material, unless it
                 # states a complete course.
-                if _is_outside_region(region, source_course - 1, call_text):
+                if _is_outside_region(region, source_course - 1, call_text, None, tract_text):
                     continue
                 # "thence from the beginning point;" or "..., the following two courses and
                 # distances;" only introduces the courses after it.

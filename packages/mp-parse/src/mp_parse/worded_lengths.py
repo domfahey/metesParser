@@ -1,7 +1,8 @@
-"""Lengths written in words and figures: "one hundred (100) feet".
+"""Lengths written in words: "one hundred (100) feet", "one hundred feet".
 
-The figures are read only when the words state the same number. When they differ, or the
-words cannot be read, the length is left as written and its course stops for review.
+Figures given with the words are read only when the words state the same number. Words
+alone are read only when they state exactly one number. Otherwise the length is left as
+written and its course stops for review.
 """
 
 from __future__ import annotations
@@ -47,6 +48,28 @@ _WORDED_LENGTH = re.compile(
     rf"(?:\s*(?P<after>{_UNIT}))?",
     re.IGNORECASE,
 )
+# "one hundred feet". A singular unit before a noun is a width or a name ("a fifty foot
+# road", "Three Mile Creek"), and figures in brackets after the unit must be compared.
+_WORDS_ONLY = re.compile(
+    rf"(?P<words>{_WORDS})\s*(?:{_DASH}\s*)?(?P<unit>(?:feet|ft|poles|rods|perches|chains|links"
+    r"|varas|arpents|toises|furlongs|met(?:er|re)s|miles|inches)\b"
+    r"|(?:foot|pole|rod|perch|chain|link|furlong|met(?:er|re)|mile|inch)\b"
+    r"(?=\s*(?:[,;.]|$|(?:to|along|from|and|more|thence)\b)))"
+    rf"(?!\s*\(\s*{LENGTH_NUMBER}\s*(?:{_UNIT}\.?\s*)?\))",
+    re.IGNORECASE,
+)
+# "Route Twenty five hundred feet": the first words can be the road's number.
+_NUMBERED_THING_BEFORE = re.compile(
+    r"(?<!said\s)(?<!the\s)(?<!this\s)"
+    r"\b(?:lots?|route|highway|road|block|section|parcel|tract|plot|number|no\.?)\s+$",
+    re.IGNORECASE,
+)
+# "100 and fifty hundredths feet": the words are only the end of a number.
+_NUMBER_JOINED_BEFORE = re.compile(r"[\d)]\s*(?:and|&)\s+$", re.IGNORECASE)
+# "one hundred feet and twenty-five hundredths of a foot".
+_PART_OF_A_UNIT_AFTER = re.compile(
+    rf"\s*,?\s*(?:and\s+)?{_WORDS}\s+of\s+(?:an?|one)\s+{_UNIT}", re.IGNORECASE
+)
 # "(100) feet" after words that are not all number words ("one hunderd (100) feet").
 _FIGURES = re.compile(rf"\(\s*{LENGTH_NUMBER}\s*\)\s*{_UNIT}", re.IGNORECASE)
 # "one hundred and 50/100 feet" is 100.50 feet, never the fraction alone.
@@ -56,10 +79,11 @@ _SPLIT_FRACTION = re.compile(
     re.IGNORECASE,
 )
 _ANY_NUMBER_WORD = re.compile(rf"\b{_NUMBER_WORD}\b", re.IGNORECASE)
-# "twenty (20) feet eight inches": a further part that is stated only in words.
+# "twenty (20) feet eight nine inches": a further part whose words are not read.
 _WORDED_PART = re.compile(rf"\s*,?\s*(?:and\s+)?{_WORDS}\s*{_UNIT}", re.IGNORECASE)
 _TOKEN = re.compile(r"[a-z]+|\d+/\d+")
-_WORD_BEFORE = re.compile(r"([A-Za-z]+|[\])?])[\s,.\-]*$")
+# A bracket counts when it marks unreadable text: "[illegible] fifty", "(?) fifty".
+_WORD_BEFORE = re.compile(r"([A-Za-z]+|\]|\?\)?)[\s,.\-]*$")
 _TOLERANCE = 0.005
 
 
@@ -123,7 +147,7 @@ def _continues_a_number(text: str, start: int) -> bool:
         return False
     word = before[1].lower()
     if not word.isalpha():
-        return before.end(1) == len(before.string.rstrip())
+        return True
     return bool(
         _ANY_NUMBER_WORD.fullmatch(word)
         or get_close_matches(word, ["hundred", "thousand"], n=1, cutoff=0.75)
@@ -139,8 +163,11 @@ def _agreed_length(match: Match[str]) -> str | None:
     units = [unit for unit in match.group("after", "before", "inside") if unit]
     if len({_unit_key(unit) for unit in units}) != 1:
         return None
-    if _continues_a_number(match.string, match.start()) or _WORDED_PART.match(
-        match.string, match.end()
+    text, end = match.string, match.end()
+    if (
+        _continues_a_number(text, match.start())
+        or _WORDED_PART.match(text, end)
+        or _PART_OF_A_UNIT_AFTER.match(text, end)
     ):
         return None
     figures = parse_number(match["figures"])
@@ -150,16 +177,37 @@ def _agreed_length(match: Match[str]) -> str | None:
     return f"{match['figures']} {unit}"
 
 
+def _words_only_length(match: Match[str]) -> str:
+    """Return "100 feet" for "one hundred feet", or the wording when it is not one number."""
+    text, start = match.string, match.start()
+    values = _worded_values(match["words"])
+    before = text[max(0, start - 40) : start]
+    if (
+        len(values) != 1
+        or _continues_a_number(text, start)
+        or _NUMBERED_THING_BEFORE.search(before)
+        or _NUMBER_JOINED_BEFORE.search(before)
+        or _PART_OF_A_UNIT_AFTER.match(text, match.end())
+    ):
+        return match[0]
+    return f"{values.pop():.6f}".rstrip("0").rstrip(".") + f" {match['unit']}"
+
+
 def read_worded_lengths(text: str) -> str:
-    """Replace each length in words and figures that agree by its figures and unit."""
+    """Replace each length whose words can be read by its figures and unit."""
+    # Words alone first: "twenty (20) feet eight inches" needs its inches read.
+    text = _sub(_WORDS_ONLY, _words_only_length, text)
     return _sub(_WORDED_LENGTH, lambda match: _agreed_length(match) or match[0], text)
 
 
 def unread_worded_length(text: str) -> str | None:
-    """Return the first length whose words and figures differ or are only partly read."""
+    """Return the first length ``read_worded_lengths`` left as written in ``text``."""
     for match in _WORDED_LENGTH.finditer(text):
-        if any(match.group("after", "before", "inside")) and _agreed_length(match) is None:
+        if any(match.group("after", "before", "inside")):
             return match[0]
+    words = _WORDS_ONLY.search(text)
+    if words:
+        return words[0]
     split = _SPLIT_FRACTION.search(text)
     if split:
         return split[0]

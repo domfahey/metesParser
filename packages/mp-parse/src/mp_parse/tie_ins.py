@@ -20,7 +20,7 @@ from .dms_forms import (
     PACKED_DMS_PATTERN,
     extract_direction,
 )
-from .lengths import AmbiguousCourseLengthError
+from .lengths import AmbiguousCourseLengthError, read_course_length
 from .metadata import (
     CONVEYANCING_ALONG_WITH,
     COURSE_LIST_MARKER,
@@ -163,10 +163,11 @@ def _unmarked_courses_after_closing(tail: str) -> list[str]:
 
 COURSE_IN_CLOSING_TEXT_ERROR = "closing text (area, title, survey) states a course not extracted"
 # Rights over other land: a course in the same sentence describes the right.
-_RIGHTS_LEAD = re.compile(
-    r"\s*(?:subject\s+to|under\s+and\s+subject|together\s+with|along\s+with|reserving|excepting)\b",
-    re.IGNORECASE,
+_RIGHTS_WORDS = (
+    r"(?:subject\s+to|under\s+and\s+subject|together\s+with|along\s+with|reserving|excepting)\b"
 )
+_RIGHTS_LEAD = re.compile(rf"\s*{_RIGHTS_WORDS}", re.IGNORECASE)
+_RIGHTS_ANYWHERE = re.compile(rf"\b{_RIGHTS_WORDS}", re.IGNORECASE)
 _COURSE_LEAD_WORDS = re.compile(
     r"\s*(?:(?:and|then|running|continuing|proceeding|extending|still)\b[\s,]*)+", re.IGNORECASE
 )
@@ -313,10 +314,42 @@ def _worded_as_course(text: str) -> bool:
     )
 
 
-def _follows_thence(call_text: str, tract_text: str) -> bool:
-    """Return whether the fragment is introduced by THENCE in its tract's text."""
+def _thence_starts(call_text: str, tract_text: str) -> list[int]:
+    """Return each place in the tract's text where THENCE introduces the fragment."""
     opening = re.escape(call_text[:80])
-    return bool(re.search(rf"\bTHENCE\b[\s,:;]*{opening}", tract_text, re.IGNORECASE))
+    thence = re.compile(rf"\bTHENCE\b[\s,:;]*{opening}", re.IGNORECASE)
+    return [match.start() for match in thence.finditer(tract_text)]
+
+
+def _describes_a_right(before: str) -> bool:
+    """Return whether a course after ``before`` continues a grant or burden.
+
+    "Together with a right of way 10 feet wide; thence ..." runs to the end of its
+    sentence, or on through its own BEGINNING.
+    """
+    closings = list(_CLOSING_PHRASE.finditer(before))
+    after_closing = before[closings[-1].end() :] if closings else before
+    leads = list(_RIGHTS_ANYWHERE.finditer(after_closing))
+    if not leads:
+        return False
+    right = after_closing[leads[-1].end() :]
+    return bool(_BEGINNING_BLOCK.search(right)) or not any(
+        end.group() == "." and breaks_at_period(right, end.start())
+        for end in _SENTENCE_END.finditer(right)
+    )
+
+
+def _states_undirected_course(call_text: str, tract_text: str) -> bool:
+    """Return whether THENCE introduces a course length ("Thence 150 feet to a pin").
+
+    A length that only locates or describes ("10 feet wide") is no course, nor is one that
+    describes a right over other land.
+    """
+    starts = _thence_starts(call_text, tract_text)
+    if all(_describes_a_right(tract_text[:start]) for start in starts):
+        return False
+    length = read_course_length(call_text)
+    return bool(length.value or length.ambiguous)
 
 
 def _is_outside_region(
@@ -331,14 +364,18 @@ def _is_outside_region(
     Text that states a complete course (bearing or curve plus distance) is never
     outside: it stays a recorded or raised course. Neither is a course that failed
     because its length is ambiguous, when THENCE introduces it or it is worded as a
-    course. Other text ("1. No building nearer than 25 feet to ..., nor 10 feet to ...")
+    course, nor a length that THENCE introduces without a direction. Other text ("1. No building nearer than 25 feet to ..., nor 10 feet to ...")
     is dropped.
     """
     if isinstance(error, AmbiguousCourseLengthError) and (
-        _worded_as_course(call_text) or _follows_thence(call_text, tract_text)
+        _worded_as_course(call_text) or _thence_starts(call_text, tract_text)
     ):
         return False
-    return index not in region and not _states_complete_course(call_text)
+    return (
+        index not in region
+        and not _states_complete_course(call_text)
+        and not _states_undirected_course(call_text, tract_text)
+    )
 
 
 # The text a description drops as its BEGINNING/COMMENCING preamble is split as its

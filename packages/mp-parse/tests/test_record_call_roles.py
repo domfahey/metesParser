@@ -321,7 +321,7 @@ CASES: dict[str, Course | Fails] = {
         "thence N 45° E one hundred (100) feet to a pin", 45.0, 100.0, None
     ),
     "numeral-restatement-differs": Fails(
-        "thence N 45° E one hundred (150) feet to a pin", ValueError, "length in words and figures"
+        "thence N 45° E one hundred (150) feet to a pin", ValueError, "length in words"
     ),
     # --- Merged courses still fail closed ---
     "merged-courses": Fails(
