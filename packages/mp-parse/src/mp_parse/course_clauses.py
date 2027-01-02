@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from re import Match
 from typing import NamedTuple
 
@@ -142,6 +142,16 @@ def course_length_phrase_span(text: str, start: int, end: int) -> tuple[int, int
 _CLAUSE_TRAILER = re.compile(r"[\s,;\u2013\u2014-]+$")
 
 
+# "Oak Road, curving to the left with a radius of 275 feet, an arc distance of 67.62
+# feet": the curve's own figures after the line it follows, to the end of the wording.
+_CURVE_FIGURES_TAIL = re.compile(
+    rf"(?<=\w)[\s,]++curving\s+to\s+the\s+(?:left|right)[\s,]+(?:with|having)\s+a\s+radius\s+of"
+    rf"\s+{LENGTH_NUMBER}\s*{UNIT_TOKEN}\b\.?[\s,]+(?:and\s+)?an\s+arc\s+(?:distance|length)\s+of"
+    rf"\s+{LENGTH_NUMBER}\s*{UNIT_TOKEN}\b[\s,;.]*$",
+    re.IGNORECASE,
+)
+
+
 class CourseClause(NamedTuple):
     """Verbatim along/to wording of one course, read from its clause spans."""
 
@@ -153,6 +163,17 @@ class CourseClause(NamedTuple):
     # ';'-separated course wording (adjoiner or qualifier) after the destination:
     # it belongs to no field, so the course fails closed on it.
     unattached: tuple[str, ...] = ()
+
+    def along_without_curve_figures(self, curve_info: Mapping[str, float | str | None]) -> str:
+        """Return ``along`` without the curve's own side, radius and arc at its end.
+
+        Only when all three were read into their own fields (``curve_info``), and only
+        that exact wording: with any other figure or wording there, or when the line
+        run along is itself "a curve ...", ``along`` stays whole.
+        """
+        if not all(curve_info.get(key) for key in ("direction", "radius_ft", "arc_length_ft")):
+            return self.along
+        return _sub(_CURVE_FIGURES_TAIL, "", self.along)
 
 
 def _course_length_span(text: str) -> tuple[int, int] | None:

@@ -880,6 +880,15 @@ def _split_multi_course_fragment(
     return [piece.strip() for piece in pieces] if len(pieces) >= 2 else [call_text]
 
 
+# "along Oak Road on a course of N 35 E": the words leading into the course's bearing.
+_BEARING_LEAD_BEFORE = re.compile(
+    r"(?:^|(?<![\s,])[\s,]++)(?:and\s+)?on\s+(?:a|the)\s+(?:course|bearing)\s+of\s*$", re.IGNORECASE
+)
+# "along said line and passing through a wall 75 feet": the conjunction left when the
+# passing call goes to notes. "and continuing" stays: the continuing-line check reads it.
+_TRAILING_CONJUNCTION = re.compile(r"(?<![\s,])[\s,]++(?:and|&)[\s,;.]*$", re.IGNORECASE)
+
+
 def _adjoiner_wording(along: str, course_direction: str, records: tuple[str, ...] = ()) -> str:
     """Return ``along`` without the course's own bearing.
 
@@ -887,7 +896,8 @@ def _adjoiner_wording(along: str, course_direction: str, records: tuple[str, ...
     run on into the course itself ("Main Street (50 feet wide) N 45 E 100 feet").
     The course's own length has already left it whole (``extract_course_clause``
     with ``trim_course_length``: the span the course-length reading selects); the
-    course's own verbatim bearing is removed here. Everything else, parentheticals
+    course's own verbatim bearing is removed here, with the words leading into it ("on
+    a course of") and a conjunction left at the end. Everything else, parentheticals
     and record calls (``records``) included, stays as written.
     """
     # Record wording is never taken for the course's own bearing.
@@ -901,5 +911,8 @@ def _adjoiner_wording(along: str, course_direction: str, records: tuple[str, ...
         while position >= 0 and _in_parentheses(along, position):
             position = located.find(course_direction, position + 1)
         if position >= 0:
-            along = _blank(along, position, position + len(course_direction))
+            lead = _BEARING_LEAD_BEFORE.search(located, 0, position)
+            start = lead.start() if lead else position
+            along = _blank(along, start, position + len(course_direction))
+    along = _sub(_TRAILING_CONJUNCTION, "", along)
     return _trim_clause_tail(_sub(r"\s{2,}", " ", along).lstrip(" ,;."))
