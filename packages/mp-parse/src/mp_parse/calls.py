@@ -1046,10 +1046,10 @@ def _extract_call(
     if clause.unattached:
         raise ValueError(f"course wording after ';' not attached: {clause.unattached[0]!r}")
     along, to = clause.along, clause.to
-    if along and not is_curve:
-        along = _adjoiner_wording(
-            along, direction_text if raw_direction else "", record_scan.records
-        )
+    if is_curve:
+        along = clause.along_without_curve_figures(curve_info)
+    elif along:
+        along = _adjoiner_wording(along, raw_direction and direction_text, record_scan.records)
 
     monument_type = classify_monument(to) if to else None
     monument_status = classify_monument_status(to or call_text)

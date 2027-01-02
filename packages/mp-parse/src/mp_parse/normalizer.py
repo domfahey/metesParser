@@ -18,12 +18,14 @@ from .worded_bearings import read_worded_bearings
 from .worded_lengths import read_worded_lengths
 
 # Any bearing form in the deed's own wording (symbols, words, dashes, d/m units).
+# "31 minutes and 49 seconds" is one bearing, as the bearing reader takes it.
 # Possessive quantifiers keep long digit runs from backtracking.
 VERBATIM_BEARING = re.compile(
     r"(?<![A-Za-z])(?:North|South|N|S)\.?(?![A-Za-z])\s*+\d++(?:\.\d++)?"
     r"(?:\s*+(?:[\u00b0\u00ba'\u2032\u2019\"\u2033\u201d-]|degrees?(?![a-z])|deg(?![a-z])\.?"
     r"|d(?![a-z])|minutes?(?![a-z])|min(?![a-z])\.?|m(?![a-z])|seconds?(?![a-z])"
-    r"|sec(?![a-z])\.?|s(?![a-z])|\d++(?:\.\d++)?))*+"
+    r"|sec(?![a-z])\.?|s(?![a-z])|\d++(?:\.\d++)?"
+    r"|(?<=minutes\s)and(?=\s++\d++(?:\.\d++)?\s*+seconds?(?![a-z]))))*+"
     r"\s*+,?\s*+(?:East|West|E|W)(?![A-Za-z])",
     re.IGNORECASE,
 )
@@ -250,7 +252,7 @@ def standardize_cardinal_directions(text: str) -> str:
 
     patterns: list[tuple[str, str | Callable[[Match[str]], str]]] = [
         (
-            rf"{_word_start}(\d{{1,3}})\s+degrees?,?\s+(\d{{1,2}})\s+minutes?\s+(\d{{1,2}}(?:\.\d+)?)\s+seconds?\s+{_word_end}",
+            rf"{_word_start}(\d{{1,3}})\s+degrees?,?\s+(\d{{1,2}})\s+minutes?\s+(?:and\s+)?(\d{{1,2}}(?:\.\d+)?)\s+seconds?\s+{_word_end}",
             lambda m: f"{_c1(m)} {m.group(3)}°{m.group(4)}'{m.group(5)}\" {_c2(m)}",
         ),
         (
