@@ -14,6 +14,7 @@ from mp_bearing.dms import COMMA_WORD_DMS
 
 from .source_text import _sub
 from .units import LENGTH_NUMBER, LENGTH_UNIT, NUMERIC_DASHES, VULGAR_FRACTIONS
+from .worded_bearings import read_worded_bearings
 from .worded_lengths import read_worded_lengths
 
 # Any bearing form in the deed's own wording (symbols, words, dashes, d/m units).
@@ -746,6 +747,7 @@ def normalize_legal_description(text: str) -> str:
         Normalized text
     """
     text = clean_ocr_errors(text)
+    text = read_worded_bearings(text)
     # Before lines are merged: "(100) feet" opening a line is not a course number.
     text = read_worded_lengths(text)
     text = normalize_dms_symbols(text)

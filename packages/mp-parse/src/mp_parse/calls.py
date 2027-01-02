@@ -301,6 +301,7 @@ from .tie_ins import _worded_as_course as _worded_as_course
 from .tie_ins import mark_tie_in_calls as mark_tie_in_calls
 from .units import LENGTH_NUMBER
 from .unreadable_digits import require_readable_measures
+from .worded_bearings import read_worded_bearings
 from .worded_lengths import read_worded_lengths
 
 logger = structlog.get_logger(__name__)
@@ -899,7 +900,9 @@ def extract_single_call(
     """
     try:
         call = _extract_call(
-            read_worded_lengths(_join_decimal_wraps(_SourceText(call_text))), course, distance_unit
+            read_worded_lengths(read_worded_bearings(_join_decimal_wraps(_SourceText(call_text)))),
+            course,
+            distance_unit,
         )[0]
     except ValidationError as exc:
         raise _clean_validation_error(exc) from exc
