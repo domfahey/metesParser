@@ -1,0 +1,97 @@
+{
+  "deed_info": {
+    "address": null,
+    "city": "Winslow Township",
+    "state": "NJ",
+    "book": "7710",
+    "page": "44",
+    "block": "5215",
+    "lot": "13",
+    "date": "January 6, 2005",
+    "grantor": "Sterling Homes at Winslow, LLC",
+    "grantee": "U.S. Home Corporation",
+    "consideration": "$132,500.00"
+  },
+  "expected_legal_description": "Beginning at a point in the Northwesterly right-of-way line of Blue Meadow Lane (50.00' Wide), said point being common corner to Lots 12 & 13, Block 5215, as shown on the hereinafter described plan, and extending from said point of beginning; Thence\n\n1) Along the division line common to Lots 12 & 13, Block 5215, North 53 Degrees 21 Minutes 18 Seconds West, a distance of 200.00 Feet, to a point in the division line of Lot 22, Block 5214; Thence\n\n2) Along the division line of Lot 13, Block 5215 common with Lot 22, Block 5214, North 36 Degrees 38 Minutes 42 Seconds East, a distance of 110.00 Feet, to a point common corner to Lots 13 & 14, Block 5215 and in the line of Lot 22, Block 5214; Thence\n\n3) Along the division line common to Lots 13 & 14, Block 5215, South 53 Degrees 21 Minutes 18 Seconds East, a distance of 200.00 Feet, to a point in the Northwesterly right-of-way line of Blue Meadow Lane, aforesaid; Thence\n\n4) Along the Northwesterly right-of-way line of Blue Meadow Lane, South 36 Degrees 38 Minutes 42 Seconds West, a distance of 110.00 Feet, to the point and place of beginning.\n\nHereinabove described Lot 13, Block 5215, containing 22,000 S.F.±, or 0.51 Ac.±, is graphically shown on the plan entitled: PLAN OF LOTS – SECTION 2, HIGH POINTE ESTATES, ORIGINAL TRACT: PLATE 51, BLOCK 5101, LOTS 13, & 17.01, AND PLATE 52, BLOCK 5214, LOT 24, WINSLOW TOWNSHIP, CAMDEN COUNTY, NEW JERSEY, as was prepared by Consulting Engineer Services, dated 4/09/03, Ces Job #2166-01, Drawing File # POL01-S2.dwg.",
+  "expected_normalized_text": "Beginning at a point in the Northwesterly right-of-way line of Blue Meadow Lane (50.00' Wide), said point being common corner to Lots 12 & 13, Block 5215, as shown on the hereinafter described plan, and extending from said point of beginning; Thence\n1) Along the division line common to Lots 12 & 13, Block 5215, North 53 Degrees 21 Minutes 18 Seconds West, a distance of 200.00 Feet, to a point in the division line of Lot 22, Block 5214; Thence\n2) Along the division line of Lot 13, Block 5215 common with Lot 22, Block 5214, North 36 Degrees 38 Minutes 42 Seconds East, a distance of 110.00 Feet, to a point common corner to Lots 13 & 14, Block 5215 and in the line of Lot 22, Block 5214; Thence\n3) Along the division line common to Lots 13 & 14, Block 5215, South 53 Degrees 21 Minutes 18 Seconds East, a distance of 200.00 Feet, to a point in the Northwesterly right-of-way line of Blue Meadow Lane, aforesaid; Thence\n4) Along the Northwesterly right-of-way line of Blue Meadow Lane, South 36 Degrees 38 Minutes 42 Seconds West, a distance of 110.00 Feet, to the point and place of beginning.\nHereinabove described Lot 13, Block 5215, containing 22,000 S.F.±, or 0.51 Ac.±, is graphically shown on the plan entitled: PLAN OF LOTS – SECTION 2, HIGH POINTE ESTATES, ORIGINAL TRACT: PLATE 51, BLOCK 5101, LOTS 13, & 17.01, AND PLATE 52, BLOCK 5214, LOT 24, WINSLOW TOWNSHIP, CAMDEN COUNTY, NEW JERSEY, as was prepared by Consulting Engineer Services, dated 4/09/03, Ces Job #2166-01, Drawing File # POL01-S2.dwg.",
+  "expected_poc": null,
+  "expected_pob": "a point in the Northwesterly right-of-way line of Blue Meadow Lane (50.00' Wide)",
+  "expected_calls": [
+    {
+      "course": 1,
+      "direction_text": "N 53°21'18\" W",
+      "bearing_quadrant": "N 53°21'18\" W",
+      "bearing_azimuth_deg_from_north": 306.645,
+      "distance_ft": 200.0,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": "the division line common to Lots 12 & 13, Block 5215",
+      "to": "a point in the division line of Lot 22, Block 5214",
+      "monument_type": null,
+      "notes": null
+    },
+    {
+      "course": 2,
+      "direction_text": "N 36°38'42\" E",
+      "bearing_quadrant": "N 36°38'42\" E",
+      "bearing_azimuth_deg_from_north": 36.644999999999996,
+      "distance_ft": 110.0,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": "the division line of Lot 13, Block 5215 common with Lot 22, Block 5214",
+      "to": "a point common corner to Lots 13 & 14, Block 5215 and in the line of Lot 22, Block 5214",
+      "monument_type": null,
+      "notes": null
+    },
+    {
+      "course": 3,
+      "direction_text": "S 53°21'18\" E",
+      "bearing_quadrant": "S 53°21'18\" E",
+      "bearing_azimuth_deg_from_north": 126.645,
+      "distance_ft": 200.0,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": "the division line common to Lots 13 & 14, Block 5215",
+      "to": "a point in the Northwesterly right-of-way line of Blue Meadow Lane, aforesaid",
+      "monument_type": null,
+      "notes": null
+    },
+    {
+      "course": 4,
+      "direction_text": "S 36°38'42\" W",
+      "bearing_quadrant": "S 36°38'42\" W",
+      "bearing_azimuth_deg_from_north": 216.64499999999998,
+      "distance_ft": 110.0,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": "the Northwesterly right-of-way line of Blue Meadow Lane",
+      "to": "the point and place of beginning",
+      "monument_type": null,
+      "notes": null
+    }
+  ],
+  "expected_closure": {
+    "misclosure_ft": 0.0,
+    "area_sq_ft": 22000.0,
+    "area_acres": 0.5051,
+    "perimeter_ft": 620.0,
+    "closure_passed": true,
+    "notes": null
+  },
+  "critical_assertions": {
+    "num_calls": {
+      "expected": 4,
+      "operator": "==",
+      "description": "MUST extract exactly 4 calls"
+    }
+  },
+  "notes": "Transcribed from pages 1 and 4 of a 4-page recorded copy; the PDF holds only the pages needed for the description and deed details. Every course figure agreed between two independent readings of the page image. Page 1 prints a source deed dated October 29, 2005, after this deed."
+}

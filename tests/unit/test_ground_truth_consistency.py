@@ -31,7 +31,7 @@ _QUADRANT = re.compile(
     rf"\b(?P<ns>North|South|N|S)(?![a-z])\.?\s*"
     rf"(?P<deg>\d{{1,3}})\s*{_DEG_UNIT}"
     rf"(?:\s*,?\s*(?P<min>\d{{1,2}})\.?\s*{_MIN_UNIT})?"
-    rf"(?:\s*,?\s*(?P<sec>\d{{1,2}}(?:\.\d+)?)\s*{_SEC_UNIT})?"
+    rf"(?:\s*,?\s*(?:and\s+)?(?P<sec>\d{{1,2}}(?:\.\d+)?)\s*{_SEC_UNIT})?"
     rf"\s*,?\s*(?P<ew>East|West|E|W)\b\.?",
     re.IGNORECASE,
 )
@@ -51,8 +51,10 @@ _CLOSURE_FIELDS = {
     "chord_bearing",
     "chord_length_ft",
     "non_tangent",
+    "is_indefinite",
     "along",
     "to",
+    "notes",
 }
 
 
@@ -97,7 +99,7 @@ def _parse_direction(text: str) -> tuple[float, str] | None:
             sec_clause = rf"\s*,?\s*0?0(?:\.0+)?\s*{_SEC_UNIT}"
             sec_pat = rf"(?:{sec_clause})?"
         elif secs.is_integer():
-            sec_pat = rf"\s*,?\s*0?{int(secs)}(?:\.0+)?\s*{_SEC_UNIT}"
+            sec_pat = rf"\s*,?\s*(?:and\s+)?0?{int(secs)}(?:\.0+)?\s*{_SEC_UNIT}"
         else:
             assert secs_str is not None
             whole_part, frac_part = secs_str.split(".", 1)
@@ -135,7 +137,8 @@ _FEET = re.compile(
     r"(?:\s+(?:of|is))?\s*[:=]?\s*)?"
     r"(?:(?P<sign>[-+−])\s*|(?<![\d.,+−/-]))"
     r"(?:(?P<grouped>\d{1,3}(?:,\d{3})+(?:\.\d+)?)|(?P<plain>\d+(?:[.,]\d+)?))"
-    r"\s*(?:feet\b|foot\b|ft\b\.?|['’′])"
+    # "four hundred Eighteen (418) feet" repeats a worded length in figures.
+    r"\)?\s*(?:feet\b|foot\b|ft\b\.?|['’′])"
     r'(?:\s*,?\s*(?P<inches>\d+(?:\.\d+)?)\s*(?:inch(?:es)?\b|["″]))?',
     re.IGNORECASE,
 )
@@ -165,6 +168,8 @@ _COURSE_BREAK = re.compile(
     | (?: ^[ \t]* | (?<=[;:,])\s* | (?<!\bNo\.)(?<=[.)])\s+ | (?<=\band)\s+ )
       (?:{_COURSE_NUMBER}|{_COURSE_ORDINAL})\s*
       (?={_COURSE_START}|\b(?:along|(?:still\s+)?continuing\s+along)\b)
+    # A lettered tie can follow its street name directly: "side of Arbegast Drive (a) North 47".
+    | \([a-z]\)\s* (?=(?:North|South)\s+\d)
     | ;\s* (?={_COURSE_START})
     # Require stronger evidence after an abbreviation or a possible line wrap.
     | (?: (?:\.|\brunning)\s+ | (?:(?<=\bfeet)|(?<=\bfoot)|(?<=\bft))[ \t]*\n\s* )

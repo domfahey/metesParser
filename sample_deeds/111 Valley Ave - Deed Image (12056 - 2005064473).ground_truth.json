@@ -1,0 +1,97 @@
+{
+  "deed_info": {
+    "address": "111 Valley Avenue",
+    "city": "Hammonton",
+    "state": "NJ",
+    "book": "12056",
+    "page": null,
+    "block": "3401",
+    "lot": "17",
+    "date": "June 9, 2005",
+    "grantor": "James M. Austin and Sharon L. Austin, h/w",
+    "grantee": "Dara Finati and Christian DiGerolamo",
+    "consideration": "$210,000.00"
+  },
+  "expected_legal_description": "ALL that certain land and premises situate and lying in the Town of Hammonton, County of Atlantic and State of New Jersey, bounded and described as follows:\n\nBEGINNING at a point in the Northeasterly line of Valley Ave (50 feet wide) said point being North 39 degrees 41 minutes 00 seconds West, a distance of 100.0 feet from the intersection of said line with the Northwesterly line of Peach Street (50 feet wide) and extends; thence\n\n(1) North 39 degrees 41 minutes 00 seconds West, along the northeasterly line of Valley Avenue, a distance of 95.0 feet to a point; thence\n\n(2) North 51 degrees 48 minutes 00 seconds East, parallel with Peach Street, a distance of 128.0 feet to a point; thence\n\n(3) South 39 degrees 41 minutes 00 seconds East , parallel with Valley Avenue, a distance of 95.0 feet to a point; thence\n\n(4) South 51 degrees 48 minutes 00 seconds West, parallel with Peach Street, a distance of 128.0 feet to the northeasterly line of Valley Avenue and the point and place of BEGINNING.\n\nBEING the same lands and premises granted and conveyed unto James M. Austin and Sharon L. Austin, his wife, by deed from Juan Flaminio Maturano and Jennifer R. Maturano, his wife, dated October 15, 2001 and recorded in the Atlantic County Clerk's Office on October 17, 2001 in Deed Book 7062, Page 1 - 3.",
+  "expected_normalized_text": "ALL that certain land and premises situate and lying in the Town of Hammonton, County of Atlantic and State of New Jersey, bounded and described as follows:\nBEGINNING at a point in the Northeasterly line of Valley Ave (50 feet wide) said point being North 39 degrees 41 minutes 00 seconds West, a distance of 100.0 feet from the intersection of said line with the Northwesterly line of Peach Street (50 feet wide) and extends; thence\n(1) North 39 degrees 41 minutes 00 seconds West, along the northeasterly line of Valley Avenue, a distance of 95.0 feet to a point; thence\n(2) North 51 degrees 48 minutes 00 seconds East, parallel with Peach Street, a distance of 128.0 feet to a point; thence\n(3) South 39 degrees 41 minutes 00 seconds East , parallel with Valley Avenue, a distance of 95.0 feet to a point; thence\n(4) South 51 degrees 48 minutes 00 seconds West, parallel with Peach Street, a distance of 128.0 feet to the northeasterly line of Valley Avenue and the point and place of BEGINNING.\nBEING the same lands and premises granted and conveyed unto James M. Austin and Sharon L. Austin, his wife, by deed from Juan Flaminio Maturano and Jennifer R. Maturano, his wife, dated October 15, 2001 and recorded in the Atlantic County Clerk's Office on October 17, 2001 in Deed Book 7062, Page 1 - 3.",
+  "expected_poc": null,
+  "expected_pob": "a point in the Northeasterly line of Valley Ave (50 feet wide)",
+  "expected_calls": [
+    {
+      "course": 1,
+      "direction_text": "N 39°41'00\" W",
+      "bearing_quadrant": "N 39°41'00\" W",
+      "bearing_azimuth_deg_from_north": 320.31666666666666,
+      "distance_ft": 95.0,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": "the northeasterly line of Valley Avenue",
+      "to": "a point",
+      "monument_type": null,
+      "notes": null
+    },
+    {
+      "course": 2,
+      "direction_text": "N 51°48'00\" E",
+      "bearing_quadrant": "N 51°48'00\" E",
+      "bearing_azimuth_deg_from_north": 51.8,
+      "distance_ft": 128.0,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": null,
+      "to": "a point",
+      "monument_type": null,
+      "notes": "parallel with Peach Street"
+    },
+    {
+      "course": 3,
+      "direction_text": "S 39°41'00\" E",
+      "bearing_quadrant": "S 39°41'00\" E",
+      "bearing_azimuth_deg_from_north": 140.31666666666666,
+      "distance_ft": 95.0,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": null,
+      "to": "a point",
+      "monument_type": null,
+      "notes": "parallel with Valley Avenue"
+    },
+    {
+      "course": 4,
+      "direction_text": "S 51°48'00\" W",
+      "bearing_quadrant": "S 51°48'00\" W",
+      "bearing_azimuth_deg_from_north": 231.8,
+      "distance_ft": 128.0,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": null,
+      "to": "the northeasterly line of Valley Avenue and the point and place of BEGINNING",
+      "monument_type": null,
+      "notes": "parallel with Peach Street"
+    }
+  ],
+  "expected_closure": {
+    "misclosure_ft": 0.0,
+    "area_sq_ft": 12155.93,
+    "area_acres": 0.2791,
+    "perimeter_ft": 446.0,
+    "closure_passed": true,
+    "notes": null
+  },
+  "critical_assertions": {
+    "num_calls": {
+      "expected": 4,
+      "operator": "==",
+      "description": "MUST extract exactly 4 calls"
+    }
+  },
+  "notes": "Transcribed from page 1 of a 4-page recorded copy; the PDF holds only the page needed for the description and deed details. Every course figure agreed between two independent readings of the page image. Page 1 misplaces the property in Millville, Cumberland County. The name uses the instrument number because no page number is printed."
+}

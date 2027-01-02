@@ -1,0 +1,97 @@
+{
+  "deed_info": {
+    "address": null,
+    "city": "Somers Point",
+    "state": "NJ",
+    "book": "5429",
+    "page": "162",
+    "block": "120",
+    "lot": "7",
+    "date": "October 29, 1992",
+    "grantor": "Robert R. Edmunds",
+    "grantee": "Connie K. Edmunds Living Trust",
+    "consideration": "$1.00"
+  },
+  "expected_legal_description": "BEGINNING at an iron bar set in the Northwesterly line of Buffalo Avenue (50' wide) North 33 degrees 28 minutes 23 seconds East 120.0 feet from the Northeasterly line of Ocean Avenue (66' wide) said beginning point being in the division line between lots 5 and 7 block 120 and from thence running:\n\n(1) North 56 degrees 34 minutes 57 seconds West along last mentioned division line and parallel with Ocean Avenue 100.0 feet to an iron bar set in the division line between lots 1 and 7 block 120; thence\n\n(2) North 33 degrees 28 minutes 23 seconds East along last mentioned division line and parallel with Buffalo Avenue 40.0 feet to an iron bar set in the division line between lots 7 and 8 block 120; thence\n\n(3) South 56 degrees 34 minutes 57 seconds East along last mentioned division line and parallel with Ocean Avenue 100.0 feet to an iron bar set in the Northwesterly line of Buffalo Avenue; thence\n\n(4) South 33 degrees 28 minutes 23 seconds West along the Northwesterly line of Buffalo Avenue 40.0 feet to the point and place of BEGINNING.\n\nContaining an area of 4,000 square feet.\n\nBeing lots 184 and 185 Section 2 on plan of lots at Ocean Heights of Anna A. Harned filed Dec. 17, 1901.",
+  "expected_normalized_text": "BEGINNING at an iron bar set in the Northwesterly line of Buffalo Avenue (50' wide) North 33 degrees 28 minutes 23 seconds East 120.0 feet from the Northeasterly line of Ocean Avenue (66' wide) said beginning point being in the division line between lots 5 and 7 block 120 and from thence running:\n(1) North 56 degrees 34 minutes 57 seconds West along last mentioned division line and parallel with Ocean Avenue 100.0 feet to an iron bar set in the division line between lots 1 and 7 block 120; thence\n(2) North 33 degrees 28 minutes 23 seconds East along last mentioned division line and parallel with Buffalo Avenue 40.0 feet to an iron bar set in the division line between lots 7 and 8 block 120; thence\n(3) South 56 degrees 34 minutes 57 seconds East along last mentioned division line and parallel with Ocean Avenue 100.0 feet to an iron bar set in the Northwesterly line of Buffalo Avenue; thence\n(4) South 33 degrees 28 minutes 23 seconds West along the Northwesterly line of Buffalo Avenue 40.0 feet to the point and place of BEGINNING.\nContaining an area of 4,000 square feet.\nBeing lots 184 and 185 Section 2 on plan of lots at Ocean Heights of Anna A. Harned filed Dec. 17, 1901.",
+  "expected_poc": null,
+  "expected_pob": "an iron bar set in the Northwesterly line of Buffalo Avenue (50' wide) North 33 degrees 28 minutes 23 seconds East 120.0 feet from the Northeasterly line of Ocean Avenue (66' wide)",
+  "expected_calls": [
+    {
+      "course": 1,
+      "direction_text": "N 56°34'57\" W",
+      "bearing_quadrant": "N 56°34'57\" W",
+      "bearing_azimuth_deg_from_north": 303.4175,
+      "distance_ft": 100.0,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": "last mentioned division line",
+      "to": "an iron bar set in the division line between lots 1 and 7 block 120",
+      "monument_type": null,
+      "notes": "parallel with Ocean Avenue"
+    },
+    {
+      "course": 2,
+      "direction_text": "N 33°28'23\" E",
+      "bearing_quadrant": "N 33°28'23\" E",
+      "bearing_azimuth_deg_from_north": 33.473055555555554,
+      "distance_ft": 40.0,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": "last mentioned division line",
+      "to": "an iron bar set in the division line between lots 7 and 8 block 120",
+      "monument_type": null,
+      "notes": "parallel with Buffalo Avenue"
+    },
+    {
+      "course": 3,
+      "direction_text": "S 56°34'57\" E",
+      "bearing_quadrant": "S 56°34'57\" E",
+      "bearing_azimuth_deg_from_north": 123.41749999999999,
+      "distance_ft": 100.0,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": "last mentioned division line",
+      "to": "an iron bar set in the Northwesterly line of Buffalo Avenue",
+      "monument_type": null,
+      "notes": "parallel with Ocean Avenue"
+    },
+    {
+      "course": 4,
+      "direction_text": "S 33°28'23\" W",
+      "bearing_quadrant": "S 33°28'23\" W",
+      "bearing_azimuth_deg_from_north": 213.47305555555556,
+      "distance_ft": 40.0,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": "the Northwesterly line of Buffalo Avenue",
+      "to": "the point and place of BEGINNING",
+      "monument_type": null,
+      "notes": null
+    }
+  ],
+  "expected_closure": {
+    "misclosure_ft": 0.0,
+    "area_sq_ft": 4000.0,
+    "area_acres": 0.0918,
+    "perimeter_ft": 280.0,
+    "closure_passed": true,
+    "notes": null
+  },
+  "critical_assertions": {
+    "num_calls": {
+      "expected": 4,
+      "operator": "==",
+      "description": "MUST extract exactly 4 calls"
+    }
+  },
+  "notes": "Transcribed from page 1 of a 4-page recorded copy; the PDF holds only the page needed for the description and deed details. Every course figure agreed between two independent readings of the page image."
+}

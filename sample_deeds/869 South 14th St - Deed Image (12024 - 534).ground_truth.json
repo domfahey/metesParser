@@ -1,0 +1,97 @@
+{
+  "deed_info": {
+    "address": "869 South 14th Street",
+    "city": "Newark",
+    "state": "NJ",
+    "book": "12024",
+    "page": "534",
+    "block": "3010",
+    "lot": "31",
+    "date": "April 19, 2006",
+    "grantor": "Urban Zone LLC",
+    "grantee": "William E James",
+    "consideration": "$10,000.00"
+  },
+  "expected_legal_description": "All that certain Lot, piece or parcel of land, with the buildings and improvements thereon erected, situate, lying and being in the City of Newark, County of Essex, State of New Jersey:\n\nBEING known and designated as Lot 107 and part of 108 as shown on a certain map entitled \"Map of Clinton Heights\", which map was filed in the Essex County Clerk/Register's Office on December 22, 1897 as Case #291.\n\nBEGINNING at a point In the westerly right of way line of South Fourteenth Street, said point being distant 446.30 feet northerly (formerly a record distance of 466.30 feet), from the intersection of the westerly right of way line of South Fourteenth Street with the current northerly right of way line of Clinton Avenue. Said BEGINNING POINT being 450.00 feet northerly from the intersection of the westerly right of way line of South Fourteenth Street, with the former northerly right of way line of Clinton Avenue; thence\n\n1. At a right angle to the westerly right of way line of South Fourteenth Street, North 67 degrees 01 minutes 00 seconds West, a distance of 95.00 feet to a point; thence\n\n2. Parallel with the westerly right of way line of South Fourteenth Street, North 22 degrees 59 minutes 00 seconds East, a distance of 30.00 feet to a point; thence\n\n3. At a right angle to the westerly right of way line of South Fourteenth Street, South 67 degrees 01 minutes 00 seconds East, a distance of 95.00 feet to the westerly right of way line of South Fourteenth Street; thence\n\n4. Along the westerly right of way line of South Fourteenth Street, South 22 degrees 59 minutes 00 seconds West, a distance of 30.00 feet to the point or place of BEGINNING.\n\nNOTE: Being Lot(s) Lot: 31, Block: 3010; Tax Map of the City of Newark, County of Essex, State of New Jersey.",
+  "expected_normalized_text": "All that certain Lot, piece or parcel of land, with the buildings and improvements thereon erected, situate, lying and being in the City of Newark, County of Essex, State of New Jersey:\nBEING known and designated as Lot 107 and part of 108 as shown on a certain map entitled \"Map of Clinton Heights\", which map was filed in the Essex County Clerk/Register's Office on December 22, 1897 as Case #291.\nBEGINNING at a point In the westerly right of way line of South Fourteenth Street, said point being distant 446.30 feet northerly (formerly a record distance of 466.30 feet), from the intersection of the westerly right of way line of South Fourteenth Street with the current northerly right of way line of Clinton Avenue. Said BEGINNING POINT being 450.00 feet northerly from the intersection of the westerly right of way line of South Fourteenth Street, with the former northerly right of way line of Clinton Avenue; thence\n1. At a right angle to the westerly right of way line of South Fourteenth Street, North 67 degrees 01 minutes 00 seconds West, a distance of 95.00 feet to a point; thence\n2. Parallel with the westerly right of way line of South Fourteenth Street, North 22 degrees 59 minutes 00 seconds East, a distance of 30.00 feet to a point; thence\n3. At a right angle to the westerly right of way line of South Fourteenth Street, South 67 degrees 01 minutes 00 seconds East, a distance of 95.00 feet to the westerly right of way line of South Fourteenth Street; thence\n4. Along the westerly right of way line of South Fourteenth Street, South 22 degrees 59 minutes 00 seconds West, a distance of 30.00 feet to the point or place of BEGINNING.\nNOTE: Being Lot(s) Lot: 31, Block: 3010; Tax Map of the City of Newark, County of Essex, State of New Jersey.",
+  "expected_poc": null,
+  "expected_pob": "a point In the westerly right of way line of South Fourteenth Street",
+  "expected_calls": [
+    {
+      "course": 1,
+      "direction_text": "N 67°01'00\" W",
+      "bearing_quadrant": "N 67°01'00\" W",
+      "bearing_azimuth_deg_from_north": 292.98333333333335,
+      "distance_ft": 95.0,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": null,
+      "to": "a point",
+      "monument_type": null,
+      "notes": "at a right angle to the westerly right of way line of South Fourteenth Street"
+    },
+    {
+      "course": 2,
+      "direction_text": "N 22°59'00\" E",
+      "bearing_quadrant": "N 22°59'00\" E",
+      "bearing_azimuth_deg_from_north": 22.983333333333334,
+      "distance_ft": 30.0,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": null,
+      "to": "a point",
+      "monument_type": null,
+      "notes": "parallel with the westerly right of way line of South Fourteenth Street"
+    },
+    {
+      "course": 3,
+      "direction_text": "S 67°01'00\" E",
+      "bearing_quadrant": "S 67°01'00\" E",
+      "bearing_azimuth_deg_from_north": 112.98333333333333,
+      "distance_ft": 95.0,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": null,
+      "to": "the westerly right of way line of South Fourteenth Street",
+      "monument_type": null,
+      "notes": "at a right angle to the westerly right of way line of South Fourteenth Street"
+    },
+    {
+      "course": 4,
+      "direction_text": "S 22°59'00\" W",
+      "bearing_quadrant": "S 22°59'00\" W",
+      "bearing_azimuth_deg_from_north": 202.98333333333335,
+      "distance_ft": 30.0,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": "the westerly right of way line of South Fourteenth Street",
+      "to": "the point or place of BEGINNING",
+      "monument_type": null,
+      "notes": null
+    }
+  ],
+  "expected_closure": {
+    "misclosure_ft": 0.0,
+    "area_sq_ft": 2850.0,
+    "area_acres": 0.0654,
+    "perimeter_ft": 250.0,
+    "closure_passed": true,
+    "notes": null
+  },
+  "critical_assertions": {
+    "num_calls": {
+      "expected": 4,
+      "operator": "==",
+      "description": "MUST extract exactly 4 calls"
+    }
+  },
+  "notes": "Transcribed from pages 2 and 3 of a 5-page recorded copy; the PDF holds only the pages needed for the description and deed details. Every course figure agreed between two independent readings of the page image. The instrument begins at page 534 (cover sheet); these are pages 535 and 536."
+}

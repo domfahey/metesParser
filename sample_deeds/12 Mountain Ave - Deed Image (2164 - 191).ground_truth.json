@@ -1,0 +1,97 @@
+{
+  "deed_info": {
+    "address": "12 Mountain Avenue",
+    "city": "North Plainfield",
+    "state": "NJ",
+    "book": "2164",
+    "page": "191",
+    "block": "77",
+    "lot": "3",
+    "date": "April 1, 1998",
+    "grantor": "Marina Skokotas",
+    "grantee": "Mathina A. Ngobide, married",
+    "consideration": "$175,000.00"
+  },
+  "expected_legal_description": "ALL that certain tract, lot and parcel of land lying and being in the Borough of North Plainfield, County of Somerset and State of New Jersey, being more particularly described as follows:\n\nBEGINNING at a point in the southeasterly sideline of Mountain Avenue, distant 277.00 feet northeasterly along the same from its intersection with the northeasterly sideline of Somerset Street, and running thence\n\n1. Along the southeasterly sideline of Mountain Avenue North 47 degrees 30 minutes East 50.00 feet to a point; thence\n\n2. South 43 degrees 43 minutes East 150.00 feet to a point; thence\n\n3. South 47 degrees 30 minutes West 50.00 feet to a point; thence\n\n4. North 43 degrees 43 minutes West 150.00 feet to the point and place of BEGINNING.",
+  "expected_normalized_text": "ALL that certain tract, lot and parcel of land lying and being in the Borough of North Plainfield, County of Somerset and State of New Jersey, being more particularly described as follows:\nBEGINNING at a point in the southeasterly sideline of Mountain Avenue, distant 277.00 feet northeasterly along the same from its intersection with the northeasterly sideline of Somerset Street, and running thence\n1. Along the southeasterly sideline of Mountain Avenue North 47 degrees 30 minutes East 50.00 feet to a point; thence\n2. South 43 degrees 43 minutes East 150.00 feet to a point; thence\n3. South 47 degrees 30 minutes West 50.00 feet to a point; thence\n4. North 43 degrees 43 minutes West 150.00 feet to the point and place of BEGINNING.",
+  "expected_poc": null,
+  "expected_pob": "a point in the southeasterly sideline of Mountain Avenue",
+  "expected_calls": [
+    {
+      "course": 1,
+      "direction_text": "N 47°30' E",
+      "bearing_quadrant": "N 47°30' E",
+      "bearing_azimuth_deg_from_north": 47.5,
+      "distance_ft": 50.0,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": "the southeasterly sideline of Mountain Avenue",
+      "to": "a point",
+      "monument_type": null,
+      "notes": null
+    },
+    {
+      "course": 2,
+      "direction_text": "S 43°43' E",
+      "bearing_quadrant": "S 43°43' E",
+      "bearing_azimuth_deg_from_north": 136.28333333333333,
+      "distance_ft": 150.0,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": null,
+      "to": "a point",
+      "monument_type": null,
+      "notes": null
+    },
+    {
+      "course": 3,
+      "direction_text": "S 47°30' W",
+      "bearing_quadrant": "S 47°30' W",
+      "bearing_azimuth_deg_from_north": 227.5,
+      "distance_ft": 50.0,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": null,
+      "to": "a point",
+      "monument_type": null,
+      "notes": null
+    },
+    {
+      "course": 4,
+      "direction_text": "N 43°43' W",
+      "bearing_quadrant": "N 43°43' W",
+      "bearing_azimuth_deg_from_north": 316.2833333333333,
+      "distance_ft": 150.0,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": null,
+      "to": "the point and place of BEGINNING",
+      "monument_type": null,
+      "notes": null
+    }
+  ],
+  "expected_closure": {
+    "misclosure_ft": 0.0,
+    "area_sq_ft": 7498.31,
+    "area_acres": 0.1721,
+    "perimeter_ft": 400.0,
+    "closure_passed": true,
+    "notes": null
+  },
+  "critical_assertions": {
+    "num_calls": {
+      "expected": 4,
+      "operator": "==",
+      "description": "MUST extract exactly 4 calls"
+    }
+  },
+  "notes": "Transcribed from pages 1 and 2 of a 3-page recorded copy; the PDF holds only the pages needed for the description and deed details. Every course figure agreed between two independent readings of the page image. The grantee's first name is overstruck on page 1 and can look like \"Mathinza\"."
+}

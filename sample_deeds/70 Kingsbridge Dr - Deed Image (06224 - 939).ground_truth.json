@@ -1,0 +1,97 @@
+{
+  "deed_info": {
+    "address": "70 Kingsbridge Drive",
+    "city": "Lumberton",
+    "state": "NJ",
+    "book": "06224",
+    "page": "939",
+    "block": "19.52",
+    "lot": "14",
+    "date": "November 5, 2004",
+    "grantor": "Mary E. Rose",
+    "grantee": "David A. Emmons and Waverley M. Emmons, h/w",
+    "consideration": "$340,000.00"
+  },
+  "expected_legal_description": "BEGINNING at a point in the Easterly line of Kingsbridge Drive, said point being distant 341.63 feet from the rounded corner forming the intersection of said line of Kingsbridge Drive with Westbury Drive, and from thence running:\n\n(1) North 73 degrees 42 minutes 17 seconds East, a distance of 126.00 feet to a point; thence\n(2) South 16 degrees 17 minutes 43 seconds East, a distance of 83.00 feet to a point; thence\n(3) South 73 degrees 42 minutes 17 seconds West, a distance of 126.00 feet to a point in the Easterly line of Kingsbridge Drive; thence\n(4) Along the same, North 16 degrees 17 minutes 43 seconds West, a distance of 83.00 feet to the point and place of beginning.\n\nBeing known and designated as Lot 22 in Block 19.21 on a certain map entitled \"Bobby's Run, Section 5\" filed in the Burlington County Clerk's Office on April 4, 1994 as map No. 05630.",
+  "expected_normalized_text": "BEGINNING at a point in the Easterly line of Kingsbridge Drive, said point being distant 341.63 feet from the rounded corner forming the intersection of said line of Kingsbridge Drive with Westbury Drive, and from thence running:\n(1) North 73 degrees 42 minutes 17 seconds East, a distance of 126.00 feet to a point; thence (2) South 16 degrees 17 minutes 43 seconds East, a distance of 83.00 feet to a point; thence (3) South 73 degrees 42 minutes 17 seconds West, a distance of 126.00 feet to a point in the Easterly line of Kingsbridge Drive; thence (4) Along the same, North 16 degrees 17 minutes 43 seconds West, a distance of 83.00 feet to the point and place of beginning.\nBeing known and designated as Lot 22 in Block 19.21 on a certain map entitled \"Bobby's Run, Section 5\" filed in the Burlington County Clerk's Office on April 4, 1994 as map No. 05630.",
+  "expected_poc": null,
+  "expected_pob": "a point in the Easterly line of Kingsbridge Drive",
+  "expected_calls": [
+    {
+      "course": 1,
+      "direction_text": "N 73°42'17\" E",
+      "bearing_quadrant": "N 73°42'17\" E",
+      "bearing_azimuth_deg_from_north": 73.70472222222223,
+      "distance_ft": 126.0,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": null,
+      "to": "a point",
+      "monument_type": null,
+      "notes": null
+    },
+    {
+      "course": 2,
+      "direction_text": "S 16°17'43\" E",
+      "bearing_quadrant": "S 16°17'43\" E",
+      "bearing_azimuth_deg_from_north": 163.70472222222222,
+      "distance_ft": 83.0,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": null,
+      "to": "a point",
+      "monument_type": null,
+      "notes": null
+    },
+    {
+      "course": 3,
+      "direction_text": "S 73°42'17\" W",
+      "bearing_quadrant": "S 73°42'17\" W",
+      "bearing_azimuth_deg_from_north": 253.70472222222224,
+      "distance_ft": 126.0,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": null,
+      "to": "a point in the Easterly line of Kingsbridge Drive",
+      "monument_type": null,
+      "notes": null
+    },
+    {
+      "course": 4,
+      "direction_text": "N 16°17'43\" W",
+      "bearing_quadrant": "N 16°17'43\" W",
+      "bearing_azimuth_deg_from_north": 343.70472222222224,
+      "distance_ft": 83.0,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": "the same",
+      "to": "the point and place of beginning",
+      "monument_type": null,
+      "notes": null
+    }
+  ],
+  "expected_closure": {
+    "misclosure_ft": 0.0,
+    "area_sq_ft": 10458.0,
+    "area_acres": 0.2401,
+    "perimeter_ft": 418.0,
+    "closure_passed": true,
+    "notes": null
+  },
+  "critical_assertions": {
+    "num_calls": {
+      "expected": 4,
+      "operator": "==",
+      "description": "MUST extract exactly 4 calls"
+    }
+  },
+  "notes": "Transcribed from page 1 of a 4-page recorded copy; the PDF holds only the page needed for the description and deed details. Every course figure agreed between two independent readings of the page image. The tax map reference is Block 19.52 Lot 14; the description says Lot 22, Block 19.21."
+}
