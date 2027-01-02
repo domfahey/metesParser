@@ -1,0 +1,113 @@
+{
+  "deed_info": {
+    "address": "2109 Arleigh Road",
+    "city": "Cinnaminson",
+    "state": "NJ",
+    "book": "4657",
+    "page": "105",
+    "block": "2802",
+    "lot": "8",
+    "date": "November 12, 1993",
+    "grantor": "Stanley M. Pawloski and Anna M. Pawloski",
+    "grantee": "Thomas J. Guilmartin, Jr. and Donna M. Guilmartin",
+    "consideration": "$112,000.00"
+  },
+  "expected_legal_description": "BEGINNING at a point in the curved Northwesterly line of Arleigh Road, having a radius of 275 feet a total distance of 416.17 feet Southwestwardly measured along the tangent and curved Northerly and Northwesterly line of Arleigh Road from the curved Westerly line of Chestnut Hill Drive, said beginning point being in the division line between Lots 30 and 31, Block 3302 on plan hereinafter mentioned; thence\n\n(1) Southwestwardly along the curved Northwesterly line of Arleigh Road curving to the left with a radius of 275 feet an arc distance of 67.62 feet to the division line between Lots 29 and 30, Block 3302, said plan; thence\n\n(2) North 58 degrees 11 minutes 33 seconds West along said division line 234.58 feet to the rear line of Lot 10, Block 3302, said plan; thence\n\n(3) North 03 degrees 28 minutes 55 seconds East, partly along said rear line, 34.64 feet to a corner common to Lots 1, 9, 10 and 30, Block 3302, said plan; thence\n\n(4) North 67 degrees 30 minutes East, along rear line of Lot 1 and partly along the rear line of Lot 2, Block 3302, said plan, 105.91 feet to the division line between Lots 30 and 31, Block 3302, said plan; thence\n\n(5) South 44 degrees 06 minutes 12 seconds East, along said division line, 203.62 feet to place of BEGINNING.\n\nBEING BLOCK 2802, LOT 8, TAX MAP.\n\nBeing the same lands and premises which became vested in Stanley M. Pawloski and Anna M. Pawloski, his wife, by Deed, from Carol S. Emmons, widow, dated August 15, 1986, recorded August 27, 1986, in the Burlington County Clerk's office in Deed book 3245, page 199.",
+  "expected_normalized_text": "BEGINNING at a point in the curved Northwesterly line of Arleigh Road, having a radius of 275 feet a total distance of 416.17 feet Southwestwardly measured along the tangent and curved Northerly and Northwesterly line of Arleigh Road from the curved Westerly line of Chestnut Hill Drive, said beginning point being in the division line between Lots 30 and 31, Block 3302 on plan hereinafter mentioned; thence\n(1) Southwestwardly along the curved Northwesterly line of Arleigh Road curving to the left with a radius of 275 feet an arc distance of 67.62 feet to the division line between Lots 29 and 30, Block 3302, said plan; thence\n(2) North 58 degrees 11 minutes 33 seconds West along said division line 234.58 feet to the rear line of Lot 10, Block 3302, said plan; thence\n(3) North 03 degrees 28 minutes 55 seconds East, partly along said rear line, 34.64 feet to a corner common to Lots 1, 9, 10 and 30, Block 3302, said plan; thence\n(4) North 67 degrees 30 minutes East, along rear line of Lot 1 and partly along the rear line of Lot 2, Block 3302, said plan, 105.91 feet to the division line between Lots 30 and 31, Block 3302, said plan; thence\n(5) South 44 degrees 06 minutes 12 seconds East, along said division line, 203.62 feet to place of BEGINNING.\nBEING BLOCK 2802, LOT 8, TAX MAP.\nBeing the same lands and premises which became vested in Stanley M. Pawloski and Anna M. Pawloski, his wife, by Deed, from Carol S. Emmons, widow, dated August 15, 1986, recorded August 27, 1986, in the Burlington County Clerk's office in Deed book 3245, page 199.",
+  "expected_poc": null,
+  "expected_pob": "a point in the curved Northwesterly line of Arleigh Road",
+  "expected_calls": [
+    {
+      "course": 1,
+      "direction_text": "southwestwardly",
+      "bearing_quadrant": null,
+      "bearing_azimuth_deg_from_north": null,
+      "distance_ft": 67.62,
+      "curve_dir": "left",
+      "radius_ft": 275.0,
+      "delta_deg": null,
+      "arc_length_ft": 67.62,
+      "along": "the curved Northwesterly line of Arleigh Road",
+      "to": "the division line between Lots 29 and 30, Block 3302, said plan",
+      "monument_type": null,
+      "is_indefinite": true,
+      "notes": "incomplete bearing - cardinal only"
+    },
+    {
+      "course": 2,
+      "direction_text": "N 58°11'33\" W",
+      "bearing_quadrant": "N 58°11'33\" W",
+      "bearing_azimuth_deg_from_north": 301.8075,
+      "distance_ft": 234.58,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": "said division line",
+      "to": "the rear line of Lot 10, Block 3302, said plan",
+      "monument_type": null,
+      "notes": null
+    },
+    {
+      "course": 3,
+      "direction_text": "N 03°28'55\" E",
+      "bearing_quadrant": "N 03°28'55\" E",
+      "bearing_azimuth_deg_from_north": 3.4819444444444447,
+      "distance_ft": 34.64,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": "said rear line",
+      "to": "a corner common to Lots 1, 9, 10 and 30, Block 3302, said plan",
+      "monument_type": null,
+      "notes": null
+    },
+    {
+      "course": 4,
+      "direction_text": "N 67°30' E",
+      "bearing_quadrant": "N 67°30' E",
+      "bearing_azimuth_deg_from_north": 67.5,
+      "distance_ft": 105.91,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": "rear line of Lot 1 and partly along the rear line of Lot 2, Block 3302, said plan",
+      "to": "the division line between Lots 30 and 31, Block 3302, said plan",
+      "monument_type": null,
+      "notes": null
+    },
+    {
+      "course": 5,
+      "direction_text": "S 44°06'12\" E",
+      "bearing_quadrant": "S 44°06'12\" E",
+      "bearing_azimuth_deg_from_north": 135.89666666666668,
+      "distance_ft": 203.62,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": "said division line",
+      "to": "place of BEGINNING",
+      "monument_type": null,
+      "notes": null
+    }
+  ],
+  "expected_closure": {
+    "misclosure_ft": 0.0001,
+    "area_sq_ft": 22036.0,
+    "area_acres": 0.5059,
+    "perimeter_ft": 646.37,
+    "closure_passed": true,
+    "notes": "Course 1 states no chord bearing. Verification places the curve from the gap left by the other courses, so the misclosure compares that gap with the chord from the printed radius and arc."
+  },
+  "critical_assertions": {
+    "num_calls": {
+      "expected": 5,
+      "operator": "==",
+      "description": "MUST extract exactly 5 calls"
+    }
+  },
+  "notes": "Transcribed from page 1 of a 1-page recorded copy; the PDF holds only the page needed for the description and deed details. Every course figure agreed between two independent readings of the page image. The address is the grantor's; the plan block is 3302."
+}

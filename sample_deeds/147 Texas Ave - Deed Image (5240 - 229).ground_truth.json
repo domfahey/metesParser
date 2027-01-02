@@ -1,0 +1,97 @@
+{
+  "deed_info": {
+    "address": "147 Texas Avenue",
+    "city": "Lawrence Township",
+    "state": "NJ",
+    "book": "5240",
+    "page": "229",
+    "block": "2002",
+    "lot": "5",
+    "date": "November 25, 2005",
+    "grantor": "Susan B. Weiman, single",
+    "grantee": "Claudio Lio, single",
+    "consideration": "$241,000.00"
+  },
+  "expected_legal_description": "All that certain Lot, piece or parcel of land, with the buildings and improvements thereon erected, situate, lying and being in the Township of Lawrence, County of Mercer State of New Jersey:\n\nBEING known and designated as Lot 109, 110, and 111 as shown on a certain map entitled \"Princeton Avenue Gardens\", which map was filed in the Mercer County Clerk/Register's Office on April 12, 1922 as Map No. 364.\n\nBEGINNING at a point on the southwesterly right of way line of Texas Avenue (50 feet wide), said point being located 261.58 feet southeasterly from the intersection of the aforesaid southwesterly sideline of Texas Avenue with the southeasterly right of way line of Princeton Turnpike (70 feet wide), said beginning point being also described in Deed Book 3099 Page 320; thence running\n\n1. South 31 degrees 30 minutes 00 seconds WEst, a distance of 100.00 feet to a point; thence\n\n2. South 58 degrees 30 minutes 00 seconds East, a distance of 75.00 feet to a point; thence\n\n3. North 31 degrees 30 minutes 00 seconds East, a distance of 100.00 feet to a point and iron pin found on the aforesaid southwesterly sideline of Texas Avenue; thence\n\n4. Along the aforesaid southwesterly sideline of Texas Avenue, North 58 degrees 30 minutes 00 seconds WEst, a distance of 75.00 feet to a point, said p point being the point and place of BEGINNING.",
+  "expected_normalized_text": "All that certain Lot, piece or parcel of land, with the buildings and improvements thereon erected, situate, lying and being in the Township of Lawrence, County of Mercer State of New Jersey:\nBEING known and designated as Lot 109, 110, and 111 as shown on a certain map entitled \"Princeton Avenue Gardens\", which map was filed in the Mercer County Clerk/Register's Office on April 12, 1922 as Map No. 364.\nBEGINNING at a point on the southwesterly right of way line of Texas Avenue (50 feet wide), said point being located 261.58 feet southeasterly from the intersection of the aforesaid southwesterly sideline of Texas Avenue with the southeasterly right of way line of Princeton Turnpike (70 feet wide), said beginning point being also described in Deed Book 3099 Page 320; thence running\n1. South 31 degrees 30 minutes 00 seconds WEst, a distance of 100.00 feet to a point; thence\n2. South 58 degrees 30 minutes 00 seconds East, a distance of 75.00 feet to a point; thence\n3. North 31 degrees 30 minutes 00 seconds East, a distance of 100.00 feet to a point and iron pin found on the aforesaid southwesterly sideline of Texas Avenue; thence\n4. Along the aforesaid southwesterly sideline of Texas Avenue, North 58 degrees 30 minutes 00 seconds WEst, a distance of 75.00 feet to a point, said p point being the point and place of BEGINNING.",
+  "expected_poc": null,
+  "expected_pob": "a point on the southwesterly right of way line of Texas Avenue (50 feet wide)",
+  "expected_calls": [
+    {
+      "course": 1,
+      "direction_text": "S 31°30'00\" W",
+      "bearing_quadrant": "S 31°30'00\" W",
+      "bearing_azimuth_deg_from_north": 211.5,
+      "distance_ft": 100.0,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": null,
+      "to": "a point",
+      "monument_type": null,
+      "notes": null
+    },
+    {
+      "course": 2,
+      "direction_text": "S 58°30'00\" E",
+      "bearing_quadrant": "S 58°30'00\" E",
+      "bearing_azimuth_deg_from_north": 121.5,
+      "distance_ft": 75.0,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": null,
+      "to": "a point",
+      "monument_type": null,
+      "notes": null
+    },
+    {
+      "course": 3,
+      "direction_text": "N 31°30'00\" E",
+      "bearing_quadrant": "N 31°30'00\" E",
+      "bearing_azimuth_deg_from_north": 31.5,
+      "distance_ft": 100.0,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": null,
+      "to": "a point and iron pin found on the aforesaid southwesterly sideline of Texas Avenue",
+      "monument_type": "iron_pin",
+      "notes": null
+    },
+    {
+      "course": 4,
+      "direction_text": "N 58°30'00\" W",
+      "bearing_quadrant": "N 58°30'00\" W",
+      "bearing_azimuth_deg_from_north": 301.5,
+      "distance_ft": 75.0,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": "the aforesaid southwesterly sideline of Texas Avenue",
+      "to": "a point, said p point being the point and place of BEGINNING",
+      "monument_type": null,
+      "notes": null
+    }
+  ],
+  "expected_closure": {
+    "misclosure_ft": 0.0,
+    "area_sq_ft": 7500.0,
+    "area_acres": 0.1722,
+    "perimeter_ft": 350.0,
+    "closure_passed": true,
+    "notes": null
+  },
+  "critical_assertions": {
+    "num_calls": {
+      "expected": 4,
+      "operator": "==",
+      "description": "MUST extract exactly 4 calls"
+    }
+  },
+  "notes": "Transcribed from pages 2 and 3 of a 5-page recorded copy; the PDF holds only the pages needed for the description and deed details. Every course figure agreed between two independent readings of the page image. The grantor is printed \"Weiman\" in the parties and \"Weinman\" in the source recital. The instrument begins at page 229 (cover sheet); these are pages 230 and 231."
+}

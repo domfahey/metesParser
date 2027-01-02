@@ -1,0 +1,97 @@
+{
+  "deed_info": {
+    "address": "112 Pedrick Street",
+    "city": "Williamstown",
+    "state": "NJ",
+    "book": "2871",
+    "page": "225",
+    "block": "1801",
+    "lot": "7",
+    "date": "April 30, 1998",
+    "grantor": "Michael I. White and Kelly A. Cass-White, f/k/a Kelly A. Cass",
+    "grantee": "Nathaniel E. Jones",
+    "consideration": "$113,000.00"
+  },
+  "expected_legal_description": "ALL that certain land and premises situate in the Township of Monroe, County of Gloucester and the State of New Jersey, bounded and described as follows:\n\nBEGINNING at an iron pipe in the Southerly line of Pedrick Avenue at a distance of 586.39 feet Southwestwardly from the Southwesterly corner of Pedrick Avenue and State Highway, Route No. 42 (Black Horse Pike) and corner to lands of Guerino Cipollone, Sr., and runs; thence\n\n(1) along lands of Guerino Cipollone, Sr., South 43 degrees 31 minutes 49 seconds East, 245.04 feet to another corner of Guerino Cipollone, Sr.; thence\n\n(2) South 47 degrees 37 minutes 11 seconds West, 119.80 feet to an iron pipe corner to lands of John J. Ward; thence\n\n(3) along lands of John J. Ward, North 43 degrees 31 minutes and 49 seconds West, 235.24 feet to an iron pipe in the Southerly line of Pedrick Avenue aforesaid; thence\n\n(4) along the Southerly line thereof, North 42 degrees 56 minutes 11 seconds East, 120 feet to the place of beginning.\n\nBEING known as Lot 7 & 8, Block 1801, as shown on the Township of Monroe Tax Map.",
+  "expected_normalized_text": "ALL that certain land and premises situate in the Township of Monroe, County of Gloucester and the State of New Jersey, bounded and described as follows:\nBEGINNING at an iron pipe in the Southerly line of Pedrick Avenue at a distance of 586.39 feet Southwestwardly from the Southwesterly corner of Pedrick Avenue and State Highway, Route No. 42 (Black Horse Pike) and corner to lands of Guerino Cipollone, Sr., and runs; thence\n(1) along lands of Guerino Cipollone, Sr., South 43 degrees 31 minutes 49 seconds East, 245.04 feet to another corner of Guerino Cipollone, Sr.; thence\n(2) South 47 degrees 37 minutes 11 seconds West, 119.80 feet to an iron pipe corner to lands of John J. Ward; thence\n(3) along lands of John J. Ward, North 43 degrees 31 minutes and 49 seconds West, 235.24 feet to an iron pipe in the Southerly line of Pedrick Avenue aforesaid; thence\n(4) along the Southerly line thereof, North 42 degrees 56 minutes 11 seconds East, 120 feet to the place of beginning.\nBEING known as Lot 7 & 8, Block 1801, as shown on the Township of Monroe Tax Map.",
+  "expected_poc": null,
+  "expected_pob": "an iron pipe in the Southerly line of Pedrick Avenue",
+  "expected_calls": [
+    {
+      "course": 1,
+      "direction_text": "S 43°31'49\" E",
+      "bearing_quadrant": "S 43°31'49\" E",
+      "bearing_azimuth_deg_from_north": 136.46972222222223,
+      "distance_ft": 245.04,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": "lands of Guerino Cipollone, Sr.",
+      "to": "another corner of Guerino Cipollone, Sr.",
+      "monument_type": null,
+      "notes": null
+    },
+    {
+      "course": 2,
+      "direction_text": "S 47°37'11\" W",
+      "bearing_quadrant": "S 47°37'11\" W",
+      "bearing_azimuth_deg_from_north": 227.6197222222222,
+      "distance_ft": 119.8,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": null,
+      "to": "an iron pipe corner to lands of John J. Ward",
+      "monument_type": "iron_pipe",
+      "notes": null
+    },
+    {
+      "course": 3,
+      "direction_text": "N 43°31'49\" W",
+      "bearing_quadrant": "N 43°31'49\" W",
+      "bearing_azimuth_deg_from_north": 316.46972222222223,
+      "distance_ft": 235.24,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": "lands of John J. Ward",
+      "to": "an iron pipe in the Southerly line of Pedrick Avenue aforesaid",
+      "monument_type": "iron_pipe",
+      "notes": null
+    },
+    {
+      "course": 4,
+      "direction_text": "N 42°56'11\" E",
+      "bearing_quadrant": "N 42°56'11\" E",
+      "bearing_azimuth_deg_from_north": 42.936388888888885,
+      "distance_ft": 120.0,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": "the Southerly line thereof",
+      "to": "the place of beginning",
+      "monument_type": null,
+      "notes": null
+    }
+  ],
+  "expected_closure": {
+    "misclosure_ft": 0.004,
+    "area_sq_ft": 28762.99,
+    "area_acres": 0.6603,
+    "perimeter_ft": 720.08,
+    "closure_passed": true,
+    "notes": null
+  },
+  "critical_assertions": {
+    "num_calls": {
+      "expected": 4,
+      "operator": "==",
+      "description": "MUST extract exactly 4 calls"
+    }
+  },
+  "notes": "Transcribed from pages 1 and 2 of a 3-page recorded copy; the PDF holds only the pages needed for the description and deed details. Every course figure agreed between two independent readings of the page image. Page 1 gives Lot 7; the description says Lot 7 & 8 and calls the road Pedrick Avenue."
+}

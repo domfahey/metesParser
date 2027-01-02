@@ -1,0 +1,97 @@
+{
+  "deed_info": {
+    "address": "4 Banta Avenue",
+    "city": "Pequannock",
+    "state": "NJ",
+    "book": "4054",
+    "page": "100",
+    "block": "448",
+    "lot": "9",
+    "date": "September 15, 1994",
+    "grantor": "Stephen F. Rutkowski and Susan Rutkowski, his wife",
+    "grantee": "Frank Malvetti and Deborah Malvetti, his wife",
+    "consideration": "$160,000.00"
+  },
+  "expected_legal_description": "ALL that certain tract, lot and parcel of land lying and being in the Township of Pequannock, County of Morris and State of New Jersey, being more particularly described as follows:\n\nBEGINNING at a point in the northerly side line of Banta Avenue 129.04 feet westerly from the intersection of the northerly line of Banta Avenue and the westerly line of Newark and Pompton Turnpike and from said beginning point; thence\n\n1. North 81 degrees 24 minutes West along the northerly side line of Banta Avenue 87.5 feet to a point; thence\n\n2. North 8 degrees 36 minutes East 100 feet to a point; thence\n\n3. South 81 degrees 24 minutes East 87.5 feet to a point; thence\n\n4. South 8 degrees 36 minutes West 100 feet to the northerly side line of Banta Avenue and the point and place of BEGINNING.\n\nBeing described in accordance with a survey prepared by GUY W. FALCONIERI, PROFESSIONAL LAND SURVYEOR, dated July 31, 1994.\n\nBEING known and designated in Block 1 as Lots 22, 23, 24 and the easterly 1/2 of lot 25 as shown on a map entitled \"Map of Len-Dan Manor, Pompton Plains, N.J. 1925, Edmund Jacobus, Surveyor\" filed in the Morris County Clerk's Office, as Map No. 698-C on July 8, 1925.",
+  "expected_normalized_text": "ALL that certain tract, lot and parcel of land lying and being in the Township of Pequannock, County of Morris and State of New Jersey, being more particularly described as follows:\nBEGINNING at a point in the northerly side line of Banta Avenue 129.04 feet westerly from the intersection of the northerly line of Banta Avenue and the westerly line of Newark and Pompton Turnpike and from said beginning point; thence\n1. North 81 degrees 24 minutes West along the northerly side line of Banta Avenue 87.5 feet to a point; thence\n2. North 8 degrees 36 minutes East 100 feet to a point; thence\n3. South 81 degrees 24 minutes East 87.5 feet to a point; thence\n4. South 8 degrees 36 minutes West 100 feet to the northerly side line of Banta Avenue and the point and place of BEGINNING.\nBeing described in accordance with a survey prepared by GUY W. FALCONIERI, PROFESSIONAL LAND SURVYEOR, dated July 31, 1994.\nBEING known and designated in Block 1 as Lots 22, 23, 24 and the easterly 1/2 of lot 25 as shown on a map entitled \"Map of Len-Dan Manor, Pompton Plains, N.J. 1925, Edmund Jacobus, Surveyor\" filed in the Morris County Clerk's Office, as Map No. 698-C on July 8, 1925.",
+  "expected_poc": null,
+  "expected_pob": "a point in the northerly side line of Banta Avenue 129.04 feet westerly from the intersection of the northerly line of Banta Avenue and the westerly line of Newark and Pompton Turnpike",
+  "expected_calls": [
+    {
+      "course": 1,
+      "direction_text": "N 81°24' W",
+      "bearing_quadrant": "N 81°24' W",
+      "bearing_azimuth_deg_from_north": 278.6,
+      "distance_ft": 87.5,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": "the northerly side line of Banta Avenue",
+      "to": "a point",
+      "monument_type": null,
+      "notes": null
+    },
+    {
+      "course": 2,
+      "direction_text": "N 8°36' E",
+      "bearing_quadrant": "N 8°36' E",
+      "bearing_azimuth_deg_from_north": 8.6,
+      "distance_ft": 100.0,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": null,
+      "to": "a point",
+      "monument_type": null,
+      "notes": null
+    },
+    {
+      "course": 3,
+      "direction_text": "S 81°24' E",
+      "bearing_quadrant": "S 81°24' E",
+      "bearing_azimuth_deg_from_north": 98.6,
+      "distance_ft": 87.5,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": null,
+      "to": "a point",
+      "monument_type": null,
+      "notes": null
+    },
+    {
+      "course": 4,
+      "direction_text": "S 8°36' W",
+      "bearing_quadrant": "S 8°36' W",
+      "bearing_azimuth_deg_from_north": 188.6,
+      "distance_ft": 100.0,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": null,
+      "to": "the northerly side line of Banta Avenue and the point and place of BEGINNING",
+      "monument_type": null,
+      "notes": null
+    }
+  ],
+  "expected_closure": {
+    "misclosure_ft": 0.0,
+    "area_sq_ft": 8750.0,
+    "area_acres": 0.2009,
+    "perimeter_ft": 375.0,
+    "closure_passed": true,
+    "notes": null
+  },
+  "critical_assertions": {
+    "num_calls": {
+      "expected": 4,
+      "operator": "==",
+      "description": "MUST extract exactly 4 calls"
+    }
+  },
+  "notes": "Transcribed from pages 1 and 2 of a 5-page recorded copy; the PDF holds only the pages needed for the description and deed details. Every course figure agreed between two independent readings of the page image."
+}

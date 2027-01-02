@@ -1,0 +1,113 @@
+{
+  "deed_info": {
+    "address": "425 Hubbs Drive",
+    "city": "Palmyra",
+    "state": "NJ",
+    "book": "6082",
+    "page": "322",
+    "block": "52.01",
+    "lot": "24",
+    "date": "May 30, 2003",
+    "grantor": "Sherry Griffith",
+    "grantee": "Sherry Marnell (formerly known as Sherry Griffith) and Keith Marnell",
+    "consideration": "$1.00"
+  },
+  "expected_legal_description": "ALL THAT CERTAIN land and premises situate, lying and being in the Borough of Palmyra, County of Burlington and State of New Jersey. The legal description is being more particularly described as follows:\nBEGINNING at a point in the Westerly line of Hubbs Drive, distant 118.92 feet Northwardly from the Northerly end of the curve connecting the Westerly line of Hubbs Drive with the Northerly line of Henry Street, said connecting curve having a radius of 30 feet, the said beginning point being at a point of curve in the Westerly line of Hubbs Drive and being also in the division line between Lots 24 and 25, Block D on the Plan hereinafter mentioned; thence\n(1) Northeastwardly along the curved line of Hubbs Drive, curving to the right with a radius of 100 feet, an arc distance of 50 feet to a point in the division line between Lots 23 and 24, Block D, on said Plan; thence\n(2) North 61 degrees 26 minutes 5 seconds West along the division line between Lots 23 and 24, Block D on said Plan, 94.16 feet to a point corner to Pump House Lot; thence\n(3) South 80 degrees 14 minutes 15 seconds West along the Southerly line of the Pump House Lot, 84.55 feet to a point in the Easterly line of Hilton Road; thence\n(4) South 9 degrees 45 minutes 45 seconds East along the Easterly line of Hilton Road, 80 feet to a point in the division line between Lots 24 and 25, Block D on said Plan; thence\n(5) North 89 degrees 55 minutes 15 seconds East along the division line between Lots 24 and 25 on said Plan, 140.28 feet to the place of beginning.\nBEING Lot 24, Block D on revised plan of part of Palmyra Gardens, dated 3/9/53, made by Edward A. Bretnor, P. E. and L. S.\nBEING Lot 24, Block 52.01 on the Tax Map of the Borough of Palmyra.",
+  "expected_normalized_text": "ALL THAT CERTAIN land and premises situate, lying and being in the Borough of Palmyra, County of Burlington and State of New Jersey. The legal description is being more particularly described as follows: BEGINNING at a point in the Westerly line of Hubbs Drive, distant 118.92 feet Northwardly from the Northerly end of the curve connecting the Westerly line of Hubbs Drive with the Northerly line of Henry Street, said connecting curve having a radius of 30 feet, the said beginning point being at a point of curve in the Westerly line of Hubbs Drive and being also in the division line between Lots 24 and 25, Block D on the Plan hereinafter mentioned; thence (1) Northeastwardly along the curved line of Hubbs Drive, curving to the right with a radius of 100 feet, an arc distance of 50 feet to a point in the division line between Lots 23 and 24, Block D, on said Plan; thence (2) North 61 degrees 26 minutes 5 seconds West along the division line between Lots 23 and 24, Block D on said Plan, 94.16 feet to a point corner to Pump House Lot; thence (3) South 80 degrees 14 minutes 15 seconds West along the Southerly line of the Pump House Lot, 84.55 feet to a point in the Easterly line of Hilton Road; thence (4) South 9 degrees 45 minutes 45 seconds East along the Easterly line of Hilton Road, 80 feet to a point in the division line between Lots 24 and 25, Block D on said Plan; thence (5) North 89 degrees 55 minutes 15 seconds East along the division line between Lots 24 and 25 on said Plan, 140.28 feet to the place of beginning. BEING Lot 24, Block D on revised plan of part of Palmyra Gardens, dated 3/9/53, made by Edward A. Bretnor, P. E. and L. S. BEING Lot 24, Block 52.01 on the Tax Map of the Borough of Palmyra.",
+  "expected_poc": null,
+  "expected_pob": "a point in the Westerly line of Hubbs Drive",
+  "expected_calls": [
+    {
+      "course": 1,
+      "direction_text": "northeastwardly",
+      "bearing_quadrant": null,
+      "bearing_azimuth_deg_from_north": null,
+      "distance_ft": 50.0,
+      "curve_dir": "right",
+      "radius_ft": 100.0,
+      "delta_deg": null,
+      "arc_length_ft": 50.0,
+      "along": "the curved line of Hubbs Drive",
+      "to": "a point in the division line between Lots 23 and 24, Block D, on said Plan",
+      "monument_type": null,
+      "is_indefinite": true,
+      "notes": "incomplete bearing - cardinal only"
+    },
+    {
+      "course": 2,
+      "direction_text": "N 61°26'5\" W",
+      "bearing_quadrant": "N 61°26'5\" W",
+      "bearing_azimuth_deg_from_north": 298.5652777777778,
+      "distance_ft": 94.16,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": "the division line between Lots 23 and 24, Block D on said Plan",
+      "to": "a point corner to Pump House Lot",
+      "monument_type": null,
+      "notes": null
+    },
+    {
+      "course": 3,
+      "direction_text": "S 80°14'15\" W",
+      "bearing_quadrant": "S 80°14'15\" W",
+      "bearing_azimuth_deg_from_north": 260.2375,
+      "distance_ft": 84.55,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": "the Southerly line of the Pump House Lot",
+      "to": "a point in the Easterly line of Hilton Road",
+      "monument_type": null,
+      "notes": null
+    },
+    {
+      "course": 4,
+      "direction_text": "S 9°45'45\" E",
+      "bearing_quadrant": "S 9°45'45\" E",
+      "bearing_azimuth_deg_from_north": 170.2375,
+      "distance_ft": 80.0,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": "the Easterly line of Hilton Road",
+      "to": "a point in the division line between Lots 24 and 25, Block D on said Plan",
+      "monument_type": null,
+      "notes": null
+    },
+    {
+      "course": 5,
+      "direction_text": "N 89°55'15\" E",
+      "bearing_quadrant": "N 89°55'15\" E",
+      "bearing_azimuth_deg_from_north": 89.92083333333333,
+      "distance_ft": 140.28,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": "the division line between Lots 24 and 25 on said Plan",
+      "to": "the place of beginning",
+      "monument_type": null,
+      "notes": null
+    }
+  ],
+  "expected_closure": {
+    "misclosure_ft": 0.0022,
+    "area_sq_ft": 12065.18,
+    "area_acres": 0.277,
+    "perimeter_ft": 448.99,
+    "closure_passed": true,
+    "notes": "Course 1 states no chord bearing. Verification places the curve from the gap left by the other courses, so the misclosure compares that gap with the chord from the printed radius and arc."
+  },
+  "critical_assertions": {
+    "num_calls": {
+      "expected": 5,
+      "operator": "==",
+      "description": "MUST extract exactly 5 calls"
+    }
+  },
+  "notes": "Transcribed from pages 1 and 2 of a 2-page recorded copy; the PDF holds only the pages needed for the description and deed details. Every course figure agreed between two independent readings of the page image. Recorded page 323 is missing from the copy."
+}

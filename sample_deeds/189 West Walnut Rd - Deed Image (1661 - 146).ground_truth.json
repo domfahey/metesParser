@@ -1,0 +1,127 @@
+{
+  "deed_info": {
+    "address": "189 West Walnut Road",
+    "city": "Vineland",
+    "state": "NJ",
+    "book": "1661",
+    "page": "146",
+    "block": "723",
+    "lot": "4",
+    "date": "May 21, 1987",
+    "grantor": "Louis J. Fregona and Doris Fregona, his wife",
+    "grantee": "Octavio Rosa and Aida Rosa, his wife",
+    "consideration": "$64,000.00"
+  },
+  "expected_legal_description": "BEGINNING at a pipe in the center of Walnut Road north 82 degrees erroneously shown in prior deeds as, north 22 degrees west, Eight hundred Seventy-six and Seventy-five hundredths (876.75) feet from the intersection of the centers of Walnut Road and Westerly Railroad Boulevard; thence (1) south 8 degrees west four hundred Eighteen (418) feet to a stone corner; thence (2) south 82 degrees east Two hundred Eight and Fifty hundredths (208.50) feet to a pipe; thence (3) south 8 degrees west Five hundred and Fifty hundredths (500.50) feet to a pipe near an oak tree; thence (4) north 82 degrees west Three Hundred Thirty-eight and Fifty hundredths (338.50) feet to a pipe in the grape vineyard; thence (5) north 8 degrees east Nine hundred Eighteen and Fifty hundredths (918.50) feet to a pipe in the center of Walnut Road; thence (6) along the center of the same south 82 degrees east One hundred Thirty (130) feet to the place of Beginning.",
+  "expected_normalized_text": "BEGINNING at a pipe in the center of Walnut Road north 82 degrees erroneously shown in prior deeds as, north 22 degrees west, Eight hundred Seventy-six and Seventy-five hundredths (876.75) feet from the intersection of the centers of Walnut Road and Westerly Railroad Boulevard; thence (1) south 8 degrees west four hundred Eighteen (418) feet to a stone corner; thence (2) south 82 degrees east Two hundred Eight and Fifty hundredths (208.50) feet to a pipe; thence (3) south 8 degrees west Five hundred and Fifty hundredths (500.50) feet to a pipe near an oak tree; thence (4) north 82 degrees west Three Hundred Thirty-eight and Fifty hundredths (338.50) feet to a pipe in the grape vineyard; thence (5) north 8 degrees east Nine hundred Eighteen and Fifty hundredths (918.50) feet to a pipe in the center of Walnut Road; thence (6) along the center of the same south 82 degrees east One hundred Thirty (130) feet to the place of Beginning.",
+  "expected_poc": null,
+  "expected_pob": "a pipe in the center of Walnut Road",
+  "expected_calls": [
+    {
+      "course": 1,
+      "direction_text": "S 8° W",
+      "bearing_quadrant": "S 8° W",
+      "bearing_azimuth_deg_from_north": 188.0,
+      "distance_ft": 418.0,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": null,
+      "to": "a stone corner",
+      "monument_type": "stone",
+      "notes": null
+    },
+    {
+      "course": 2,
+      "direction_text": "S 82° E",
+      "bearing_quadrant": "S 82° E",
+      "bearing_azimuth_deg_from_north": 98.0,
+      "distance_ft": 208.5,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": null,
+      "to": "a pipe",
+      "monument_type": null,
+      "notes": null
+    },
+    {
+      "course": 3,
+      "direction_text": "S 8° W",
+      "bearing_quadrant": "S 8° W",
+      "bearing_azimuth_deg_from_north": 188.0,
+      "distance_ft": 500.5,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": null,
+      "to": "a pipe near an oak tree",
+      "monument_type": "tree",
+      "notes": null
+    },
+    {
+      "course": 4,
+      "direction_text": "N 82° W",
+      "bearing_quadrant": "N 82° W",
+      "bearing_azimuth_deg_from_north": 278.0,
+      "distance_ft": 338.5,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": null,
+      "to": "a pipe in the grape vineyard",
+      "monument_type": null,
+      "notes": null
+    },
+    {
+      "course": 5,
+      "direction_text": "N 8° E",
+      "bearing_quadrant": "N 8° E",
+      "bearing_azimuth_deg_from_north": 8.0,
+      "distance_ft": 918.5,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": null,
+      "to": "a pipe in the center of Walnut Road",
+      "monument_type": null,
+      "notes": null
+    },
+    {
+      "course": 6,
+      "direction_text": "S 82° E",
+      "bearing_quadrant": "S 82° E",
+      "bearing_azimuth_deg_from_north": 98.0,
+      "distance_ft": 130.0,
+      "curve_dir": null,
+      "radius_ft": null,
+      "delta_deg": null,
+      "arc_length_ft": null,
+      "along": "the center of the same",
+      "to": "the place of Beginning",
+      "monument_type": null,
+      "notes": null
+    }
+  ],
+  "expected_closure": {
+    "misclosure_ft": 0.0,
+    "area_sq_ft": 223759.25,
+    "area_acres": 5.1368,
+    "perimeter_ft": 2514.0,
+    "closure_passed": true,
+    "notes": null
+  },
+  "critical_assertions": {
+    "num_calls": {
+      "expected": 6,
+      "operator": "==",
+      "description": "MUST extract exactly 6 calls"
+    }
+  },
+  "notes": "Transcribed from page 1 of a 3-page recorded copy; the PDF holds only the page needed for the description and deed details. Every course figure agreed between two independent readings of the page image. The location of the beginning point prints both 82 degrees and, as an error in prior deeds, 22 degrees."
+}
